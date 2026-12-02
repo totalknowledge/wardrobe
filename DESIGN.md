@@ -97,14 +97,18 @@ These are not CLI-only concepts. They map onto the same engine and protocol oper
 
 ## Command Model
 
-Wardrobe now treats `Command` and `CommandResult` as the shared execution contract across the stack.
+Wardrobe uses the same operation vocabulary across embedded execution and remote transport.
 
-- `WardrobeEngine` executes commands locally
-- `WardrobeClient` either calls the engine directly or serializes commands over the protocol
-- `wardrobe-server` deserializes commands and hands them to the same engine-backed executor
+- `WardrobeEngine` executes typed `Command` requests locally and produces `CommandResult` values
+- `WardrobeClient` builds remote requests using its transport models
+- `wardrobe-server` deserializes commands and hands them to its engine-backed executor
 - the `wardrobe` CLI issues the same command families regardless of whether the target is embedded or remote
 
-This is the key reason structural, inspection, backup, restore, schema, and permission workflows can now work against the server instead of only against local files.
+### Access Mode Contract
+
+`wardrobe-client` owns the shared `AccessMode`, `CommandAccess`, and `AccessModeError` types. `wardrobe-embedded` re-exports those types and exhaustively maps its existing `Command` and `StatusRequest` variants to the shared requirements. This follows the existing dependency direction and keeps the network client independent of storage. The validator works on classified requests in memory and reports a typed cause through Wardrobe's existing `std::io::Result` convention. See the [access mode API](API.md#access-modes) for the classification table and default.
+
+Embedded enforcement and client enforcement are separate follow-on work. Embedded enforcement must account for catalog initialization, implicit drawer registration on upsert, drawer metadata initialization and flushing, index maintenance, lazy migration, WAL replay and checkpointing, and storage lock and shutdown behavior. Backup must continue to compact only copies staged outside the source database. Remote client validation will restrict what the instance sends. Server-side authorization remains authoritative for what executes.
 
 ---
 

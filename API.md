@@ -50,6 +50,29 @@ pub fn requires_embedded_engine(&self) -> bool
 pub fn uses_socket_transport(&self) -> bool
 ```
 
+## Access Modes
+
+`AccessMode` is shared by `wardrobe-client` and `wardrobe-embedded`. It describes the maximum operations an engine or client instance may perform once enforcement is wired in. `ReadOnly` permits only operations classified as read-only. `ReadWrite`, the default, permits either classification. The Serde values are `"read_only"` and `"read_write"`.
+
+For a typed `wardrobe_embedded::Command`, call `command.access_requirement().required_mode()` to inspect the requirement or `command.validate_access_mode(mode)` to check it. `wardrobe_client::CommandAccess` exposes the same requirements for callers that already know the operation and request variant. These checks only evaluate the access mode. They perform no I/O and leave argument validation and execution to the caller.
+
+| Minimum mode | Commands and request variants |
+| --- | --- |
+| `ReadOnly` | `Backup` at wardrobe, bay, or drawer scope. Backup reads the source and compacts temporary copies. |
+| `ReadOnly` | `Status` with `Tenants`, `Databases`, `Schemas`, `Drawers`, `Wal`, or `CachedDrawerCount`. These command paths use inventory, discovery, verification, or cache reads. |
+| `ReadWrite` | `Read` and `Count` can persist drawer metadata and lazily migrate records. `Inspect` counts through that same path and its command dispatch also flushes metadata. |
+| `ReadWrite` | `Status` with `Storage`, `Path`, or `DrawerNames`. These command paths flush dirty metadata. |
+| `ReadWrite` | `Upsert`, `Delete`, `Create`, `Alter`, `Drop`, `Compact`, `Restore`, `Grant`, and `Revoke`, across their request variants. |
+| `ReadWrite` | `Execute`, `ExecuteInScope`, and `ExecuteForTenant`. Routed execution can initialize storage or replay WAL before dispatch. Drawer scope uses the existing database executor, whose supported operations currently require `ReadWrite`. |
+
+The table describes the typed command dispatch paths. Direct `WardrobeEngine::status` currently attempts a metadata flush for every status request. A future read-only engine must use side-effect-free paths for any operations it permits.
+
+On rejection, validation returns a `std::io::Error` carrying `AccessModeError`. Use `error.get_ref()` and `downcast_ref::<AccessModeError>()` to distinguish it from other errors. Its fields are `operation`, `configured_mode`, and `required_mode`.
+
+The access mode types and validators are available now. Instance configuration and automatic enforcement are future work. Embedded enforcement must gate storage initialization, routed execution, and shutdown as well as command dispatch. Remote enforcement will check commands locally before sending them. Server authorization remains authoritative, and certificate authentication, tenant and drawer restrictions, storage locks, and filesystem permissions apply independently of access mode.
+
+Every new `Command` or `StatusRequest` variant needs an explicit classification. Review all execution paths for persistent side effects before assigning `ReadOnly`. Unknown serialized command variants fail deserialization.
+
 ## Shared Operation Shape
 
 The canonical data-operation shape is:

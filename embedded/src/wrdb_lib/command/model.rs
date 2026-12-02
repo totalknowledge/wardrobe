@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Error, ErrorKind, Result};
 use std::marker::PhantomData;
+use wardrobe_client::{AccessMode, CommandAccess};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DrawerInspectionMetrics {
@@ -1108,6 +1109,44 @@ pub enum Command {
     },
 }
 
+impl Command {
+    pub fn access_requirement(&self) -> CommandAccess {
+        match self {
+            Self::Read { .. } => CommandAccess::READ,
+            Self::Inspect { .. } => CommandAccess::INSPECT,
+            Self::Count { .. } => CommandAccess::COUNT,
+            Self::Backup { .. } => CommandAccess::BACKUP,
+            Self::Upsert { .. } => CommandAccess::UPSERT,
+            Self::Delete { .. } => CommandAccess::DELETE,
+            Self::Create(_) => CommandAccess::CREATE,
+            Self::Alter(_) => CommandAccess::ALTER,
+            Self::Drop(_) => CommandAccess::DROP,
+            Self::Compact(_) => CommandAccess::COMPACT,
+            Self::Restore { .. } => CommandAccess::RESTORE,
+            Self::Grant(_) => CommandAccess::GRANT,
+            Self::Revoke(_) => CommandAccess::REVOKE,
+            Self::Status(request) => match request {
+                StatusRequest::Tenants => CommandAccess::STATUS_TENANTS,
+                StatusRequest::Databases => CommandAccess::STATUS_DATABASES,
+                StatusRequest::Schemas { .. } => CommandAccess::STATUS_SCHEMAS,
+                StatusRequest::Drawers { .. } => CommandAccess::STATUS_DRAWERS,
+                StatusRequest::Wal { .. } => CommandAccess::STATUS_WAL,
+                StatusRequest::Storage => CommandAccess::STATUS_STORAGE,
+                StatusRequest::Path { .. } => CommandAccess::STATUS_PATH,
+                StatusRequest::DrawerNames => CommandAccess::STATUS_DRAWER_NAMES,
+                StatusRequest::CachedDrawerCount => CommandAccess::STATUS_CACHED_DRAWER_COUNT,
+            },
+            Self::Execute { .. } => CommandAccess::EXECUTE,
+            Self::ExecuteInScope { .. } => CommandAccess::EXECUTE_IN_SCOPE,
+            Self::ExecuteForTenant { .. } => CommandAccess::EXECUTE_FOR_TENANT,
+        }
+    }
+
+    pub fn validate_access_mode(&self, configured_mode: AccessMode) -> Result<()> {
+        self.access_requirement().validate(configured_mode)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommandResult {
@@ -1131,6 +1170,220 @@ pub enum CommandResult {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn record_and_maintenance_commands_have_explicit_access_requirements() {
+        let drawer = OperationFilter::drawer("book");
+        let query = OperationFilter::query_in("book", json!({"isbn": "123"}));
+        let pointer = OperationFilter::pointer("@book:one");
+        let options = OperationOptions::default();
+
+        for filter in [&drawer, &query, &pointer] {
+            let commands = [
+                Command::Read {
+                    filter: filter.clone(),
+                    options: options.clone().hydrate(false),
+                },
+                Command::Count {
+                    filter: filter.clone(),
+                    options: options.clone(),
+                },
+                Command::Inspect {
+                    filter: filter.clone(),
+                    options: options.clone(),
+                },
+                Command::Upsert {
+                    payload: json!({"title": "Book"}),
+                    filter: filter.clone(),
+                    options: options.clone().create_if_missing(false),
+                },
+                Command::Delete {
+                    filter: filter.clone(),
+                    options: options.clone(),
+                },
+            ];
+            for command in commands {
+                assert_access(&command, AccessMode::ReadWrite);
+            }
+        }
+
+        for mode in [CompactMode::Vacuum, CompactMode::Migrate] {
+            let command = Command::Compact(CompactRequest::drawer_with_mode("book", mode));
+            assert_access(&command, AccessMode::ReadWrite);
+        }
+        for path in ["catalog", "catalog/public", "catalog/public/book"] {
+            assert_access(
+                &Command::Backup {
+                    source_path: path.to_string(),
+                },
+                AccessMode::ReadOnly,
+            );
+        }
+        assert_access(
+            &Command::Restore {
+                destination_path: "catalog".to_string(),
+                archive: BackupArchive {
+                    format: "wardrobe-cli-backup-v1".to_string(),
+                    source_path: "catalog".to_string(),
+                    scope: "wardrobe".to_string(),
+                    files: Vec::new(),
+                },
+            },
+            AccessMode::ReadWrite,
+        );
+    }
+
+    #[test]
+    fn structural_and_permission_commands_require_read_write() {
+        for request in [
+            CreateRequest::database("catalog"),
+            CreateRequest::schema("catalog", "public"),
+            CreateRequest::drawer("catalog", "public", "book"),
+            CreateRequest::tenant_route("tenant", "catalog", "tenant/catalog"),
+            CreateRequest::user(json!({"username": "reader"})),
+        ] {
+            assert_access(&Command::Create(request), AccessMode::ReadWrite);
+        }
+        for request in [
+            DropRequest::database("catalog"),
+            DropRequest::schema("catalog", "public"),
+            DropRequest::drawer("catalog", "public", "book"),
+            DropRequest::schema_rule("book", "index", "isbn", Value::Null),
+            DropRequest::user("reader"),
+        ] {
+            assert_access(&Command::Drop(request), AccessMode::ReadWrite);
+        }
+        for action in ["add", "remove", "rebuild", "unknown"] {
+            let command = Command::Alter(AlterRequest::schema_rule(
+                "book",
+                action,
+                "index",
+                "isbn",
+                Value::Null,
+            ));
+            assert_access(&command, AccessMode::ReadWrite);
+        }
+        for command in [
+            Command::Grant(PermissionRequest::new("reader", "catalog:r")),
+            Command::Revoke(PermissionRequest::new("reader", "catalog:r")),
+        ] {
+            assert_access(&command, AccessMode::ReadWrite);
+        }
+    }
+
+    #[test]
+    fn status_access_depends_on_whether_the_request_flushes_metadata() {
+        for request in [
+            StatusRequest::Tenants,
+            StatusRequest::Databases,
+            StatusRequest::schemas("catalog").into_request(),
+            StatusRequest::drawers("catalog", "public").into_request(),
+            StatusRequest::Wal {
+                database_name: None,
+            },
+            StatusRequest::wal(Some("catalog")).into_request(),
+            StatusRequest::CachedDrawerCount,
+        ] {
+            assert_access(&Command::Status(request), AccessMode::ReadOnly);
+        }
+        for request in [
+            StatusRequest::Storage,
+            StatusRequest::path("catalog/public/book").into_request(),
+            StatusRequest::DrawerNames,
+        ] {
+            assert_access(&Command::Status(request), AccessMode::ReadWrite);
+        }
+    }
+
+    #[test]
+    fn routed_commands_require_read_write_independently_of_the_nested_requirement() {
+        let status = Command::Status(StatusRequest::Databases);
+        let backup = Command::Backup {
+            source_path: "catalog".to_string(),
+        };
+        assert_access(
+            &Command::Execute {
+                coordinate: StorageCoordinate::new("tenant", "catalog", "public"),
+                command: Box::new(status),
+            },
+            AccessMode::ReadWrite,
+        );
+        assert_access(
+            &Command::ExecuteForTenant {
+                tenant_id: "tenant".to_string(),
+                database_name: "catalog".to_string(),
+                schema_name: "public".to_string(),
+                command: Box::new(backup.clone()),
+            },
+            AccessMode::ReadWrite,
+        );
+        for scope in [
+            StorageScope::tenant("tenant", "catalog", "public"),
+            StorageScope::database("catalog"),
+            StorageScope::schema("catalog", "public"),
+            StorageScope::drawer("public"),
+        ] {
+            assert_access(
+                &Command::ExecuteInScope {
+                    scope,
+                    command: Box::new(backup.clone()),
+                },
+                AccessMode::ReadWrite,
+            );
+        }
+    }
+
+    #[test]
+    fn command_access_preserves_wire_format_and_rejects_unknown_commands() {
+        for (payload, mode) in [
+            (
+                json!({"backup": {"source_path": "catalog/public"}}),
+                AccessMode::ReadOnly,
+            ),
+            (
+                json!({"status": {"Path": {"path": "catalog/public"}}}),
+                AccessMode::ReadWrite,
+            ),
+            (json!({"status": "Databases"}), AccessMode::ReadOnly),
+        ] {
+            let command: Command = serde_json::from_value(payload.clone()).unwrap();
+            assert_access(&command, mode);
+            assert_eq!(serde_json::to_value(&command).unwrap(), payload);
+        }
+
+        for unknown in [
+            json!({"unknown": {}}),
+            json!({"status": "Unknown"}),
+            json!({"execute_in_scope": {
+                "scope": {"Database": {"database": "catalog"}},
+                "command": {"unknown": {}}
+            }}),
+        ] {
+            assert!(serde_json::from_value::<Command>(unknown).is_err());
+        }
+    }
+
+    fn assert_access(command: &Command, required_mode: AccessMode) {
+        assert_eq!(
+            command.access_requirement().required_mode(),
+            required_mode,
+            "{command:?}"
+        );
+        assert!(command.validate_access_mode(AccessMode::default()).is_ok());
+        let validation = command.validate_access_mode(AccessMode::ReadOnly);
+        match required_mode {
+            AccessMode::ReadOnly => assert!(validation.is_ok(), "{command:?}"),
+            AccessMode::ReadWrite => {
+                let error = validation.unwrap_err();
+                let violation = error
+                    .get_ref()
+                    .and_then(|error| error.downcast_ref::<crate::AccessModeError>())
+                    .expect("access violation should carry a typed error");
+                assert_eq!(violation.configured_mode, AccessMode::ReadOnly);
+                assert_eq!(violation.required_mode, AccessMode::ReadWrite);
+            }
+        }
+    }
 
     #[test]
     fn storage_diagnosis_defaults_missing_storage_bytes_for_older_payloads() {

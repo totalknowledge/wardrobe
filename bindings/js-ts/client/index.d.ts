@@ -31,6 +31,13 @@ export interface PaginatedReadResult {
   pagination: PaginationMetadata;
 }
 
+export interface ClientTlsConfig {
+  caCert: string;
+  clientCert: string;
+  clientKey: string;
+  serverName: string;
+}
+
 export type OperationFilter =
   | string
   | { drawer: string }
@@ -80,6 +87,14 @@ export declare function relationshipRequest(
 
 export class WardrobeClient {
   static open(connectionString: string): Promise<WardrobeClient>;
+  static openWithProfile(
+    connectionString: string,
+    profilePath: string
+  ): Promise<WardrobeClient>;
+  static openWithTls(
+    connectionString: string,
+    tls: ClientTlsConfig
+  ): Promise<WardrobeClient>;
   close(): Promise<void>;
   upsert(payload: any, filter?: OperationFilter, options?: OperationOptions): Promise<any>;
   read(filter?: OperationFilter, options?: OperationOptions): Promise<any>;

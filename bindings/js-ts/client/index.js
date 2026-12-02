@@ -1,4 +1,7 @@
 const net = require('net');
+const fs = require('node:fs');
+const path = require('node:path');
+const tls = require('node:tls');
 
 const PACKAGE_NAME = '@wardrobe/client';
 const PACKAGE_VERSION = '0.26.725';
@@ -94,9 +97,47 @@ function sendCommand(socket, command) {
   });
 }
 
+function networkTarget(connectionString) {
+  let authority = connectionString.slice('wardrobe://'.length).replace(/\/+$/, '');
+  let host = authority;
+  let port = 24842;
+  if (authority.includes(':')) {
+    const parts = authority.split(':');
+    host = parts[0];
+    port = parseInt(parts[1], 10);
+  }
+  return { host, port };
+}
+
+function readProfileValue(profile, name) {
+  const expression = new RegExp(`^\\s*${name}\\s*=\\s*"([^"]+)"\\s*(?:#.*)?$`, 'm');
+  const match = profile.match(expression);
+  if (!match) {
+    throw new Error(`Wardrobe client profile is missing ${name}`);
+  }
+  return match[1];
+}
+
+function resolveProfilePath(profilePath, value) {
+  return path.isAbsolute(value)
+    ? value
+    : path.resolve(path.dirname(profilePath), value);
+}
+
+function readClientProfile(profilePath) {
+  const profile = fs.readFileSync(profilePath, 'utf8');
+  return {
+    caCert: resolveProfilePath(profilePath, readProfileValue(profile, 'ca_cert')),
+    clientCert: resolveProfilePath(profilePath, readProfileValue(profile, 'client_cert')),
+    clientKey: resolveProfilePath(profilePath, readProfileValue(profile, 'client_key')),
+    serverName: readProfileValue(profile, 'server_name')
+  };
+}
+
 class WardrobeClient {
   constructor(socket) {
     this.socket = socket;
+    this.commandQueue = Promise.resolve();
   }
 
   static async open(connectionString) {
@@ -109,14 +150,7 @@ class WardrobeClient {
         const socketPath = connectionString.slice('wardrobe://unix/'.length);
         socket = net.createConnection({ path: socketPath });
       } else if (connectionString.startsWith('wardrobe://')) {
-        let authority = connectionString.slice('wardrobe://'.length).replace(/\/+$/, '');
-        let host = authority;
-        let port = 24842;
-        if (authority.includes(':')) {
-          const parts = authority.split(':');
-          host = parts[0];
-          port = parseInt(parts[1], 10);
-        }
+        const { host, port } = networkTarget(connectionString);
         socket = net.createConnection({ host, port });
       } else {
         reject(new Error(`Unsupported network connection string: ${connectionString}`));
@@ -133,6 +167,41 @@ class WardrobeClient {
     });
   }
 
+  static async openWithProfile(connectionString, profilePath) {
+    return WardrobeClient.openWithTls(
+      connectionString,
+      readClientProfile(profilePath)
+    );
+  }
+
+  static async openWithTls(connectionString, tlsConfig) {
+    if (!connectionString.startsWith('wardrobe://')
+      || connectionString.startsWith('wardrobe://unix/')) {
+      throw new Error('Certificate profiles apply only to TCP Wardrobe connections');
+    }
+
+    const { host, port } = networkTarget(connectionString);
+    return new Promise((resolve, reject) => {
+      const socket = tls.connect({
+        host,
+        port,
+        servername: tlsConfig.serverName,
+        ca: fs.readFileSync(tlsConfig.caCert),
+        cert: fs.readFileSync(tlsConfig.clientCert),
+        key: fs.readFileSync(tlsConfig.clientKey),
+        rejectUnauthorized: true
+      });
+
+      socket.on('secureConnect', () => {
+        resolve(new WardrobeClient(socket));
+      });
+
+      socket.on('error', (err) => {
+        reject(err);
+      });
+    });
+  }
+
   async close() {
     if (this.socket) {
       this.socket.end();
@@ -140,7 +209,14 @@ class WardrobeClient {
   }
 
   async execute(command) {
-    return sendCommand(this.socket, command);
+    const execution = this.commandQueue.then(() =>
+      sendCommand(this.socket, command)
+    );
+    this.commandQueue = execution.then(
+      () => undefined,
+      () => undefined
+    );
+    return execution;
   }
 
   async upsert(payload, filter, options) {

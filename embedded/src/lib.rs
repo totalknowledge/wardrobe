@@ -2,8 +2,8 @@
 
 pub use crate as wardrobe_embedded;
 pub use wardrobe_client::{
-    ConnectionTarget, DEFAULT_NETWORK_PORT, DriverKind, PROTOCOL_MAGIC, ProtocolFrame,
-    ProtocolOpcode,
+    AccessMode, AccessModeError, CommandAccess, ConnectionTarget, DEFAULT_NETWORK_PORT, DriverKind,
+    PROTOCOL_MAGIC, ProtocolFrame, ProtocolOpcode,
 };
 
 pub mod wrdb_lib;

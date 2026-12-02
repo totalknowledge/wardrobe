@@ -3,6 +3,100 @@ use serde_json::Value;
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessMode {
+    ReadOnly,
+    #[default]
+    ReadWrite,
+}
+
+impl AccessMode {
+    pub const fn permits(self, required: Self) -> bool {
+        match (self, required) {
+            (Self::ReadOnly, Self::ReadOnly)
+            | (Self::ReadWrite, Self::ReadOnly | Self::ReadWrite) => true,
+            (Self::ReadOnly, Self::ReadWrite) => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandAccess {
+    operation: &'static str,
+    required_mode: AccessMode,
+}
+
+impl CommandAccess {
+    pub const READ: Self = Self::new("read", AccessMode::ReadWrite);
+    pub const INSPECT: Self = Self::new("inspect", AccessMode::ReadWrite);
+    pub const COUNT: Self = Self::new("count", AccessMode::ReadWrite);
+    pub const BACKUP: Self = Self::new("backup", AccessMode::ReadOnly);
+    pub const UPSERT: Self = Self::new("upsert", AccessMode::ReadWrite);
+    pub const DELETE: Self = Self::new("delete", AccessMode::ReadWrite);
+    pub const CREATE: Self = Self::new("create", AccessMode::ReadWrite);
+    pub const ALTER: Self = Self::new("alter", AccessMode::ReadWrite);
+    pub const DROP: Self = Self::new("drop", AccessMode::ReadWrite);
+    pub const COMPACT: Self = Self::new("compact", AccessMode::ReadWrite);
+    pub const RESTORE: Self = Self::new("restore", AccessMode::ReadWrite);
+    pub const GRANT: Self = Self::new("grant", AccessMode::ReadWrite);
+    pub const REVOKE: Self = Self::new("revoke", AccessMode::ReadWrite);
+    pub const STATUS_TENANTS: Self = Self::new("status", AccessMode::ReadOnly);
+    pub const STATUS_DATABASES: Self = Self::new("status", AccessMode::ReadOnly);
+    pub const STATUS_SCHEMAS: Self = Self::new("status", AccessMode::ReadOnly);
+    pub const STATUS_DRAWERS: Self = Self::new("status", AccessMode::ReadOnly);
+    pub const STATUS_WAL: Self = Self::new("status", AccessMode::ReadOnly);
+    pub const STATUS_STORAGE: Self = Self::new("status", AccessMode::ReadWrite);
+    pub const STATUS_PATH: Self = Self::new("status", AccessMode::ReadWrite);
+    pub const STATUS_DRAWER_NAMES: Self = Self::new("status", AccessMode::ReadWrite);
+    pub const STATUS_CACHED_DRAWER_COUNT: Self = Self::new("status", AccessMode::ReadOnly);
+    pub const EXECUTE: Self = Self::new("execute", AccessMode::ReadWrite);
+    pub const EXECUTE_IN_SCOPE: Self = Self::new("execute_in_scope", AccessMode::ReadWrite);
+    pub const EXECUTE_FOR_TENANT: Self = Self::new("execute_for_tenant", AccessMode::ReadWrite);
+
+    const fn new(operation: &'static str, required_mode: AccessMode) -> Self {
+        Self {
+            operation,
+            required_mode,
+        }
+    }
+
+    pub const fn required_mode(self) -> AccessMode {
+        self.required_mode
+    }
+
+    pub fn validate(self, configured_mode: AccessMode) -> Result<()> {
+        if configured_mode.permits(self.required_mode) {
+            return Ok(());
+        }
+
+        Err(Error::other(AccessModeError {
+            operation: self.operation,
+            configured_mode,
+            required_mode: self.required_mode,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccessModeError {
+    pub operation: &'static str,
+    pub configured_mode: AccessMode,
+    pub required_mode: AccessMode,
+}
+
+impl std::fmt::Display for AccessModeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{} requires {:?} access but the configured mode is {:?}",
+            self.operation, self.required_mode, self.configured_mode
+        )
+    }
+}
+
+impl std::error::Error for AccessModeError {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OrderDirection {
     Ascending,
@@ -374,6 +468,58 @@ fn resolve_path(base_dir: &Path, raw_path: Option<&str>) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn access_mode_defaults_to_read_write_and_uses_snake_case() {
+        assert_eq!(AccessMode::default(), AccessMode::ReadWrite);
+        assert_ne!(AccessMode::ReadOnly, AccessMode::ReadWrite);
+
+        for (mode, serialized) in [
+            (AccessMode::ReadOnly, r#""read_only""#),
+            (AccessMode::ReadWrite, r#""read_write""#),
+        ] {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), serialized);
+            assert_eq!(
+                serde_json::from_str::<AccessMode>(serialized).unwrap(),
+                mode
+            );
+        }
+
+        for invalid in [r#""unknown""#, r#""ReadOnly""#, "null", "0"] {
+            assert!(serde_json::from_str::<AccessMode>(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn access_mode_permission_matrix() {
+        assert!(AccessMode::ReadOnly.permits(AccessMode::ReadOnly));
+        assert!(!AccessMode::ReadOnly.permits(AccessMode::ReadWrite));
+        assert!(AccessMode::ReadWrite.permits(AccessMode::ReadOnly));
+        assert!(AccessMode::ReadWrite.permits(AccessMode::ReadWrite));
+    }
+
+    #[test]
+    fn access_mode_rejection_wraps_a_distinct_error() {
+        let error = CommandAccess::INSPECT
+            .validate(AccessMode::ReadOnly)
+            .unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::Other);
+        assert_eq!(
+            error
+                .get_ref()
+                .and_then(|error| error.downcast_ref::<AccessModeError>()),
+            Some(&AccessModeError {
+                operation: "inspect",
+                configured_mode: AccessMode::ReadOnly,
+                required_mode: AccessMode::ReadWrite,
+            }),
+        );
+        assert_eq!(
+            error.to_string(),
+            "inspect requires ReadWrite access but the configured mode is ReadOnly",
+        );
+    }
 
     #[test]
     fn test_operation_filter_builders() {

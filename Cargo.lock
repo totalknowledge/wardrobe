@@ -6642,7 +6642,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "uuid",
- "wardrobe-client 0.26.725 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wardrobe-client 0.26.725",
  "x509-parser",
 ]
 
