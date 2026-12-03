@@ -36,10 +36,17 @@ impl Drawer {
                 .iter()
                 .any(|field| field == field_name)
             {
-                if !self.secondary_memory_index.contains_key(field_name) {
+                if !self.secondary_memory_index.contains_key(field_name)
+                    || (self.access_mode == crate::AccessMode::ReadOnly
+                        && !self.validated_secondary_indexes.contains(field_name))
+                {
                     let field_index = self.build_secondary_index(field_name, true)?;
                     self.secondary_memory_index
                         .insert(field_name.to_string(), field_index);
+                    if self.access_mode == crate::AccessMode::ReadOnly {
+                        self.validated_secondary_indexes
+                            .insert(field_name.to_string());
+                    }
                 }
                 continue;
             }
@@ -50,6 +57,14 @@ impl Drawer {
                 if self.query_index_is_materialized(field_name)
                     && self.secondary_index_matches_authoritative(field_name)?
                 {
+                    self.validated_secondary_indexes
+                        .insert(field_name.to_string());
+                } else if self.access_mode == crate::AccessMode::ReadOnly {
+                    let field_index = self.build_secondary_index(field_name, false)?;
+                    self.secondary_memory_index
+                        .insert(field_name.to_string(), field_index);
+                    self.materialized_secondary_indexes
+                        .insert(field_name.to_string(), self.secondary_index_generation);
                     self.validated_secondary_indexes
                         .insert(field_name.to_string());
                 } else {

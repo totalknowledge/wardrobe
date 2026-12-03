@@ -12,7 +12,7 @@ use std::io::{Error, ErrorKind, Result};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
-use wardrobe_client::DEFAULT_NETWORK_PORT;
+use wardrobe_client::{AccessMode, DEFAULT_NETWORK_PORT};
 use x509_parser::extensions::GeneralName;
 use x509_parser::parse_x509_certificate;
 
@@ -33,6 +33,7 @@ pub struct WardrobeConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataConfig {
     pub directory: PathBuf,
+    pub access_mode: AccessMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,6 +167,7 @@ impl Default for WardrobeConfig {
         Self {
             data: DataConfig {
                 directory: PathBuf::from("./wardrobe"),
+                access_mode: AccessMode::default(),
             },
             network: NetworkConfig {
                 tcp_enabled: true,
@@ -308,6 +310,7 @@ impl WardrobeConfig {
 
     pub fn validate_for_server(&self) -> Result<()> {
         self.validate()?;
+        self.validate_server_access_mode()?;
         if !self.network.tcp_enabled && !self.network.unix_socket_enabled {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -333,10 +336,21 @@ impl WardrobeConfig {
         Ok(())
     }
 
+    pub(crate) fn validate_server_access_mode(&self) -> Result<()> {
+        if self.data.access_mode == AccessMode::ReadOnly {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "ReadOnly access is configured through the embedded engine entry points",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn redacted_summary(&self) -> Value {
         json!({
             "data": {
                 "directory": self.data.directory.display().to_string(),
+                "access_mode": self.data.access_mode,
             },
             "network": {
                 "tcp_enabled": self.network.tcp_enabled,
@@ -485,6 +499,7 @@ struct RawWardrobeConfig {
 #[serde(deny_unknown_fields)]
 struct RawDataConfig {
     directory: Option<PathBuf>,
+    access_mode: Option<AccessMode>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -552,6 +567,7 @@ impl RawWardrobeConfig {
             if let Some(directory) = data.directory {
                 config.data.directory = directory;
             }
+            config.data.access_mode = data.access_mode.unwrap_or_default();
         }
 
         if let Some(network) = self.network {

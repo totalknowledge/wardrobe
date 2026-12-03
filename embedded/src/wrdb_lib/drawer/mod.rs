@@ -74,17 +74,28 @@ pub(crate) struct DrawerMetadata {
 
 impl DrawerMetadata {
     pub(crate) fn load(path: &Path) -> std::io::Result<Option<Self>> {
-        if !path.exists() {
-            return Ok(None);
-        }
+        Self::load_with_access_mode(path, crate::AccessMode::ReadWrite)
+    }
 
-        let contents = std::fs::read_to_string(path)?;
+    fn load_with_access_mode(
+        path: &Path,
+        access_mode: crate::AccessMode,
+    ) -> std::io::Result<Option<Self>> {
+        let contents = match std::fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
         if contents.trim().is_empty() {
             return Ok(None);
         }
 
         match serde_json::from_str(&contents) {
             Ok(metadata) => Ok(Some(metadata)),
+            Err(error) if access_mode == crate::AccessMode::ReadOnly => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("Invalid drawer metadata at {}: {error}", path.display()),
+            )),
             Err(_) => Ok(None),
         }
     }
@@ -204,6 +215,7 @@ pub struct VacuumReport {
 }
 
 pub struct Drawer {
+    access_mode: crate::AccessMode,
     pub name: String,
     pub primary_key: String,
     pub unique_constraints: Vec<String>,
@@ -211,7 +223,7 @@ pub struct Drawer {
     data_writer: DatabaseWriter,
     data_reader: DatabaseReader,
     index_writer: DatabaseWriter,
-    metadata_writer: DatabaseWriter,
+    metadata_writer: Option<DatabaseWriter>,
 
     data_recycler: Recycler,
     data_recycler_cache_initialized: bool,

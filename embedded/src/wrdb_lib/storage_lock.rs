@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 pub(crate) const STORAGE_ROOT_LOCK_FILE_NAME: &str = ".wardrobe-storage.lock";
 const SERVER_OWNER: &str = "wardrobe-server";
 const LOCAL_ADMIN_OWNER: &str = "wardrobe-local-admin";
+const EMBEDDED_OWNER: &str = "wardrobe-embedded";
 
 #[derive(Debug)]
 pub(crate) struct StorageRootLockGuard {
@@ -24,12 +25,19 @@ pub(crate) fn acquire_server_lock(root_directory: &Path) -> Result<StorageRootLo
     acquire_lock(root_directory, SERVER_OWNER)
 }
 
+#[cfg(test)]
 pub(crate) fn acquire_local_admin_lock(root_directory: &Path) -> Result<StorageRootLockGuard> {
     acquire_lock(root_directory, LOCAL_ADMIN_OWNER)
 }
 
+pub(crate) fn acquire_embedded_lock(root_directory: &Path) -> Result<StorageRootLockGuard> {
+    acquire_lock(root_directory, EMBEDDED_OWNER)
+}
+
 fn acquire_lock(root_directory: &Path, owner: &str) -> Result<StorageRootLockGuard> {
-    fs::create_dir_all(root_directory)?;
+    if owner != EMBEDDED_OWNER {
+        fs::create_dir_all(root_directory)?;
+    }
     let path = root_directory.join(STORAGE_ROOT_LOCK_FILE_NAME);
 
     loop {
@@ -42,7 +50,7 @@ fn acquire_lock(root_directory: &Path, owner: &str) -> Result<StorageRootLockGua
                 return Ok(StorageRootLockGuard { path, _file: file });
             }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                if should_reclaim_existing_lock(&path, owner)? {
+                if owner != EMBEDDED_OWNER && should_reclaim_existing_lock(&path, owner)? {
                     match fs::remove_file(&path) {
                         Ok(()) => continue,
                         Err(remove_error) if remove_error.kind() == ErrorKind::NotFound => {
@@ -207,11 +215,13 @@ fn storage_locked_error(path: &Path, requester: &str) -> Error {
             "Wardrobe storage root is locked at {}; another Wardrobe process appears to own this storage root. Stop the existing process or remove the stale lock file after verifying no daemon is running",
             path.display()
         )
-    } else {
+    } else if requester == LOCAL_ADMIN_OWNER {
         format!(
             "Wardrobe storage root is locked at {}; use the running Wardrobe server socket for user management or stop the daemon before writing the local authorization ledger",
             path.display()
         )
+    } else {
+        format!("Wardrobe storage root is locked at {}", path.display())
     };
     Error::new(ErrorKind::WouldBlock, message)
 }

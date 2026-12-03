@@ -932,6 +932,20 @@ pub enum StatusRequest {
 }
 
 impl StatusRequest {
+    pub(crate) fn access_requirement(&self) -> CommandAccess {
+        match self {
+            Self::Tenants => CommandAccess::STATUS_TENANTS,
+            Self::Databases => CommandAccess::STATUS_DATABASES,
+            Self::Schemas { .. } => CommandAccess::STATUS_SCHEMAS,
+            Self::Drawers { .. } => CommandAccess::STATUS_DRAWERS,
+            Self::Wal { .. } => CommandAccess::STATUS_WAL,
+            Self::Storage => CommandAccess::STATUS_STORAGE,
+            Self::Path { .. } => CommandAccess::STATUS_PATH,
+            Self::DrawerNames => CommandAccess::STATUS_DRAWER_NAMES,
+            Self::CachedDrawerCount => CommandAccess::STATUS_CACHED_DRAWER_COUNT,
+        }
+    }
+
     pub fn tenants() -> TypedStatusRequest<Vec<String>> {
         TypedStatusRequest::new(Self::Tenants)
     }
@@ -1125,20 +1139,10 @@ impl Command {
             Self::Restore { .. } => CommandAccess::RESTORE,
             Self::Grant(_) => CommandAccess::GRANT,
             Self::Revoke(_) => CommandAccess::REVOKE,
-            Self::Status(request) => match request {
-                StatusRequest::Tenants => CommandAccess::STATUS_TENANTS,
-                StatusRequest::Databases => CommandAccess::STATUS_DATABASES,
-                StatusRequest::Schemas { .. } => CommandAccess::STATUS_SCHEMAS,
-                StatusRequest::Drawers { .. } => CommandAccess::STATUS_DRAWERS,
-                StatusRequest::Wal { .. } => CommandAccess::STATUS_WAL,
-                StatusRequest::Storage => CommandAccess::STATUS_STORAGE,
-                StatusRequest::Path { .. } => CommandAccess::STATUS_PATH,
-                StatusRequest::DrawerNames => CommandAccess::STATUS_DRAWER_NAMES,
-                StatusRequest::CachedDrawerCount => CommandAccess::STATUS_CACHED_DRAWER_COUNT,
-            },
-            Self::Execute { .. } => CommandAccess::EXECUTE,
-            Self::ExecuteInScope { .. } => CommandAccess::EXECUTE_IN_SCOPE,
-            Self::ExecuteForTenant { .. } => CommandAccess::EXECUTE_FOR_TENANT,
+            Self::Status(request) => request.access_requirement(),
+            Self::Execute { command, .. }
+            | Self::ExecuteInScope { command, .. }
+            | Self::ExecuteForTenant { command, .. } => command.access_requirement(),
         }
     }
 
@@ -1192,6 +1196,11 @@ mod tests {
                     filter: filter.clone(),
                     options: options.clone(),
                 },
+            ];
+            for command in commands {
+                assert_access(&command, AccessMode::ReadOnly);
+            }
+            let mutations = [
                 Command::Upsert {
                     payload: json!({"title": "Book"}),
                     filter: filter.clone(),
@@ -1202,7 +1211,7 @@ mod tests {
                     options: options.clone(),
                 },
             ];
-            for command in commands {
+            for command in mutations {
                 assert_access(&command, AccessMode::ReadWrite);
             }
         }
@@ -1272,7 +1281,7 @@ mod tests {
     }
 
     #[test]
-    fn status_access_depends_on_whether_the_request_flushes_metadata() {
+    fn all_status_requests_permit_read_only_access() {
         for request in [
             StatusRequest::Tenants,
             StatusRequest::Databases,
@@ -1283,39 +1292,36 @@ mod tests {
             },
             StatusRequest::wal(Some("catalog")).into_request(),
             StatusRequest::CachedDrawerCount,
-        ] {
-            assert_access(&Command::Status(request), AccessMode::ReadOnly);
-        }
-        for request in [
             StatusRequest::Storage,
             StatusRequest::path("catalog/public/book").into_request(),
             StatusRequest::DrawerNames,
         ] {
-            assert_access(&Command::Status(request), AccessMode::ReadWrite);
+            assert_access(&Command::Status(request), AccessMode::ReadOnly);
         }
     }
 
     #[test]
-    fn routed_commands_require_read_write_independently_of_the_nested_requirement() {
-        let status = Command::Status(StatusRequest::Databases);
-        let backup = Command::Backup {
-            source_path: "catalog".to_string(),
+    fn routed_commands_inherit_the_nested_requirement() {
+        let read = Command::Read {
+            filter: OperationFilter::drawer("book"),
+            options: OperationOptions::default(),
         };
+        let create = Command::Create(CreateRequest::database("catalog"));
         assert_access(
             &Command::Execute {
                 coordinate: StorageCoordinate::new("tenant", "catalog", "public"),
-                command: Box::new(status),
+                command: Box::new(read.clone()),
             },
-            AccessMode::ReadWrite,
+            AccessMode::ReadOnly,
         );
         assert_access(
             &Command::ExecuteForTenant {
                 tenant_id: "tenant".to_string(),
                 database_name: "catalog".to_string(),
                 schema_name: "public".to_string(),
-                command: Box::new(backup.clone()),
+                command: Box::new(read.clone()),
             },
-            AccessMode::ReadWrite,
+            AccessMode::ReadOnly,
         );
         for scope in [
             StorageScope::tenant("tenant", "catalog", "public"),
@@ -1326,7 +1332,7 @@ mod tests {
             assert_access(
                 &Command::ExecuteInScope {
                     scope,
-                    command: Box::new(backup.clone()),
+                    command: Box::new(create.clone()),
                 },
                 AccessMode::ReadWrite,
             );
@@ -1342,7 +1348,7 @@ mod tests {
             ),
             (
                 json!({"status": {"Path": {"path": "catalog/public"}}}),
-                AccessMode::ReadWrite,
+                AccessMode::ReadOnly,
             ),
             (json!({"status": "Databases"}), AccessMode::ReadOnly),
         ] {

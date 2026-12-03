@@ -47,6 +47,12 @@ fn main() -> std::io::Result<()> {
 
 Do not open the same data directory through an embedded process while `wardrobe-server` owns it.
 
+## Read-only access
+
+`WardrobeEngine::open` uses `AccessMode::ReadWrite`. Open an existing root with `WardrobeEngine::builder().directory(path).access_mode(AccessMode::ReadOnly).open()` to query, inspect, check status, and back up its contents. Use `engine.access_mode()` to check the selected mode.
+
+The root directory must permit the transient exclusive lock marker. The database files can have read-only filesystem permissions. If open reports `RecoveryRequiredError`, open the affected storage with a read-write engine to complete recovery before retrying. Dropping the read-only engine releases the lock and cached resources.
+
 ## Operations
 
 The embedded API exposes the canonical `read`, `upsert`, `delete`, `inspect`, `count`, `compact`, `create`, `alter`, `drop`, `backup`, `restore`, `grant`, `revoke`, and `status` operations.

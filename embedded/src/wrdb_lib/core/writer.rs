@@ -12,11 +12,31 @@ pub struct DatabaseWriter {
 
 impl DatabaseWriter {
     pub fn open_drawer<P: AsRef<Path>>(file_path: P) -> std::io::Result<Self> {
-        let file_handle = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .open(file_path)?;
+        Self::open_drawer_with_access_mode(file_path, crate::AccessMode::ReadWrite)
+    }
+
+    pub(crate) fn open_drawer_with_access_mode(
+        file_path: impl AsRef<Path>,
+        access_mode: crate::AccessMode,
+    ) -> std::io::Result<Self> {
+        let path = file_path.as_ref();
+        let file_handle = match access_mode {
+            crate::AccessMode::ReadOnly => File::open(path).map_err(|error| {
+                std::io::Error::new(
+                    error.kind(),
+                    format!(
+                        "Cannot open required drawer file {}: {error}",
+                        path.display()
+                    ),
+                )
+            })?,
+            crate::AccessMode::ReadWrite => OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(path)?,
+        };
 
         Ok(Self { file_handle })
     }

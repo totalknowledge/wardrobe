@@ -7,6 +7,7 @@ use std::path::Path;
 
 const ACCESS_CONTROL_FILE_NAME: &str = "_wardrobe_access_control.json";
 
+#[cfg(test)]
 pub(super) fn manage_user(root_directory: &Path, action: &str, payload: Value) -> Result<Value> {
     let _local_admin_lock = storage_lock::acquire_local_admin_lock(root_directory)?;
     manage_user_locked(root_directory, action, payload)
@@ -16,6 +17,7 @@ pub(super) fn manage_user_with_server_lock(
     root_directory: &Path,
     action: &str,
     payload: Value,
+    _lock: &storage_lock::StorageRootLockGuard,
 ) -> Result<Value> {
     manage_user_locked(root_directory, action, payload)
 }

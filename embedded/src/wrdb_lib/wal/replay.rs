@@ -1,9 +1,26 @@
 use super::transaction::{
-    TransactionWalOperation, TransactionWalRecord, checkpoint_sequence, flush_checkpoint,
-    journal_for_database,
+    TransactionWalOperation, TransactionWalRecord, WAL_CHECKPOINT_FILE_NAME, checkpoint_sequence,
+    flush_checkpoint, journal_for_database, wal_checkpoint_path,
 };
 use super::*;
+use crate::AccessMode;
 
+#[derive(Debug)]
+pub struct RecoveryRequiredError {
+    pub database_path: PathBuf,
+}
+
+impl std::fmt::Display for RecoveryRequiredError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "Storage at {} requires WAL recovery. Open it with a ReadWrite engine to complete recovery",
+            self.database_path.display()
+        )
+    }
+}
+
+impl std::error::Error for RecoveryRequiredError {}
 pub(crate) trait WalReplayExecutor {
     fn replay_upsert(
         database_core: &RwLock<Database>,
@@ -42,18 +59,60 @@ where
         return Ok(());
     }
 
-    let last_checkpoint_sequence = checkpoint_sequence(database_core)?;
+    let last_checkpoint_sequence =
+        checkpoint_sequence(&wal_checkpoint_path(database_core)?, AccessMode::ReadWrite)?;
+    let committed_operations = pending_committed_operations(
+        journal.read_entries()?,
+        last_checkpoint_sequence,
+        AccessMode::ReadWrite,
+    )?;
+
+    if committed_operations.is_empty() {
+        return Ok(());
+    }
+
+    for (_, operation) in committed_operations {
+        replay_wal_operation::<E>(database_core, &operation)?;
+    }
+
+    flush_checkpoint(database_core)
+}
+
+pub(crate) fn validate_read_only(database_path: &Path) -> Result<()> {
+    let checkpoint = checkpoint_sequence(
+        &database_path.join(WAL_CHECKPOINT_FILE_NAME),
+        AccessMode::ReadOnly,
+    )?;
+    let entries =
+        super::format::read_entries(&database_path.join(WAL_FILE_NAME), AccessMode::ReadOnly)?;
+    if !pending_committed_operations(entries, checkpoint, AccessMode::ReadOnly)?.is_empty() {
+        return Err(Error::other(RecoveryRequiredError {
+            database_path: database_path.to_path_buf(),
+        }));
+    }
+    Ok(())
+}
+
+fn pending_committed_operations(
+    entries: Vec<WalEntry>,
+    last_checkpoint_sequence: u64,
+    access_mode: AccessMode,
+) -> Result<Vec<(u64, TransactionWalOperation)>> {
     let mut begun_transactions: HashMap<String, (u64, TransactionWalOperation)> = HashMap::new();
     let mut committed_transactions = HashSet::new();
     let mut aborted_transactions = HashSet::new();
 
-    for entry in journal.read_entries()? {
+    for entry in entries {
         if entry.sequence <= last_checkpoint_sequence {
             continue;
         }
 
-        let Ok(record) = serde_json::from_slice::<TransactionWalRecord>(&entry.payload) else {
-            continue;
+        let record = match serde_json::from_slice::<TransactionWalRecord>(&entry.payload) {
+            Ok(record) => record,
+            Err(error) if access_mode == AccessMode::ReadOnly && entry.scope == "transaction" => {
+                return Err(Error::new(ErrorKind::InvalidData, error));
+            }
+            Err(_) => continue,
         };
 
         match record {
@@ -71,6 +130,17 @@ where
         }
     }
 
+    if access_mode == AccessMode::ReadOnly
+        && begun_transactions.keys().any(|tx_id| {
+            !committed_transactions.contains(tx_id) && !aborted_transactions.contains(tx_id)
+        })
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "Incomplete transaction in WAL requires storage inspection",
+        ));
+    }
+
     let mut committed_operations = begun_transactions
         .into_iter()
         .filter(|(tx_id, _)| {
@@ -80,15 +150,7 @@ where
         .collect::<Vec<_>>();
     committed_operations.sort_by_key(|(sequence, _)| *sequence);
 
-    if committed_operations.is_empty() {
-        return Ok(());
-    }
-
-    for (_, operation) in committed_operations {
-        replay_wal_operation::<E>(database_core, &operation)?;
-    }
-
-    flush_checkpoint(database_core)
+    Ok(committed_operations)
 }
 
 pub(super) fn replay_wal_operation<E>(

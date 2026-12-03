@@ -1,11 +1,12 @@
+use crate::AccessMode;
 use crate::wrdb_lib::drawer::Drawer;
 use crate::wrdb_lib::pointer;
 use crate::wrdb_lib::reverse_relationships::{ReverseRelationshipEntry, ReverseRelationshipIndex};
-use crate::wrdb_lib::wal::{DurabilityPolicy, WalJournal};
+use crate::wrdb_lib::wal::{self, DurabilityPolicy, WalJournal};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Error, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -36,6 +37,7 @@ impl CachedDrawer {
 
 pub struct Database {
     storage_directory: PathBuf,
+    access_mode: AccessMode,
     active_drawers: HashMap<String, CachedDrawer>,
     reverse_relationship_index: ReverseRelationshipIndex,
     mutated_drawers: Mutex<HashSet<String>>,
@@ -46,10 +48,60 @@ pub struct Database {
     wal_size_threshold_bytes: u64,
     wal_ops_threshold_count: u64,
     durability_policy: DurabilityPolicy,
-    pub(crate) wal_journal: WalJournal,
+    pub(crate) wal_journal: Option<WalJournal>,
 }
 
 impl Database {
+    pub(crate) fn validate_read_only_subdirectories(root: &Path) -> std::io::Result<()> {
+        let mut directories = vec![root.to_path_buf()];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(&directory)? {
+                let entry = entry?;
+                let file_type = entry.file_type()?;
+                if file_type.is_symlink() {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        format!(
+                            "ReadOnly storage cannot contain symbolic links: {}",
+                            entry.path().display(),
+                        ),
+                    ));
+                }
+                if !file_type.is_file()
+                    && !file_type.is_dir()
+                    && (entry
+                        .path()
+                        .extension()
+                        .is_some_and(|extension| extension == "drw")
+                        || entry.file_name() == ".wal"
+                        || entry.file_name() == ".wal.meta")
+                {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        format!(
+                            "ReadOnly storage requires a regular file at {}",
+                            entry.path().display(),
+                        ),
+                    ));
+                }
+                if file_type.is_dir() {
+                    directories.push(entry.path());
+                }
+            }
+            if directory != root {
+                Self::initialize_with_access_mode(
+                    directory,
+                    None,
+                    DEFAULT_WAL_SIZE_THRESHOLD,
+                    DEFAULT_WAL_OPS_THRESHOLD,
+                    DurabilityPolicy::Strict,
+                    AccessMode::ReadOnly,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn record_wal_activity(&self, bytes: u64, ops: u64) {
         self.wal_bytes_since_checkpoint
             .fetch_add(bytes, Ordering::Relaxed);
@@ -132,6 +184,24 @@ impl Database {
         wal_ops_threshold_count: u64,
         durability_policy: DurabilityPolicy,
     ) -> std::io::Result<Self> {
+        Self::initialize_with_access_mode(
+            directory_path,
+            max_cached_drawers,
+            wal_size_threshold_bytes,
+            wal_ops_threshold_count,
+            durability_policy,
+            AccessMode::ReadWrite,
+        )
+    }
+
+    pub(crate) fn initialize_with_access_mode(
+        directory_path: impl AsRef<Path>,
+        max_cached_drawers: Option<usize>,
+        wal_size_threshold_bytes: u64,
+        wal_ops_threshold_count: u64,
+        durability_policy: DurabilityPolicy,
+        access_mode: AccessMode,
+    ) -> std::io::Result<Self> {
         if max_cached_drawers == Some(0) {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -152,15 +222,19 @@ impl Database {
         }
 
         let storage_directory = directory_path.as_ref().to_path_buf();
-        if !storage_directory.exists() {
+        if access_mode == AccessMode::ReadOnly {
+            wal::validate_read_only(&storage_directory)?;
+        } else if !storage_directory.exists() {
             std::fs::create_dir_all(&storage_directory)?;
         }
 
-        let wal_journal =
-            WalJournal::at_database_path_with_policy(&storage_directory, durability_policy.clone());
+        let wal_journal = (access_mode == AccessMode::ReadWrite).then(|| {
+            WalJournal::at_database_path_with_policy(&storage_directory, durability_policy.clone())
+        });
 
         let mut database = Self {
             storage_directory,
+            access_mode,
             active_drawers: HashMap::new(),
             reverse_relationship_index: ReverseRelationshipIndex::default(),
             mutated_drawers: Mutex::new(HashSet::new()),
@@ -190,11 +264,12 @@ impl Database {
             return Ok(());
         }
 
-        let initiated_drawer = Drawer::open(
+        let initiated_drawer = Drawer::open_with_access_mode(
             &self.storage_directory,
             drawer_name,
             primary_key,
             unique_constraints,
+            self.access_mode,
         )?;
         let access_tick = self.next_access_tick();
         self.active_drawers.insert(
@@ -281,21 +356,32 @@ impl Database {
         self.reverse_relationship_index.clear();
 
         for drawer_name in self.drawer_names_on_disk()? {
-            let mut drawer =
-                match Drawer::open(&self.storage_directory, &drawer_name, "_id", Vec::new()) {
-                    Ok(drawer) => drawer,
-                    Err(error) if error.kind() == ErrorKind::InvalidData => {
-                        self.reverse_relationship_index.clear();
-                        return Ok(());
-                    }
-                    Err(error) => return Err(error),
-                };
+            let mut drawer = match Drawer::open_with_access_mode(
+                &self.storage_directory,
+                &drawer_name,
+                "_id",
+                Vec::new(),
+                self.access_mode,
+            ) {
+                Ok(drawer) => drawer,
+                Err(error)
+                    if self.access_mode == AccessMode::ReadWrite
+                        && error.kind() == ErrorKind::InvalidData =>
+                {
+                    self.reverse_relationship_index.clear();
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             let relationship_constraints = drawer.relationship_constraints();
             let delete_rules = drawer.delete_rules();
 
             let records = match drawer.find_all_records_with_migration() {
                 Ok(records) => records,
-                Err(error) if error.kind() == ErrorKind::InvalidData => {
+                Err(error)
+                    if self.access_mode == AccessMode::ReadWrite
+                        && error.kind() == ErrorKind::InvalidData =>
+                {
                     self.reverse_relationship_index.clear();
                     return Ok(());
                 }
@@ -370,6 +456,19 @@ impl Database {
                 continue;
             };
 
+            if self.access_mode == AccessMode::ReadOnly
+                && let Some(name) = drawer_name
+                    .strip_suffix("_index")
+                    .or_else(|| drawer_name.strip_suffix("_meta"))
+            {
+                let data = self.drawer_data_file_path(name);
+                if !data.try_exists()? {
+                    return Err(Error::new(
+                        ErrorKind::NotFound,
+                        format!("Missing required drawer data at {}", data.display()),
+                    ));
+                }
+            }
             if drawer_name != ".catalog"
                 && !drawer_name.ends_with("_index")
                 && !drawer_name.ends_with("_meta")
@@ -388,6 +487,17 @@ impl Database {
         primary_key: &str,
         unique_constraints: Vec<String>,
     ) -> std::io::Result<Option<Arc<RwLock<Drawer>>>> {
+        if self.access_mode == AccessMode::ReadOnly
+            && (drawer_name.is_empty()
+                || Path::new(drawer_name)
+                    .components()
+                    .any(|part| !matches!(part, Component::Normal(_))))
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "ReadOnly drawer path must remain within its database",
+            ));
+        }
         if self.active_drawers.contains_key(drawer_name) {
             return Ok(self.use_drawer(drawer_name));
         }
@@ -396,7 +506,12 @@ impl Database {
             let data_file = self.drawer_data_file_path(drawer_name);
             let index_file = self.drawer_index_file_path(drawer_name);
 
-            if !(data_file.exists() && index_file.exists()) {
+            let found = if self.access_mode == AccessMode::ReadOnly {
+                data_file.try_exists()? || index_file.try_exists()?
+            } else {
+                data_file.exists() && index_file.exists()
+            };
+            if !found {
                 return Ok(None);
             }
 

@@ -173,6 +173,16 @@ impl DatabaseReader {
     where
         F: FnMut(u64, &[u8]),
     {
+        self.try_stream_with_offsets(|offset, bytes| {
+            processing_closure(offset, bytes);
+            Ok(())
+        })
+    }
+
+    pub(crate) fn try_stream_with_offsets(
+        &self,
+        mut process: impl FnMut(u64, &[u8]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         let mut reader = self
             .reader
             .lock()
@@ -230,7 +240,7 @@ impl DatabaseReader {
             reader.seek(SeekFrom::Start(track_offset))?;
             let mut slot = vec![0u8; slot_size];
             reader.read_exact(&mut slot)?;
-            processing_closure(track_offset, &slot);
+            process(track_offset, &slot)?;
             track_offset += slot_size as u64;
         }
 

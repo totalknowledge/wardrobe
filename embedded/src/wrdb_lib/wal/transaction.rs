@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) const WAL_CHECKPOINT_FILE_NAME: &str = ".wal.meta";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(super) enum TransactionWalOperation {
@@ -236,6 +238,7 @@ fn harden_database(database_core: &RwLock<Database>) -> Result<()> {
 }
 
 pub(super) fn flush_checkpoint(database_core: &RwLock<Database>) -> Result<()> {
+    journal_for_database(database_core)?;
     let wal_path = wal_path(database_core)?;
     if let Some(parent) = wal_path.parent() {
         fs::create_dir_all(parent)?;
@@ -276,29 +279,45 @@ pub(super) fn flush_checkpoint(database_core: &RwLock<Database>) -> Result<()> {
 
 pub(super) fn journal_for_database(database_core: &RwLock<Database>) -> Result<WalJournal> {
     let db = read_lock(database_core)?;
-    Ok(db.wal_journal.clone())
+    db.wal_journal.clone().ok_or_else(|| {
+        Error::new(
+            ErrorKind::ReadOnlyFilesystem,
+            "ReadOnly database cannot write WAL",
+        )
+    })
 }
 
-pub(super) fn checkpoint_sequence(database_core: &RwLock<Database>) -> Result<u64> {
-    let checkpoint_path = wal_checkpoint_path(database_core)?;
-    if !checkpoint_path.exists() {
-        return Ok(0);
+pub(super) fn checkpoint_sequence(
+    checkpoint_path: &Path,
+    access_mode: crate::AccessMode,
+) -> Result<u64> {
+    let contents = match fs::read_to_string(checkpoint_path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let sequence = serde_json::from_str::<Value>(&contents)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("last_checkpoint_sequence")
+                .and_then(Value::as_u64)
+        });
+    if sequence.is_none() && access_mode == crate::AccessMode::ReadOnly {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("Invalid WAL checkpoint at {}", checkpoint_path.display()),
+        ));
     }
-
-    let contents = fs::read_to_string(checkpoint_path)?;
-    let value = serde_json::from_str::<Value>(&contents).unwrap_or(Value::Null);
-    Ok(value
-        .get("last_checkpoint_sequence")
-        .and_then(Value::as_u64)
-        .unwrap_or(0))
+    Ok(sequence.unwrap_or(0))
 }
 
 fn wal_path(database_core: &RwLock<Database>) -> Result<PathBuf> {
     Ok(database_path(database_core)?.join(WAL_FILE_NAME))
 }
 
-fn wal_checkpoint_path(database_core: &RwLock<Database>) -> Result<PathBuf> {
-    Ok(database_path(database_core)?.join(".wal.meta"))
+pub(super) fn wal_checkpoint_path(database_core: &RwLock<Database>) -> Result<PathBuf> {
+    Ok(database_path(database_core)?.join(WAL_CHECKPOINT_FILE_NAME))
 }
 
 fn database_path(database_core: &RwLock<Database>) -> Result<PathBuf> {

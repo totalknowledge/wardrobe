@@ -56,7 +56,28 @@ struct StructuralBackupTarget {
 pub(crate) fn backup_archive(engine: &WardrobeEngine, source_path: &str) -> Result<BackupArchive> {
     let target =
         structural_backup_target(engine.root_directory(), source_path, "backup source path")?;
-    let files = collect_backup_archive_files(&target)?;
+    let mut staging_root = std::env::temp_dir();
+    if engine.access_mode() == crate::AccessMode::ReadOnly {
+        staging_root = staging_root.canonicalize()?;
+        let storage_root = engine.root_directory().canonicalize()?;
+        if !target
+            .storage_path
+            .canonicalize()?
+            .starts_with(&storage_root)
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Backup source must be within the ReadOnly storage root",
+            ));
+        }
+        if staging_root.starts_with(&storage_root) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Backup staging directory must be outside the ReadOnly storage root",
+            ));
+        }
+    }
+    let files = collect_backup_archive_files(&target, &staging_root)?;
     Ok(BackupArchive {
         format: BACKUP_ARCHIVE_FORMAT.to_string(),
         source_path: target.logical_path,
@@ -165,7 +186,10 @@ fn structural_backup_target(
     })
 }
 
-fn collect_backup_archive_files(target: &StructuralBackupTarget) -> Result<Vec<BackupArchiveFile>> {
+fn collect_backup_archive_files(
+    target: &StructuralBackupTarget,
+    staging_root: &Path,
+) -> Result<Vec<BackupArchiveFile>> {
     match target.scope {
         BackupScope::Wardrobe | BackupScope::Bay => {
             if !target.storage_path.is_dir() {
@@ -178,6 +202,7 @@ fn collect_backup_archive_files(target: &StructuralBackupTarget) -> Result<Vec<B
             collect_directory_archive_files(
                 &target.storage_path,
                 &target.storage_path,
+                staging_root,
                 &mut files,
             )?;
             if files.is_empty() {
@@ -211,6 +236,7 @@ fn collect_backup_archive_files(target: &StructuralBackupTarget) -> Result<Vec<B
                         &target.storage_path,
                         drawer,
                         Path::new(""),
+                        staging_root,
                         &mut files,
                     )?;
                     break;
@@ -233,13 +259,14 @@ fn collect_backup_archive_files(target: &StructuralBackupTarget) -> Result<Vec<B
 fn collect_directory_archive_files(
     base: &Path,
     current: &Path,
+    staging_root: &Path,
     files: &mut Vec<BackupArchiveFile>,
 ) -> Result<()> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
         if path.is_dir() {
-            collect_directory_archive_files(base, &path, files)?;
+            collect_directory_archive_files(base, &path, staging_root, files)?;
         } else if path.is_file() {
             if is_drawer_data_file(&path) {
                 let Some(drawer_name) = path.file_stem().and_then(|stem| stem.to_str()) else {
@@ -252,7 +279,13 @@ fn collect_directory_archive_files(
                         format!("Failed to compute backup relative path: {error}"),
                     )
                 })?;
-                archive_compacted_drawer_files(parent, drawer_name, relative_parent, files)?;
+                archive_compacted_drawer_files(
+                    parent,
+                    drawer_name,
+                    relative_parent,
+                    staging_root,
+                    files,
+                )?;
                 continue;
             }
             if is_drawer_companion_file_with_data(&path) {
@@ -277,13 +310,16 @@ fn archive_compacted_drawer_files(
     source_dir: &Path,
     drawer_name: &str,
     relative_dir: &Path,
+    staging_root: &Path,
     files: &mut Vec<BackupArchiveFile>,
 ) -> Result<()> {
-    let staging = BackupStagingDirectory::create()?;
+    let staging = BackupStagingDirectory::create(staging_root)?;
     for file_name in drawer_file_names(drawer_name) {
         let source = source_dir.join(&file_name);
         if source.is_file() {
-            fs::copy(source, staging.path.join(&file_name))?;
+            let mut input = fs::File::open(source)?;
+            let mut output = fs::File::create(staging.path.join(&file_name))?;
+            std::io::copy(&mut input, &mut output)?;
         }
     }
 
@@ -381,18 +417,23 @@ struct BackupStagingDirectory {
 }
 
 impl BackupStagingDirectory {
-    fn create() -> Result<Self> {
+    fn create(root: &Path) -> Result<Self> {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or_default();
-        let root = std::env::temp_dir();
+        let mut directory = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            directory.mode(0o700);
+        }
         for attempt in 0..100 {
             let path = root.join(format!(
                 "wardrobe-backup-{}-{timestamp}-{attempt}",
                 std::process::id()
             ));
-            match fs::create_dir(&path) {
+            match directory.create(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),

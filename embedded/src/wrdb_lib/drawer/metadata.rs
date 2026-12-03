@@ -284,17 +284,38 @@ impl Drawer {
         primary_key: &str,
         unique_constraints: Vec<String>,
     ) -> std::io::Result<Self> {
+        Self::open_with_access_mode(
+            directory,
+            name,
+            primary_key,
+            unique_constraints,
+            crate::AccessMode::ReadWrite,
+        )
+    }
+
+    pub(crate) fn open_with_access_mode(
+        directory: impl AsRef<Path>,
+        name: &str,
+        primary_key: &str,
+        unique_constraints: Vec<String>,
+        access_mode: crate::AccessMode,
+    ) -> std::io::Result<Self> {
         let base_path = directory.as_ref().to_path_buf();
 
         let data_file_path = base_path.join(format!("{}.drw", name));
         let index_file_path = base_path.join(format!("{}_index.drw", name));
         let meta_file_path = base_path.join(format!("{}_meta.drw", name));
 
-        let data_writer = DatabaseWriter::open_drawer(&data_file_path)?;
+        let data_writer =
+            DatabaseWriter::open_drawer_with_access_mode(&data_file_path, access_mode)?;
         let data_reader = DatabaseReader::open_drawer(&data_file_path)?;
-        let mut index_writer = DatabaseWriter::open_drawer(&index_file_path)?;
+        let mut index_writer =
+            DatabaseWriter::open_drawer_with_access_mode(&index_file_path, access_mode)?;
         let index_reader = DatabaseReader::open_drawer(&index_file_path)?;
-        let metadata_writer = DatabaseWriter::open_drawer(&meta_file_path)?;
+        let writable = access_mode == crate::AccessMode::ReadWrite;
+        let metadata_writer = writable
+            .then(|| DatabaseWriter::open_drawer(&meta_file_path))
+            .transpose()?;
 
         let data_recycler = Recycler::new();
         let mut index_recycler = Recycler::new();
@@ -303,7 +324,20 @@ impl Drawer {
         let mut secondary_memory_index = HashMap::new();
         let mut index_file_offsets = HashMap::new();
         let mut data_block_journal = HashMap::new();
-        let existing_metadata = DrawerMetadata::load(&meta_file_path)?;
+        let existing_metadata =
+            DrawerMetadata::load_with_access_mode(&meta_file_path, access_mode)?;
+        if !writable
+            && existing_metadata.is_none()
+            && (data_writer.current_length()? != 0 || index_writer.current_length()? != 0)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!(
+                    "Missing required drawer metadata at {}",
+                    meta_file_path.display()
+                ),
+            ));
+        }
         let relationship_constraints = existing_metadata
             .as_ref()
             .map(|metadata| metadata.relationship_constraints.clone())
@@ -350,6 +384,14 @@ impl Drawer {
             .unwrap_or(DRAWER_METADATA_FORMAT_VERSION);
         let drawer_needs_format_migration =
             existing_metadata.is_some() && metadata_format_version < DRAWER_METADATA_FORMAT_VERSION;
+        if !writable && metadata_format_version != DRAWER_METADATA_FORMAT_VERSION {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "Drawer '{name}' requires a supported metadata format before ReadOnly access"
+                ),
+            ));
+        }
         let inferred_unique_constraints = if unique_constraints.is_empty() {
             existing_metadata
                 .as_ref()
@@ -433,7 +475,10 @@ impl Drawer {
                                 primary_memory_index.remove(key);
                             }
                         }
-                        index_writer.write_tombstone_at_offset(current_offset, actual_slot_size)?;
+                        if writable {
+                            index_writer
+                                .write_tombstone_at_offset(current_offset, actual_slot_size)?;
+                        }
                         continue;
                     }
 
@@ -457,6 +502,7 @@ impl Drawer {
                         let map_key = format!("{}:{}", field, loaded_key);
                         if let Some((stale_index_offset, stale_slot_size)) =
                             index_file_offsets.insert(map_key, (current_offset, actual_slot_size))
+                            && writable
                         {
                             index_writer
                                 .write_tombstone_at_offset(stale_index_offset, stale_slot_size)?;
@@ -507,6 +553,7 @@ impl Drawer {
         let record_count = primary_memory_index.len();
 
         let mut drawer = Self {
+            access_mode,
             name: name.to_string(),
             primary_key: primary_key.to_string(),
             unique_constraints: inferred_unique_constraints,
@@ -542,11 +589,49 @@ impl Drawer {
             test_metrics: DrawerTestMetrics::default(),
         };
 
-        if !drawer_needs_format_migration {
+        if writable && !drawer_needs_format_migration {
             drawer.persist_metadata()?;
+        } else if !writable {
+            drawer.validate_read_only_data()?;
         }
 
         Ok(drawer)
+    }
+
+    fn validate_read_only_data(&self) -> std::io::Result<()> {
+        use std::io::{Error, ErrorKind};
+
+        let invalid_index = || {
+            Error::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "Drawer '{}' has data inconsistent with its primary index",
+                    self.name
+                ),
+            )
+        };
+        let mut records = 0;
+        self.data_reader.try_stream_with_offsets(|offset, slot| {
+            let Some(record) =
+                BsonBinaryFormat::deserialize_record_with_map(slot, Some(&self.field_name_map))?
+            else {
+                return Ok(());
+            };
+            let record = self.decode_record_from_storage(record);
+            let id = record
+                .get(&self.primary_key)
+                .and_then(Value::as_str)
+                .ok_or_else(&invalid_index)?;
+            if self.primary_memory_index.get(id) != Some(&offset) {
+                return Err(invalid_index());
+            }
+            records += 1;
+            Ok(())
+        })?;
+        if records != self.primary_memory_index.len() {
+            return Err(invalid_index());
+        }
+        Ok(())
     }
 
     pub fn record_count(&self) -> usize {
@@ -563,13 +648,19 @@ impl Drawer {
     }
 
     pub(crate) fn flush_metadata_if_dirty(&mut self) -> std::io::Result<()> {
-        if self.metadata_dirty {
+        if self.access_mode == crate::AccessMode::ReadWrite && self.metadata_dirty {
             self.persist_metadata()?;
         }
         Ok(())
     }
 
     pub(super) fn persist_metadata(&mut self) -> std::io::Result<()> {
+        let metadata_writer = self.metadata_writer.as_mut().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::ReadOnlyFilesystem,
+                "ReadOnly drawer cannot persist metadata",
+            )
+        })?;
         #[cfg(test)]
         {
             self.test_metrics.persist_metadata_calls += 1;
@@ -593,7 +684,7 @@ impl Drawer {
             self.timestamps_enabled,
         );
         let serialized = serde_json::to_vec_pretty(&metadata)?;
-        self.metadata_writer.rewrite_all(&serialized)?;
+        metadata_writer.rewrite_all(&serialized)?;
         self.metadata_dirty = false;
         Ok(())
     }

@@ -60,6 +60,64 @@ impl CatalogRegistry {
         })
     }
 
+    pub(crate) fn validate_read_only_storage(&self, root: &Path) -> Result<()> {
+        use super::validation;
+
+        let canonical_root = root.canonicalize()?;
+        for route in self.tenant_routes.values() {
+            validation::validate_catalog_location(&route.location)?;
+            let path = root.join(&route.location).canonicalize()?;
+            if !path.starts_with(&canonical_root) {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    format!(
+                        "Tenant route is outside the storage root at {}",
+                        path.display()
+                    ),
+                ));
+            }
+            if !fs::metadata(&path)?.is_dir() {
+                return Err(Error::new(
+                    ErrorKind::NotADirectory,
+                    format!("Invalid tenant route at {}", path.display()),
+                ));
+            }
+        }
+
+        for entry in self.entries.values() {
+            validation::validate_schema_name(&entry.schema)?;
+            validation::validate_drawer_name(&entry.drawer)?;
+            let database_path = validation::database_path_from_name(root, &entry.database)?;
+            let conventional_file = database_path
+                .join(&entry.schema)
+                .join(format!("{}.drw", entry.drawer));
+            if conventional_file.is_file() {
+                continue;
+            }
+
+            let location = Path::new(&entry.location);
+            let stored_file = if location
+                .extension()
+                .is_some_and(|extension| extension == "drw")
+            {
+                location.to_path_buf()
+            } else {
+                location.join(format!("{}.drw", entry.drawer))
+            };
+            let stored_file = stored_file.canonicalize()?;
+            if !stored_file.starts_with(&canonical_root) || !stored_file.is_file() {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    format!(
+                        "Invalid catalog drawer location at {}",
+                        stored_file.display()
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn persist_to_root(&self, root_directory: &Path) -> Result<()> {
         fs::create_dir_all(root_directory)?;
         fs::write(root_directory.join(CATALOG_FILE_NAME), self.to_bytes()?)

@@ -42,15 +42,18 @@ impl WardrobeEngine {
 
         let mut routed_databases = Self::write_lock(&self.routed_databases)?;
         if !routed_databases.contains_key(&route) {
-            let database = Database::initialize_with_cache_limit_wal_thresholds_and_durability(
+            let database = Database::initialize_with_access_mode(
                 storage_path,
                 self.max_cached_drawers,
                 self.wal_size_threshold_bytes,
                 self.wal_ops_threshold_count,
                 self.durability_policy.clone(),
+                self.access_mode,
             )?;
             let database = Arc::new(RwLock::new(database));
-            wal::recover_database::<Self>(&database)?;
+            if self.access_mode == crate::AccessMode::ReadWrite {
+                wal::recover_database::<Self>(&database)?;
+            }
             routed_databases.insert(route.clone(), database);
         }
 

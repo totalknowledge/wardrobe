@@ -267,16 +267,17 @@ pub(super) fn execute_for_tenant(
         catalog_validation::catalog_location_path(&engine.root_directory, &tenant_route.location);
     let schema_path = routing::tenant_schema_path(&route_path, schema_name);
     wal::append_command(engine, &schema_path, Some(schema_name), &command)?;
-    let routed_database = RwLock::new(
-        Database::initialize_with_cache_limit_wal_thresholds_and_durability(
-            &schema_path,
-            engine.max_cached_drawers,
-            engine.wal_size_threshold_bytes,
-            engine.wal_ops_threshold_count,
-            engine.durability_policy.clone(),
-        )?,
-    );
-    wal::recover_database::<WardrobeEngine>(&routed_database)?;
+    let routed_database = RwLock::new(Database::initialize_with_access_mode(
+        &schema_path,
+        engine.max_cached_drawers,
+        engine.wal_size_threshold_bytes,
+        engine.wal_ops_threshold_count,
+        engine.durability_policy.clone(),
+        engine.access_mode(),
+    )?);
+    if engine.access_mode() == crate::AccessMode::ReadWrite {
+        wal::recover_database::<WardrobeEngine>(&routed_database)?;
+    }
     let result =
         command_dispatch::execute_in_database::<WardrobeEngine>(&routed_database, command, None)?;
     register_implicit_drawer_if_upsert(

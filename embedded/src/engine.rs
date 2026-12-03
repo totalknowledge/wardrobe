@@ -9,8 +9,10 @@ use crate::wrdb_lib::registry::CatalogRegistry;
 use crate::wrdb_lib::routing::{DatabaseRoute, ExecutionContext};
 use crate::wrdb_lib::storage_lock::{self, StorageRootLockGuard};
 use crate::wrdb_lib::wal::{self, DurabilityPolicy, WalJournal, WalVerification};
+use crate::{AccessMode, CommandAccess};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::fs;
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -38,6 +40,7 @@ pub use crate::wrdb_lib::storage::{
 
 pub struct WardrobeEngine {
     root_directory: PathBuf,
+    access_mode: AccessMode,
     registry: RwLock<CatalogRegistry>,
     database_core: RwLock<Database>,
     routed_databases: RwLock<HashMap<DatabaseRoute, Arc<RwLock<Database>>>>,
@@ -45,8 +48,8 @@ pub struct WardrobeEngine {
     wal_size_threshold_bytes: u64,
     wal_ops_threshold_count: u64,
     durability_policy: DurabilityPolicy,
-    server_lock: Option<StorageRootLockGuard>,
     logical_wal_journals: RwLock<HashMap<PathBuf, WalJournal>>,
+    server_lock: StorageRootLockGuard,
 }
 
 #[derive(Debug, Clone)]
@@ -402,11 +405,13 @@ impl WardrobeEngine {
 
     pub fn open_with_config(config: WardrobeConfig) -> Result<Self> {
         config.validate()?;
-        Self::open_with_optional_limits_and_durability(
-            config.data.directory.to_string_lossy().as_ref(),
+        Self::open_with_optional_limits_and_durability_and_lock(
+            &config.data.directory,
             config.cache.max_cached_drawers,
             Some((config.wal.checkpoint_size_bytes, config.wal.checkpoint_ops)),
             config.wal.durability,
+            config.data.access_mode,
+            None,
         )
     }
 
@@ -473,23 +478,26 @@ impl WardrobeEngine {
         let root_directory = PathBuf::from(directory);
         let server_lock = storage_lock::acquire_server_lock(&root_directory)?;
         Self::open_with_optional_limits_and_durability_and_lock(
-            directory,
+            &root_directory,
             None,
             None,
             durability_policy,
+            AccessMode::ReadWrite,
             Some(server_lock),
         )
     }
 
     pub fn open_for_server_with_config(config: WardrobeConfig) -> Result<Self> {
         config.validate()?;
+        config.validate_server_access_mode()?;
         let root_directory = config.data.directory.clone();
         let server_lock = storage_lock::acquire_server_lock(&root_directory)?;
         Self::open_with_optional_limits_and_durability_and_lock(
-            root_directory.to_string_lossy().as_ref(),
+            &root_directory,
             config.cache.max_cached_drawers,
             Some((config.wal.checkpoint_size_bytes, config.wal.checkpoint_ops)),
             config.wal.durability,
+            AccessMode::ReadWrite,
             Some(server_lock),
         )
     }
@@ -501,73 +509,112 @@ impl WardrobeEngine {
         durability_policy: DurabilityPolicy,
     ) -> Result<Self> {
         Self::open_with_optional_limits_and_durability_and_lock(
-            directory,
+            Path::new(directory),
             max_cached_drawers,
             wal_thresholds,
             durability_policy,
+            AccessMode::ReadWrite,
             None,
         )
     }
 
     fn open_with_optional_limits_and_durability_and_lock(
-        directory: &str,
+        directory: &Path,
         max_cached_drawers: Option<usize>,
         wal_thresholds: Option<(u64, u64)>,
         durability_policy: DurabilityPolicy,
+        access_mode: AccessMode,
         server_lock: Option<StorageRootLockGuard>,
     ) -> Result<Self> {
-        let root_directory = PathBuf::from(directory);
-        let registry = CatalogRegistry::open_or_initialize(&root_directory)?;
+        let root_directory = match access_mode {
+            AccessMode::ReadOnly => directory.canonicalize()?,
+            AccessMode::ReadWrite => directory.to_path_buf(),
+        };
+        let directory = root_directory.as_path();
+        let server_lock = match server_lock {
+            Some(lock) => lock,
+            None => {
+                if access_mode == AccessMode::ReadWrite {
+                    fs::create_dir_all(directory)?;
+                } else if !fs::metadata(directory)?.is_dir() {
+                    return Err(Error::new(
+                        ErrorKind::NotADirectory,
+                        "Wardrobe storage root is not a directory",
+                    ));
+                }
+                storage_lock::acquire_embedded_lock(directory)?
+            }
+        };
+        let registry = match access_mode {
+            AccessMode::ReadOnly => {
+                let catalog = directory.join(crate::CATALOG_FILE_NAME);
+                if !fs::symlink_metadata(&catalog)?.is_file() {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        format!("Expected a regular catalog file at {}", catalog.display()),
+                    ));
+                }
+                let registry = CatalogRegistry::load_from_root(directory)?;
+                Database::validate_read_only_subdirectories(directory)?;
+                registry.validate_read_only_storage(directory)?;
+                registry
+            }
+            AccessMode::ReadWrite => CatalogRegistry::open_or_initialize(directory)?,
+        };
         let (default_wal_size_threshold, default_wal_ops_threshold) =
             Database::default_wal_thresholds();
         let (wal_size_threshold_bytes, wal_ops_threshold_count) =
             wal_thresholds.unwrap_or((default_wal_size_threshold, default_wal_ops_threshold));
-        let database_core = Database::initialize_with_cache_limit_wal_thresholds_and_durability(
+        let database_core = Database::initialize_with_access_mode(
             &root_directory,
             max_cached_drawers,
             wal_size_threshold_bytes,
             wal_ops_threshold_count,
             durability_policy.clone(),
+            access_mode,
         )?;
         let database_core = RwLock::new(database_core);
-        let recovery_started = Instant::now();
-        engine_log(
-            ApplicationLogLevel::Info,
-            "recovery_start",
-            vec![
-                ("operation", "recovery".to_string()),
-                ("storage_root", root_directory.display().to_string()),
-            ],
-        );
-        if let Err(error) = wal::recover_database::<Self>(&database_core) {
-            let mut fields = vec![
-                ("operation", "recovery".to_string()),
-                ("storage_root", root_directory.display().to_string()),
-                (
-                    "duration_us",
-                    recovery_started.elapsed().as_micros().to_string(),
-                ),
-                ("success", "false".to_string()),
-            ];
-            fields.extend(error_log_fields(&error));
-            engine_log(ApplicationLogLevel::Error, "recovery_failure", fields);
-            return Err(error);
+        if access_mode == AccessMode::ReadWrite {
+            let recovery_started = Instant::now();
+            engine_log(
+                ApplicationLogLevel::Info,
+                "recovery_start",
+                vec![
+                    ("operation", "recovery".to_string()),
+                    ("storage_root", root_directory.display().to_string()),
+                ],
+            );
+            if let Err(error) = wal::recover_database::<Self>(&database_core) {
+                let mut fields = vec![
+                    ("operation", "recovery".to_string()),
+                    ("storage_root", root_directory.display().to_string()),
+                    (
+                        "duration_us",
+                        recovery_started.elapsed().as_micros().to_string(),
+                    ),
+                    ("success", "false".to_string()),
+                ];
+                fields.extend(error_log_fields(&error));
+                engine_log(ApplicationLogLevel::Error, "recovery_failure", fields);
+                return Err(error);
+            }
+            engine_log(
+                ApplicationLogLevel::Info,
+                "recovery_finish",
+                vec![
+                    ("operation", "recovery".to_string()),
+                    ("storage_root", root_directory.display().to_string()),
+                    (
+                        "duration_us",
+                        recovery_started.elapsed().as_micros().to_string(),
+                    ),
+                    ("success", "true".to_string()),
+                ],
+            );
         }
-        engine_log(
-            ApplicationLogLevel::Info,
-            "recovery_finish",
-            vec![
-                ("operation", "recovery".to_string()),
-                ("storage_root", root_directory.display().to_string()),
-                (
-                    "duration_us",
-                    recovery_started.elapsed().as_micros().to_string(),
-                ),
-                ("success", "true".to_string()),
-            ],
-        );
         Ok(Self {
             root_directory,
+            access_mode,
             registry: RwLock::new(registry),
             database_core,
             routed_databases: RwLock::new(HashMap::new()),
@@ -581,6 +628,12 @@ impl WardrobeEngine {
     }
 
     pub(crate) fn logical_wal_journal(&self, database_path: &Path) -> Result<WalJournal> {
+        if self.access_mode == AccessMode::ReadOnly {
+            return Err(Error::new(
+                ErrorKind::ReadOnlyFilesystem,
+                "ReadOnly engine cannot create a writable WAL journal",
+            ));
+        }
         let mut journals = self
             .logical_wal_journals
             .write()
@@ -606,6 +659,7 @@ impl WardrobeEngine {
         F: Into<OperationFilter>,
         O: Into<OperationOptions>,
     {
+        CommandAccess::UPSERT.validate(self.access_mode)?;
         let options = options.into();
         let context = UpsertContext::from_filter(filter.into())?;
         let pointers = self.upsert_normalized_payload(payload.into(), context, &options)?;
@@ -617,6 +671,7 @@ impl WardrobeEngine {
         F: Into<OperationFilter>,
         O: Into<OperationOptions>,
     {
+        CommandAccess::READ.validate(self.access_mode)?;
         let options = options.into();
         let selection = OperationSelection::from_filter(filter.into())?;
         let mut query_records = self.read_selection_records(&selection, &options)?;
@@ -661,6 +716,7 @@ impl WardrobeEngine {
         F: Into<OperationFilter>,
         O: Into<OperationOptions>,
     {
+        CommandAccess::COUNT.validate(self.access_mode)?;
         let options = options.into();
         let selection = OperationSelection::from_filter(filter.into())?;
         if !selection.pointers.is_empty() {
@@ -698,6 +754,7 @@ impl WardrobeEngine {
         F: Into<OperationFilter>,
         O: Into<OperationOptions>,
     {
+        CommandAccess::DELETE.validate(self.access_mode)?;
         let _options = options.into();
         let selection = OperationSelection::from_filter(filter.into())?;
         if !selection.pointers.is_empty() {
@@ -731,6 +788,7 @@ impl WardrobeEngine {
     where
         C: Into<CompactRequest>,
     {
+        CommandAccess::COMPACT.validate(self.access_mode)?;
         match request.into() {
             CompactRequest::Drawer { drawer_name, mode } => {
                 let mode_label = match mode {
@@ -795,6 +853,7 @@ impl WardrobeEngine {
         F: Into<OperationFilter>,
         O: Into<OperationOptions>,
     {
+        CommandAccess::INSPECT.validate(self.access_mode)?;
         let selection = OperationSelection::from_filter(filter.into())?;
         let drawer_name = selection.required_drawer("inspect")?;
         diagnostics::inspect_drawer(self, &drawer_name).map(InspectResult::Drawer)
@@ -1054,6 +1113,7 @@ impl WardrobeEngine {
     where
         A: Into<AlterRequest>,
     {
+        CommandAccess::ALTER.validate(self.access_mode)?;
         match request.into() {
             AlterRequest::SchemaRule {
                 drawer_name,
@@ -1074,6 +1134,10 @@ impl WardrobeEngine {
     }
 
     pub fn backup(&self, source_path: &str) -> Result<BackupArchive> {
+        CommandAccess::BACKUP.validate(self.access_mode)?;
+        if self.access_mode == AccessMode::ReadOnly {
+            return self.backup_archive(source_path);
+        }
         let started = Instant::now();
         engine_log(
             ApplicationLogLevel::Info,
@@ -1112,6 +1176,7 @@ impl WardrobeEngine {
     }
 
     pub fn restore(&self, destination_path: &str, archive: BackupArchive) -> Result<RestoreReport> {
+        CommandAccess::RESTORE.validate(self.access_mode)?;
         let started = Instant::now();
         let archive_scope = archive.scope.clone();
         let archive_file_count = archive.files.len();
@@ -1160,6 +1225,7 @@ impl WardrobeEngine {
     where
         C: Into<CreateRequest>,
     {
+        CommandAccess::CREATE.validate(self.access_mode)?;
         match request.into() {
             CreateRequest::Database { database_name } => {
                 boundary_execution::create_database(self, &database_name)
@@ -1199,6 +1265,7 @@ impl WardrobeEngine {
     where
         D: Into<DropRequest>,
     {
+        CommandAccess::DROP.validate(self.access_mode)?;
         match request.into() {
             DropRequest::Database { database_name } => {
                 boundary_execution::drop_database(self, &database_name)
@@ -1234,14 +1301,19 @@ impl WardrobeEngine {
     }
 
     pub fn grant(&self, request: PermissionRequest) -> Result<Value> {
+        CommandAccess::GRANT.validate(self.access_mode)?;
         self.manage_user_authorization("grant_permission", request.into_payload())
     }
 
     pub fn revoke(&self, request: PermissionRequest) -> Result<Value> {
+        CommandAccess::REVOKE.validate(self.access_mode)?;
         self.manage_user_authorization("revoke_permission", request.into_payload())
     }
 
     pub(crate) fn flush_all_metadata(&self) -> Result<()> {
+        if self.access_mode == AccessMode::ReadOnly {
+            return Ok(());
+        }
         {
             let db = Self::read_lock(&self.database_core)?;
             db.flush_all_drawers_metadata()?;
@@ -1261,6 +1333,7 @@ impl WardrobeEngine {
         S: StatusRequestOutput,
     {
         let request = request.into_status_request();
+        request.access_requirement().validate(self.access_mode)?;
         let payload = self.status_payload(request)?;
         S::decode_status_payload(payload)
     }
@@ -1337,6 +1410,10 @@ impl WardrobeEngine {
         &self.root_directory
     }
 
+    pub fn access_mode(&self) -> AccessMode {
+        self.access_mode
+    }
+
     pub fn configured_max_cached_drawers(&self) -> Option<usize> {
         self.max_cached_drawers
     }
@@ -1354,11 +1431,12 @@ impl WardrobeEngine {
     }
 
     fn manage_user_authorization(&self, action: &str, payload: Value) -> Result<Value> {
-        if self.server_lock.is_some() {
-            access_control::manage_user_with_server_lock(&self.root_directory, action, payload)
-        } else {
-            access_control::manage_user(&self.root_directory, action, payload)
-        }
+        access_control::manage_user_with_server_lock(
+            &self.root_directory,
+            action,
+            payload,
+            &self.server_lock,
+        )
     }
 
     pub(crate) fn cached_drawer_count(&self) -> Result<usize> {
@@ -1394,10 +1472,12 @@ impl WardrobeEngine {
         coordinate: StorageCoordinate,
         command: Command,
     ) -> Result<CommandResult> {
+        command.validate_access_mode(self.access_mode)?;
         boundary_execution::execute(self, coordinate, command)
     }
 
     pub fn execute_in_scope(&self, scope: StorageScope, command: Command) -> Result<CommandResult> {
+        command.validate_access_mode(self.access_mode)?;
         boundary_execution::execute_in_scope(self, scope, command)
     }
 
@@ -1455,10 +1535,12 @@ impl WardrobeEngine {
         schema_name: &str,
         command: Command,
     ) -> Result<CommandResult> {
+        command.validate_access_mode(self.access_mode)?;
         boundary_execution::execute_for_tenant(self, tenant_id, database_name, schema_name, command)
     }
 
     pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
+        command.validate_access_mode(self.access_mode)?;
         boundary_execution::execute_command(self, command)
     }
 }
@@ -1479,6 +1561,11 @@ impl WardrobeEngineBuilder {
 
     pub fn directory(mut self, directory: impl Into<PathBuf>) -> Self {
         self.config.data.directory = directory.into();
+        self
+    }
+
+    pub fn access_mode(mut self, access_mode: AccessMode) -> Self {
+        self.config.data.access_mode = access_mode;
         self
     }
 

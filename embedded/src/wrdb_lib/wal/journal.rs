@@ -172,12 +172,20 @@ impl WalJournal {
 
     fn initialize_locked(&self, state: &mut WalJournalState) -> Result<()> {
         if state.next_sequence.is_none() {
-            state.next_sequence = Some(
-                read_entries_from_path(&self.inner.path)?
-                    .last()
-                    .map(|entry| entry.sequence + 1)
-                    .unwrap_or(1),
-            );
+            let checkpoint = super::transaction::checkpoint_sequence(
+                &self
+                    .inner
+                    .path
+                    .with_file_name(super::transaction::WAL_CHECKPOINT_FILE_NAME),
+                crate::AccessMode::ReadWrite,
+            )?;
+            let last_on_disk = read_entries_from_path(&self.inner.path)?
+                .last()
+                .map_or(0, |entry| entry.sequence);
+            state.next_sequence =
+                Some(last_on_disk.max(checkpoint).checked_add(1).ok_or_else(|| {
+                    Error::new(ErrorKind::InvalidData, "WAL sequence is exhausted")
+                })?);
         }
 
         if state.file.is_none() {

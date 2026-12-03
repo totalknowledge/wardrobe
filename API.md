@@ -52,26 +52,42 @@ pub fn uses_socket_transport(&self) -> bool
 
 ## Access Modes
 
-`AccessMode` is shared by `wardrobe-client` and `wardrobe-embedded`. It describes the maximum operations an engine or client instance may perform once enforcement is wired in. `ReadOnly` permits only operations classified as read-only. `ReadWrite`, the default, permits either classification. The Serde values are `"read_only"` and `"read_write"`.
+`WardrobeEngine::open` defaults to `AccessMode::ReadWrite`. To open an existing root for reading, set `AccessMode::ReadOnly` through the builder or set `data.access_mode` in `WardrobeConfig`. TOML accepts `"read_only"` and `"read_write"` under `[data]`. Read the selected mode with `engine.access_mode()`. To change modes, drop the engine and reopen the root.
 
-For a typed `wardrobe_embedded::Command`, call `command.access_requirement().required_mode()` to inspect the requirement or `command.validate_access_mode(mode)` to check it. `wardrobe_client::CommandAccess` exposes the same requirements for callers that already know the operation and request variant. These checks only evaluate the access mode. They perform no I/O and leave argument validation and execution to the caller.
+```rust
+use wardrobe_embedded::{AccessMode, OperationOptions, WardrobeEngine};
+
+fn main() -> std::io::Result<()> {
+    let engine = WardrobeEngine::builder()
+        .directory("./wardrobe-data")
+        .access_mode(AccessMode::ReadOnly)
+        .open()?;
+
+    let books = engine.read("book", None::<OperationOptions>)?;
+    let count = engine.count("book", None::<OperationOptions>)?;
+    println!("{books:?} ({count} books)");
+    Ok(())
+}
+```
+
+For a typed `Command`, call `command.access_requirement().required_mode()` to inspect the requirement or `command.validate_access_mode(mode)` to check it in memory. `CommandAccess` exposes the same requirements for callers that already know the operation and request variant.
 
 | Minimum mode | Commands and request variants |
 | --- | --- |
-| `ReadOnly` | `Backup` at wardrobe, bay, or drawer scope. Backup reads the source and compacts temporary copies. |
-| `ReadOnly` | `Status` with `Tenants`, `Databases`, `Schemas`, `Drawers`, `Wal`, or `CachedDrawerCount`. These command paths use inventory, discovery, verification, or cache reads. |
-| `ReadWrite` | `Read` and `Count` can persist drawer metadata and lazily migrate records. `Inspect` counts through that same path and its command dispatch also flushes metadata. |
-| `ReadWrite` | `Status` with `Storage`, `Path`, or `DrawerNames`. These command paths flush dirty metadata. |
-| `ReadWrite` | `Upsert`, `Delete`, `Create`, `Alter`, `Drop`, `Compact`, `Restore`, `Grant`, and `Revoke`, across their request variants. |
-| `ReadWrite` | `Execute`, `ExecuteInScope`, and `ExecuteForTenant`. Routed execution can initialize storage or replay WAL before dispatch. Drawer scope uses the existing database executor, whose supported operations currently require `ReadWrite`. |
+| `ReadOnly` | `Read`, `Count`, `Inspect`, and all `Status` requests. |
+| `ReadOnly` | `Backup` at wardrobe, bay, or drawer scope. The operating system temporary directory must be outside the storage root. |
+| `ReadWrite` | `Upsert`, `Delete`, `Create`, `Alter`, `Drop`, `Compact`, `Restore`, `Grant`, and `Revoke`. |
+| Inherited | `Execute`, `ExecuteInScope`, and `ExecuteForTenant` use the nested command's mode. The existing scope still determines which commands can execute there. |
 
-The table describes the typed command dispatch paths. Direct `WardrobeEngine::status` currently attempts a metadata flush for every status request. A future read-only engine must use side-effect-free paths for any operations it permits.
+A rejected command returns a `std::io::Error` carrying `AccessModeError`. Use `error.get_ref()` and `downcast_ref::<AccessModeError>()` to inspect its `operation`, `configured_mode`, and `required_mode`.
 
-On rejection, validation returns a `std::io::Error` carrying `AccessModeError`. Use `error.get_ref()` and `downcast_ref::<AccessModeError>()` to distinguish it from other errors. Its fields are `operation`, `configured_mode`, and `required_mode`.
+Read-only open requires an existing catalog and consistent data and index files. Nonempty drawers also require current-format metadata. Missing required files report `NotFound`. Inconsistent storage or unsupported formats report storage validation errors. A WAL with committed operations beyond its checkpoint returns a typed `RecoveryRequiredError`. Open and close the root with a `ReadWrite` engine to replay and checkpoint it. For WALs below the root, open the affected route with the write engine before closing it. Complete logical WAL records alone do not require replay. Malformed or incomplete WAL state can require separate storage inspection.
 
-The access mode types and validators are available now. Instance configuration and automatic enforcement are future work. Embedded enforcement must gate storage initialization, routed execution, and shutdown as well as command dispatch. Remote enforcement will check commands locally before sending them. Server authorization remains authoritative, and certificate authentication, tenant and drawer restrictions, storage locks, and filesystem permissions apply independently of access mode.
+Both modes acquire the existing exclusive root lock. A second engine, including another reader, receives `WouldBlock` while the first has the root open. The root directory must allow creation and removal of the transient `.wardrobe-storage.lock` marker. Database files can be read-only at the filesystem level. Dropping a read-only engine releases its files, caches, and lock without database writeback. Filesystem-managed access times can change, and the transient lock can change the root directory's modification time.
 
-Every new `Command` or `StatusRequest` variant needs an explicit classification. Review all execution paths for persistent side effects before assigning `ReadOnly`. Unknown serialized command variants fail deserialization.
+Access mode enforcement is available on the embedded engine. Operating-system permissions and existing scope restrictions still apply. The remote client and bindings have no access mode configuration in this story. Remote authorization stays with the server.
+
+New `Command` and `StatusRequest` variants need an explicit classification. Review all execution paths for persistent side effects before assigning `ReadOnly`. Unknown serialized command variants fail deserialization.
 
 ## Shared Operation Shape
 

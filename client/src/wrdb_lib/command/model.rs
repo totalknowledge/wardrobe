@@ -28,9 +28,9 @@ pub struct CommandAccess {
 }
 
 impl CommandAccess {
-    pub const READ: Self = Self::new("read", AccessMode::ReadWrite);
-    pub const INSPECT: Self = Self::new("inspect", AccessMode::ReadWrite);
-    pub const COUNT: Self = Self::new("count", AccessMode::ReadWrite);
+    pub const READ: Self = Self::new("read", AccessMode::ReadOnly);
+    pub const INSPECT: Self = Self::new("inspect", AccessMode::ReadOnly);
+    pub const COUNT: Self = Self::new("count", AccessMode::ReadOnly);
     pub const BACKUP: Self = Self::new("backup", AccessMode::ReadOnly);
     pub const UPSERT: Self = Self::new("upsert", AccessMode::ReadWrite);
     pub const DELETE: Self = Self::new("delete", AccessMode::ReadWrite);
@@ -46,9 +46,9 @@ impl CommandAccess {
     pub const STATUS_SCHEMAS: Self = Self::new("status", AccessMode::ReadOnly);
     pub const STATUS_DRAWERS: Self = Self::new("status", AccessMode::ReadOnly);
     pub const STATUS_WAL: Self = Self::new("status", AccessMode::ReadOnly);
-    pub const STATUS_STORAGE: Self = Self::new("status", AccessMode::ReadWrite);
-    pub const STATUS_PATH: Self = Self::new("status", AccessMode::ReadWrite);
-    pub const STATUS_DRAWER_NAMES: Self = Self::new("status", AccessMode::ReadWrite);
+    pub const STATUS_STORAGE: Self = Self::new("status", AccessMode::ReadOnly);
+    pub const STATUS_PATH: Self = Self::new("status", AccessMode::ReadOnly);
+    pub const STATUS_DRAWER_NAMES: Self = Self::new("status", AccessMode::ReadOnly);
     pub const STATUS_CACHED_DRAWER_COUNT: Self = Self::new("status", AccessMode::ReadOnly);
     pub const EXECUTE: Self = Self::new("execute", AccessMode::ReadWrite);
     pub const EXECUTE_IN_SCOPE: Self = Self::new("execute_in_scope", AccessMode::ReadWrite);
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn access_mode_rejection_wraps_a_distinct_error() {
-        let error = CommandAccess::INSPECT
+        let error = CommandAccess::COMPACT
             .validate(AccessMode::ReadOnly)
             .unwrap_err();
 
@@ -510,14 +510,14 @@ mod tests {
                 .get_ref()
                 .and_then(|error| error.downcast_ref::<AccessModeError>()),
             Some(&AccessModeError {
-                operation: "inspect",
+                operation: "compact",
                 configured_mode: AccessMode::ReadOnly,
                 required_mode: AccessMode::ReadWrite,
             }),
         );
         assert_eq!(
             error.to_string(),
-            "inspect requires ReadWrite access but the configured mode is ReadOnly",
+            "compact requires ReadWrite access but the configured mode is ReadOnly",
         );
     }
 

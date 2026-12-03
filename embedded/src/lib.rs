@@ -46,5 +46,6 @@ pub use wrdb_lib::registry::{
     CATALOG_FILE_NAME, CatalogEntry, CatalogRegistry, CatalogTenantRoute,
 };
 pub use wrdb_lib::wal::{
-    DurabilityPolicy, WAL_FILE_NAME, WalEntry, WalJournal, WalOperation, WalVerification,
+    DurabilityPolicy, RecoveryRequiredError, WAL_FILE_NAME, WalEntry, WalJournal, WalOperation,
+    WalVerification,
 };

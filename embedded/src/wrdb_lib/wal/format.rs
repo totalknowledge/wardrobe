@@ -144,16 +144,31 @@ impl WalEntry {
 }
 
 pub(super) fn read_entries_from_path(path: &Path) -> Result<Vec<WalEntry>> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
+    read_entries(path, crate::AccessMode::ReadWrite)
+}
 
-    let mut file = File::open(path)?;
+pub(super) fn read_entries(path: &Path, access_mode: crate::AccessMode) -> Result<Vec<WalEntry>> {
+    use std::io::Seek;
+
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let strict = access_mode == crate::AccessMode::ReadOnly;
+    let length = if strict { file.metadata()?.len() } else { 0 };
     let mut entries = Vec::new();
     loop {
+        let at_eof = !strict || file.stream_position()? == length;
         match WalEntry::read_from(&mut file) {
             Ok(Some(entry)) => entries.push(entry),
-            Ok(None) => return Ok(entries),
+            Ok(None) if at_eof => return Ok(entries),
+            Ok(None) => {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    format!("Incomplete WAL frame at {}", path.display()),
+                ));
+            }
             Err(error) => return Err(error),
         }
     }
