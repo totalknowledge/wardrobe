@@ -1,12 +1,13 @@
 use super::relationship::{self, RelationTarget};
+use crate::wrdb_lib::core::storage_format::{DocumentMap, DocumentValue};
 use crate::wrdb_lib::pointer;
 use crate::wrdb_lib::routing::ExecutionContext;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind, Result};
 
 pub(crate) fn validate_declared_relationship_targets(
-    map: &Map<String, Value>,
+    map: &DocumentMap,
     current_drawer_name: &str,
     relationship_constraints: &BTreeMap<String, Value>,
     context: ExecutionContext<'_>,
@@ -39,7 +40,7 @@ pub(crate) fn validate_declared_relationship_targets(
 }
 
 pub(crate) fn register_inline_relationship_aliases<F>(
-    map: &Map<String, Value>,
+    map: &DocumentMap,
     relationship_constraints: &mut BTreeMap<String, Value>,
     mut register_alias: F,
 ) -> Result<()>
@@ -57,17 +58,17 @@ where
 }
 
 pub(crate) fn decompose_nested_objects<F>(
-    map: Map<String, Value>,
+    map: DocumentMap,
     current_drawer_name: &str,
     parent_pointer: &str,
     relationship_constraints: &BTreeMap<String, Value>,
     context: ExecutionContext<'_>,
     mut upsert_child: F,
-) -> Result<Map<String, Value>>
+) -> Result<DocumentMap>
 where
-    F: FnMut(&str, Value, ExecutionContext<'_>, Option<&str>) -> Result<String>,
+    F: FnMut(&str, DocumentValue, ExecutionContext<'_>, Option<&str>) -> Result<String>,
 {
-    let mut continuous_map = Map::new();
+    let mut continuous_map = DocumentMap::new();
 
     for (key, value) in map {
         let relation_target = relationship::relation_target_for_field(
@@ -104,55 +105,54 @@ where
 fn decompose_relationship_value<F>(
     drawer_name: &str,
     current_drawer_name: &str,
-    value: Value,
+    value: DocumentValue,
     relation_target: RelationTarget,
     parent_pointer: &str,
     implicit_parent_field: Option<&str>,
     context: ExecutionContext<'_>,
     direct_relationship_value: bool,
     upsert_child: &mut F,
-) -> Result<Value>
+) -> Result<DocumentValue>
 where
-    F: FnMut(&str, Value, ExecutionContext<'_>, Option<&str>) -> Result<String>,
+    F: FnMut(&str, DocumentValue, ExecutionContext<'_>, Option<&str>) -> Result<String>,
 {
     match value {
-        Value::Object(mut child_map) => {
-            let relationship_identity =
-                child_map
-                    .get("_id")
-                    .and_then(Value::as_str)
-                    .and_then(|reference_id| {
-                        relationship_identity(
-                            reference_id,
-                            drawer_name,
-                            current_drawer_name,
-                            &relation_target,
-                            context,
-                            direct_relationship_value,
-                        )
-                    });
+        DocumentValue::Object(mut child_map) => {
+            let relationship_identity = child_map
+                .get("_id")
+                .and_then(DocumentValue::as_str)
+                .and_then(|reference_id| {
+                    relationship_identity(
+                        reference_id,
+                        drawer_name,
+                        current_drawer_name,
+                        &relation_target,
+                        context,
+                        direct_relationship_value,
+                    )
+                });
 
             if let Some((target_drawer, normalized_pointer)) = relationship_identity {
                 if child_map.len() == 1 {
-                    return Ok(Value::String(normalized_pointer));
+                    return Ok(DocumentValue::String(normalized_pointer));
                 }
 
-                child_map.insert("_id".to_string(), Value::String(normalized_pointer));
+                child_map.insert("_id".to_string(), DocumentValue::String(normalized_pointer));
                 if let Some(mapped_by) = implicit_parent_field {
                     child_map.insert(
                         mapped_by.to_string(),
-                        Value::String(parent_pointer.to_string()),
+                        DocumentValue::String(parent_pointer.to_string()),
                     );
                 }
                 let child_pointer = upsert_child(
                     &target_drawer,
-                    Value::Object(child_map),
+                    DocumentValue::Object(child_map),
                     context,
                     implicit_parent_field,
                 )?;
-                Ok(Value::String(child_pointer))
+                Ok(DocumentValue::String(child_pointer))
             } else {
-                let mut inline_map = Map::new();
+                let mut inline_map = DocumentMap::new();
                 for (key, value) in child_map {
                     let processed_value = decompose_relationship_value(
                         drawer_name,
@@ -167,10 +167,10 @@ where
                     )?;
                     inline_map.insert(key, processed_value);
                 }
-                Ok(Value::Object(inline_map))
+                Ok(DocumentValue::Object(inline_map))
             }
         }
-        Value::Array(values) => values
+        DocumentValue::Array(values) => values
             .into_iter()
             .map(|item| {
                 decompose_relationship_value(
@@ -186,21 +186,21 @@ where
                 )
             })
             .collect::<Result<Vec<_>>>()
-            .map(Value::Array),
-        Value::String(reference) if pointer::is_pointer(&reference) => {
+            .map(DocumentValue::Array),
+        DocumentValue::String(reference) if pointer::is_pointer(&reference) => {
             let (pointer_drawer, pointer_key) =
                 pointer::try_parse_pointer(&reference).ok_or_else(|| {
                     Error::new(ErrorKind::InvalidInput, "invalid relationship pointer")
                 })?;
             let target_drawer = resolve_drawer_name(&pointer_drawer, current_drawer_name, context);
             let normalized_pointer = pointer::format_pointer(&target_drawer, &pointer_key);
-            Ok(Value::String(normalized_pointer))
+            Ok(DocumentValue::String(normalized_pointer))
         }
-        Value::String(reference_id)
+        DocumentValue::String(reference_id)
             if direct_relationship_value
                 && relationship::should_normalize_plain_string(&relation_target) =>
         {
-            Ok(Value::String(
+            Ok(DocumentValue::String(
                 pointer::normalize_reference_pointer_for_namespace(
                     drawer_name,
                     &reference_id,
@@ -286,9 +286,9 @@ mod tests {
 
     #[test]
     fn register_inline_aliases_persists_new_polymorphic_rules() {
-        let map = Map::from_iter([(
+        let map = DocumentMap::from_iter([(
             "attachments".to_string(),
-            json!([{"_id": "@image:cover"}, {"_id": "@document:manual"}]),
+            DocumentValue::from(json!([{"_id": "@image:cover"}, {"_id": "@document:manual"}])),
         )]);
         let mut constraints = BTreeMap::new();
         let mut registered = Vec::new();
@@ -306,7 +306,10 @@ mod tests {
 
     #[test]
     fn decompose_id_only_object_into_inferred_pointer_without_upsert() {
-        let map = Map::from_iter([("gems".to_string(), json!({"_id": "fire"}))]);
+        let map = DocumentMap::from_iter([(
+            "gems".to_string(),
+            DocumentValue::from(json!({"_id": "fire"})),
+        )]);
         let mut upsert_count = 0;
 
         let decomposed = decompose_nested_objects(
@@ -328,7 +331,10 @@ mod tests {
 
     #[test]
     fn decompose_full_nested_object_via_child_upsert_callback() {
-        let map = Map::from_iter([("gem".to_string(), json!({"name": "Ruby"}))]);
+        let map = DocumentMap::from_iter([(
+            "gem".to_string(),
+            DocumentValue::from(json!({"name": "Ruby"})),
+        )]);
         let mut upserted_drawers = Vec::new();
 
         let decomposed = decompose_nested_objects(
@@ -350,13 +356,13 @@ mod tests {
 
     #[test]
     fn decompose_arrays_recursively_preserves_pointer_order() {
-        let map = Map::from_iter([(
+        let map = DocumentMap::from_iter([(
             "gems".to_string(),
-            json!([
+            DocumentValue::from(json!([
                 {"_id": "fire"},
                 {"_id": "@gem:water", "name": "Water"},
                 "@gem:air"
-            ]),
+            ])),
         )]);
 
         let decomposed = decompose_nested_objects(
@@ -377,7 +383,7 @@ mod tests {
 
     #[test]
     fn static_relationships_normalize_plain_strings_and_scoped_drawers() {
-        let map = Map::from_iter([("owner".to_string(), json!("alice"))]);
+        let map = DocumentMap::from_iter([("owner".to_string(), DocumentValue::from("alice"))]);
         let constraints = BTreeMap::from([(
             "owner".to_string(),
             json!({"type": "M:1", "target_drawer": "character"}),
@@ -400,9 +406,9 @@ mod tests {
 
     #[test]
     fn decompose_nested_object_propagates_slash_namespace() {
-        let map = Map::from_iter([(
+        let map = DocumentMap::from_iter([(
             "gem".to_string(),
-            json!({"_id": "@gem:ruby", "name": "Ruby"}),
+            DocumentValue::from(json!({"_id": "@gem:ruby", "name": "Ruby"})),
         )]);
         let mut upserted_drawers = Vec::new();
 
@@ -426,13 +432,13 @@ mod tests {
 
     #[test]
     fn map_entries_are_classified_independently_and_keys_are_preserved() {
-        let map = Map::from_iter([(
+        let map = DocumentMap::from_iter([(
             "item_map".to_string(),
-            json!({
+            DocumentValue::from(json!({
                 "main_hand": {"_id": "@item:sword"},
                 "off_hand": {"_id": "@item:shield", "name": "Shield"},
                 "notes": {"quality": "rare"}
-            }),
+            })),
         )]);
         let mut upserted = Vec::new();
 
@@ -464,9 +470,9 @@ mod tests {
 
     #[test]
     fn declared_relationship_rejects_conflicting_pointer_target() {
-        let map = Map::from_iter([(
+        let map = DocumentMap::from_iter([(
             "item_map".to_string(),
-            json!({"main_hand": {"_id": "@spell:fireball"}}),
+            DocumentValue::from(json!({"main_hand": {"_id": "@spell:fireball"}})),
         )]);
         let constraints = BTreeMap::from([(
             "item_map".to_string(),

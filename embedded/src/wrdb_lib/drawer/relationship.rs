@@ -1,5 +1,6 @@
 use crate::wrdb_lib::pointer;
-use serde_json::{Map, Value};
+use crate::wrdb_lib::core::storage_format::DocumentMap;
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,7 +19,7 @@ pub(crate) struct VirtualRelationship {
 }
 
 pub(crate) fn inline_relationship_aliases(
-    map: &Map<String, Value>,
+    map: &DocumentMap,
     relationship_constraints: &BTreeMap<String, Value>,
 ) -> Vec<(String, Value)> {
     map.iter()
@@ -151,6 +152,7 @@ fn relationship_drawer_name(field_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wrdb_lib::core::storage_format::DocumentValue;
     use serde_json::json;
 
     #[test]
@@ -197,12 +199,12 @@ mod tests {
 
     #[test]
     fn inline_aliases_detect_inline_pointer_drawers() {
-        let map = Map::from_iter([(
+        let map = DocumentMap::from_iter([(
             "attachments".to_string(),
-            json!([
+            DocumentValue::from(json!([
                 {"_id": "@image:cover"},
                 {"_id": "@document:manual"}
-            ]),
+            ])),
         )]);
         let aliases = inline_relationship_aliases(&map, &BTreeMap::new());
 

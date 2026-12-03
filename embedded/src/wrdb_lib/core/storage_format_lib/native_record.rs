@@ -2,19 +2,20 @@ use super::bson::{
     BSON_FLAG_TOMBSTONE, BSON_FRAME_HEADER_LEN, BSON_FRAME_MAGIC, BSON_FRAME_VERSION,
     BSON_NATIVE_FRAME_VERSION, BsonBinaryFormat,
 };
-use super::native_value::{deserialize_native_value, serialize_native_value};
+use super::native_value::{
+    DocumentMap, DocumentValue, deserialize_native_value, serialize_native_value,
+};
 use super::varint::{read_varint, write_varint};
 use bson::Document;
-use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::{Error, ErrorKind};
+use std::io::{Cursor, Error, ErrorKind};
 
 const FIELD_TOKEN_ALPHABET: &[u8] =
     b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
 impl BsonBinaryFormat {
     pub fn serialize_native_record(
-        value: &Value,
+        value: &DocumentValue,
         field_name_map: &BTreeMap<String, String>,
     ) -> std::io::Result<Vec<u8>> {
         let record_object = value.as_object().ok_or_else(|| {
@@ -72,7 +73,7 @@ impl BsonBinaryFormat {
     pub fn deserialize_record_with_map(
         bytes: &[u8],
         field_name_map: Option<&BTreeMap<String, String>>,
-    ) -> std::io::Result<Option<Value>> {
+    ) -> std::io::Result<Option<DocumentValue>> {
         let Some((version, flags, frame_len, _slot_len)) = Self::parse_frame(bytes)? else {
             return Err(Error::new(
                 ErrorKind::InvalidData,
@@ -87,10 +88,16 @@ impl BsonBinaryFormat {
 
         match version {
             BSON_FRAME_VERSION => {
-                let document = bson::from_slice::<Document>(payload)
+                let mut cursor = Cursor::new(payload);
+                let document = Document::from_reader(&mut cursor)
                     .map_err(|err| Error::new(ErrorKind::InvalidData, err.to_string()))?;
-                let value = serde_json::to_value(document)
-                    .map_err(|err| Error::new(ErrorKind::InvalidData, err.to_string()))?;
+                if cursor.position() as usize != payload.len() {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "WRDB version 1 BSON payload contains trailing bytes",
+                    ));
+                }
+                let value = DocumentValue::from_bson_document(document)?;
                 Ok(Some(value))
             }
             BSON_NATIVE_FRAME_VERSION => {
@@ -116,7 +123,7 @@ impl BsonBinaryFormat {
                 let mut values_offset = offset + bitmap_len;
 
                 let ordered_tokens = Self::ordered_field_tokens(map);
-                let mut record_object = serde_json::Map::new();
+                let mut record_object = DocumentMap::new();
 
                 for index in 0..field_count_at_write {
                     let byte_idx = index / 8;
@@ -144,7 +151,7 @@ impl BsonBinaryFormat {
                     ));
                 }
 
-                Ok(Some(Value::Object(record_object)))
+                Ok(Some(DocumentValue::Object(record_object)))
             }
             _ => Err(Error::new(
                 ErrorKind::InvalidData,
@@ -213,7 +220,8 @@ mod tests {
         let mut payload = Vec::new();
         write_varint(2, &mut payload);
         payload.push(0b0000_0011);
-        serialize_native_value(&json!("hero"), &mut payload).expect("id should serialize");
+        serialize_native_value(&DocumentValue::from("hero"), &mut payload)
+            .expect("id should serialize");
         let attributes = json!({"strength": 18, "tags": ["athletics"]});
         let json_bytes = serde_json::to_vec(attributes.as_object().expect("object")).expect("json");
         payload.push(0x08);

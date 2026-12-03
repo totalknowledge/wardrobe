@@ -63,7 +63,10 @@ fn load_index_records(
                 BsonBinaryFormat::is_tombstone(slot) || NativeBinaryIndexFormat::is_tombstone(slot);
             if !is_dead {
                 let entry_opt = if BsonBinaryFormat::is_binary_frame(slot) {
-                    BsonBinaryFormat::deserialize_record(slot).ok().flatten()
+                    BsonBinaryFormat::deserialize_record(slot)
+                        .ok()
+                        .flatten()
+                        .and_then(|record| record.to_json_value().ok())
                 } else if NativeBinaryIndexFormat::is_binary_frame(slot) {
                     NativeBinaryIndexFormat::deserialize_index_entry(slot, &name_map)
                         .ok()
@@ -172,7 +175,7 @@ fn reopened_records_from_file(path: &std::path::Path) -> Vec<serde_json::Value> 
             if let Ok(Some(record)) =
                 BsonBinaryFormat::deserialize_record_with_map(slot, native_field_name_map.as_ref())
             {
-                records.push(record);
+                records.push(record.to_json_value().expect("record json"));
             }
         })
         .expect("stream should succeed");
@@ -269,25 +272,30 @@ fn open_rebuilds_array_form_secondary_offsets_from_disk() {
     let data_file = database_directory.path.join("weapon.drw");
     let index_file = database_directory.path.join("weapon_index.drw");
 
-    let data_record =
-        BsonBinaryFormat::serialize_record(&json!({"_id": "@weapon:lnk_a", "serial": "SER-1"}))
-            .expect("data record should serialize");
+    let data_record = BsonBinaryFormat::serialize_record(&wardrobe_embedded::DocumentValue::from(
+        json!({"_id": "@weapon:lnk_a", "serial": "SER-1"}),
+    ))
+    .expect("data record should serialize");
     fs::write(&data_file, &data_record).expect("data file should write");
 
     let mut index_records = Vec::new();
     index_records.extend(
-        BsonBinaryFormat::serialize_record(&compact_primary_index_record(
-            "@weapon:lnk_a",
-            0,
-            data_record.len(),
-            data_record.len(),
-            1,
+        BsonBinaryFormat::serialize_record(&wardrobe_embedded::DocumentValue::from(
+            compact_primary_index_record(
+                "@weapon:lnk_a",
+                0,
+                data_record.len(),
+                data_record.len(),
+                1,
+            ),
         ))
         .expect("primary index should serialize"),
     );
     index_records.extend(
-        BsonBinaryFormat::serialize_record(&json!({"f": "serial", "k": "SER-1", "o": [0]}))
-            .expect("secondary index should serialize"),
+        BsonBinaryFormat::serialize_record(&wardrobe_embedded::DocumentValue::from(
+            json!({"f": "serial", "k": "SER-1", "o": [0]}),
+        ))
+        .expect("secondary index should serialize"),
     );
     fs::write(&index_file, index_records).expect("index file should write");
 
@@ -670,11 +678,12 @@ fn us_106_find_all_uses_primary_index_offsets_for_live_storage_order() {
             .expect("replacement should validate");
     }
 
-    let orphan_record = BsonBinaryFormat::serialize_record(&json!({
-        "_id": "@weapon:lnk_orphan",
-        "name": "Unindexed Orphan"
-    }))
-    .expect("orphan should serialize");
+    let orphan_record =
+        BsonBinaryFormat::serialize_record(&wardrobe_embedded::DocumentValue::from(json!({
+            "_id": "@weapon:lnk_orphan",
+            "name": "Unindexed Orphan"
+        })))
+        .expect("orphan should serialize");
     let orphan_size = Recycler::new().calculate_aligned_size(orphan_record.len());
     let mut writer = DatabaseWriter::open_drawer(&data_path).expect("data writer should open");
     writer
@@ -1024,9 +1033,11 @@ fn us_047_recycler_cache_is_built_lazily_from_merged_index() {
         ("_".to_string(), "_id".to_string()),
         ("a".to_string(), "color".to_string()),
     ]);
-    let serialized_record =
-        BsonBinaryFormat::serialize_native_record(&stored_reclaimed_record, &seed_field_name_map)
-            .expect("record should serialize");
+    let serialized_record = BsonBinaryFormat::serialize_native_record(
+        &wardrobe_embedded::DocumentValue::from(stored_reclaimed_record),
+        &seed_field_name_map,
+    )
+    .expect("record should serialize");
     let target_size_class = Recycler::new().calculate_aligned_size(serialized_record.len());
     let dead_offset = {
         let mut data_writer =
@@ -1053,8 +1064,10 @@ fn us_047_recycler_cache_is_built_lazily_from_merged_index() {
         target_size_class,
         0,
     );
-    let serialized_index =
-        BsonBinaryFormat::serialize_record(&dead_index_entry).expect("index should serialize");
+    let serialized_index = BsonBinaryFormat::serialize_record(
+        &wardrobe_embedded::DocumentValue::from(dead_index_entry),
+    )
+    .expect("index should serialize");
     let index_size_class = Recycler::new().calculate_aligned_size(serialized_index.len());
     DatabaseWriter::open_drawer(&index_path)
         .expect("index writer should open")

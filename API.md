@@ -866,10 +866,13 @@ Each value is returned as a Python list directly. The tagged objects above selec
 
 ## Storage Format Compatibility
 
-`wardrobe-embedded` publicly exports `StorageFormat`, `BsonBinaryFormat`, and `NativeBinaryIndexFormat` for lower-level integrations and tests.
+`wardrobe-embedded` publicly exports `DocumentValue`, `DocumentMap`, `Binary`, `BinarySubtype`, `StorageFormat`, `BsonBinaryFormat`, and `NativeBinaryIndexFormat` for typed document execution, BSON/JSON interchange, and lower-level storage integrations.
 
-- Current record writes use version-2 WRDB frames with a field-count header, presence bitmap, and typed positional values resolved through the drawer field-name map.
-- Version-1 BSON-backed WRDB records remain readable.
+- **Canonical typed documents**: Internal command payloads, filters, execution results, and storage records use `DocumentValue`, supporting `Null`, `Bool`, `Int64`, `UInt64`, `Double`, `String`, `Binary(bson::Binary)`, `Array`, and `Object(DocumentMap)`.
+- **BSON and JSON interchange**: `Command::from_bson_slice` / `Command::to_bson_vec` and `CommandResult::to_bson_vec` / `CommandResult::from_bson_slice` operate directly on BSON without JSON intermediaries. JSON serialization (`Command::from_json_slice` / `to_json_vec`, `CommandResult::from_json_slice` / `to_json_vec`, and `serde_json`) represents native binary values using standard BSON Extended JSON v2 (`{"$binary": {"base64": "...", "subType": "00"}}`) and never reinterprets ordinary arrays or strings as binary.
+- **Numeric compatibility**: Unsigned 64-bit integers (`u64`) remain preserved internally, in WRDB version-2 records, and in JSON. At standard BSON boundaries, values `<= i64::MAX` encode as BSON `Int64`, and values `> i64::MAX` return an explicit `InvalidInput` error.
+- **WRDB record encoding and compatibility**: Current record writes use version-2 WRDB frames with a field-count header, presence bitmap, and typed positional values resolved through the drawer field-name map. Native binary values use tag `0x0B` (`[0x0B][subtype: u8][varint len][raw contiguous bytes]`). Version-1 BSON-backed WRDB records and existing version-2 WRDB records remain readable without migration; older version-2 readers reject tag `0x0B` with `InvalidData`.
+- **Binary filtering, indexing, and size limits**: Binary fields support typed equality (`$eq`, `$ne`, `$in`, matching both bytes and subtype), do not define range (`$gt`/`$gte`/`$lt`/`$lte`) or `order_by` ordering, and are skipped by secondary indexes. Single records are bounded by the WRDB 32-bit frame length (`u32::MAX`) and BSON's `i32::MAX` document size limit; oversized values are rejected explicitly rather than truncated.
 - Current index writes use compact WIDX native binary frames; older BSON-backed index entries remain readable.
 - Compaction rewrites live records and index entries into the current formats.
 - Materialized secondary indexes provide ordered equality and numeric/string range candidates while preserving duplicate-key offsets.

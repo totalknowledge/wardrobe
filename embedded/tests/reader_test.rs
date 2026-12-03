@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
-use wardrobe_embedded::{BsonBinaryFormat, DatabaseReader, StorageFormat};
+use wardrobe_embedded::{BsonBinaryFormat, DatabaseReader, DocumentValue, StorageFormat};
 
 fn temp_file_path(test_name: &str) -> std::path::PathBuf {
     let nanos = SystemTime::now()
@@ -19,9 +19,10 @@ fn temp_file_path(test_name: &str) -> std::path::PathBuf {
 fn read_record_and_raw_bytes_at_offset_handle_live_and_dead_lines() {
     let file_path = temp_file_path("reader_record_raw_bytes");
     let mut file = fs::File::create(&file_path).expect("file should create");
-    let record_payload =
-        BsonBinaryFormat::serialize_record(&json!({"_id":"@gem:lnk_a","element":"Fire"}))
-            .expect("record should serialize");
+    let record_payload = BsonBinaryFormat::serialize_record(&DocumentValue::from(
+        json!({"_id":"@gem:lnk_a","element":"Fire"}),
+    ))
+    .expect("record should serialize");
     let mut tombstone_payload =
         BsonBinaryFormat::tombstone_frame(BsonBinaryFormat::frame_header_len() * 2)
             .expect("tombstone should serialize");
@@ -54,12 +55,14 @@ fn read_record_and_raw_bytes_at_offset_handle_live_and_dead_lines() {
 fn us_071_reader_reuses_handle_for_successive_reads_and_closes_cleanly() {
     let file_path = temp_file_path("persistent_reader_successive_reads");
     let mut file = fs::File::create(&file_path).expect("file should create");
-    let first_payload =
-        BsonBinaryFormat::serialize_record(&json!({"_id":"@gem:fire","element":"Fire"}))
-            .expect("first record should serialize");
-    let second_payload =
-        BsonBinaryFormat::serialize_record(&json!({"_id":"@gem:water","element":"Water"}))
-            .expect("second record should serialize");
+    let first_payload = BsonBinaryFormat::serialize_record(&DocumentValue::from(
+        json!({"_id":"@gem:fire","element":"Fire"}),
+    ))
+    .expect("first record should serialize");
+    let second_payload = BsonBinaryFormat::serialize_record(&DocumentValue::from(
+        json!({"_id":"@gem:water","element":"Water"}),
+    ))
+    .expect("second record should serialize");
     file.write_all(&first_payload)
         .expect("write should succeed");
     file.write_all(&second_payload)
@@ -89,16 +92,18 @@ fn us_071_reader_reuses_handle_for_successive_reads_and_closes_cleanly() {
 fn read_records_at_offsets_batches_ordered_live_reads() {
     let file_path = temp_file_path("reader_batch_offsets");
     let mut file = fs::File::create(&file_path).expect("file should create");
-    let first_payload =
-        BsonBinaryFormat::serialize_record(&json!({"_id":"@gem:fire","element":"Fire"}))
-            .expect("first record should serialize");
+    let first_payload = BsonBinaryFormat::serialize_record(&DocumentValue::from(
+        json!({"_id":"@gem:fire","element":"Fire"}),
+    ))
+    .expect("first record should serialize");
     let mut tombstone_payload =
         BsonBinaryFormat::tombstone_frame(BsonBinaryFormat::frame_header_len() * 2)
             .expect("tombstone should serialize");
     tombstone_payload.resize(BsonBinaryFormat::frame_header_len() * 2, 0);
-    let second_payload =
-        BsonBinaryFormat::serialize_record(&json!({"_id":"@gem:water","element":"Water"}))
-            .expect("second record should serialize");
+    let second_payload = BsonBinaryFormat::serialize_record(&DocumentValue::from(
+        json!({"_id":"@gem:water","element":"Water"}),
+    ))
+    .expect("second record should serialize");
     let tombstone_offset = first_payload.len() as u64;
     let second_offset = tombstone_offset + tombstone_payload.len() as u64;
 
@@ -128,12 +133,12 @@ fn us_134_reader_passes_field_map_to_native_record_decoder() {
         ("a".to_string(), "name".to_string()),
     ]);
     let first_payload = BsonBinaryFormat::serialize_native_record(
-        &json!({"_": "one", "a": "First"}),
+        &DocumentValue::from(json!({"_": "one", "a": "First"})),
         &field_name_map,
     )
     .expect("first native record should serialize");
     let second_payload = BsonBinaryFormat::serialize_native_record(
-        &json!({"_": "two", "a": "Second"}),
+        &DocumentValue::from(json!({"_": "two", "a": "Second"})),
         &field_name_map,
     )
     .expect("second native record should serialize");
@@ -164,10 +169,10 @@ fn us_134_reader_passes_field_map_to_native_record_decoder() {
 fn stream_with_offsets_reports_each_line_offset() {
     let file_path = temp_file_path("reader_stream_with_offsets");
     let mut file = fs::File::create(&file_path).expect("file should create");
-    let first_payload =
-        BsonBinaryFormat::serialize_record(&json!({"a":1})).expect("first should serialize");
-    let second_payload =
-        BsonBinaryFormat::serialize_record(&json!({"b":2})).expect("second should serialize");
+    let first_payload = BsonBinaryFormat::serialize_record(&DocumentValue::from(json!({"a":1})))
+        .expect("first should serialize");
+    let second_payload = BsonBinaryFormat::serialize_record(&DocumentValue::from(json!({"b":2})))
+        .expect("second should serialize");
     file.write_all(&first_payload)
         .expect("write should succeed");
     file.write_all(&second_payload)
@@ -209,7 +214,7 @@ fn reader_open_drawer_missing_file_errors() {
 fn reader_offset_out_of_bounds_returns_none() {
     let file_path = temp_file_path("bounds_test");
     let mut file = fs::File::create(&file_path).expect("create");
-    let payload = BsonBinaryFormat::serialize_record(&json!({"valid":true}))
+    let payload = BsonBinaryFormat::serialize_record(&DocumentValue::from(json!({"valid":true})))
         .expect("record should serialize");
     file.write_all(&payload).expect("write");
 
@@ -281,7 +286,7 @@ fn us_072_stream_with_offsets_rejects_legacy_plaintext() {
 fn read_record_at_offset_valid_binary_parsing() {
     let file_path = temp_file_path("valid_binary");
     let mut file = fs::File::create(&file_path).expect("create");
-    let payload = BsonBinaryFormat::serialize_record(&json!({"valid":true}))
+    let payload = BsonBinaryFormat::serialize_record(&DocumentValue::from(json!({"valid":true})))
         .expect("record should serialize");
     file.write_all(&payload).expect("write");
 

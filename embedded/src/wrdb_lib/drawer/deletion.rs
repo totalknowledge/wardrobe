@@ -1,7 +1,7 @@
 use super::*;
 
 impl Drawer {
-    pub fn delete_by_primary_key(&mut self, key: &str) -> std::io::Result<Option<Value>> {
+    pub fn delete_by_primary_key(&mut self, key: &str) -> std::io::Result<Option<DocumentValue>> {
         self.delete_primary_key_without_lifecycle_side_effects(key)
     }
 
@@ -36,7 +36,7 @@ impl Drawer {
 
     pub fn delete_by_filter_set_based(
         &mut self,
-        filter_map: &Map<String, Value>,
+        filter_map: &DocumentMap,
         drawer_namespace: Option<&str>,
     ) -> std::io::Result<usize> {
         let candidates = self.delete_candidates_matching_filter(filter_map, drawer_namespace)?;
@@ -45,7 +45,7 @@ impl Drawer {
 
     pub(super) fn delete_candidates_matching_filter(
         &mut self,
-        filter_map: &Map<String, Value>,
+        filter_map: &DocumentMap,
         drawer_namespace: Option<&str>,
     ) -> std::io::Result<Vec<DeleteCandidate>> {
         if let Some(offsets) = self.indexed_candidate_offsets(filter_map)? {
@@ -78,7 +78,7 @@ impl Drawer {
     pub(super) fn delete_candidates_from_indexed_offsets<I>(
         &mut self,
         offsets: I,
-        filter_map: &Map<String, Value>,
+        filter_map: &DocumentMap,
         drawer_namespace: Option<&str>,
     ) -> std::io::Result<Vec<DeleteCandidate>>
     where
@@ -180,7 +180,7 @@ impl Drawer {
 
     pub(super) fn batch_update_secondary_indexes_for_deletions(
         &mut self,
-        deleted_records: &[(Value, u64)],
+        deleted_records: &[(DocumentValue, u64)],
     ) -> std::io::Result<()> {
         if deleted_records.is_empty() {
             return Ok(());
@@ -244,7 +244,7 @@ impl Drawer {
     pub(super) fn delete_primary_key_without_lifecycle_side_effects(
         &mut self,
         key: &str,
-    ) -> std::io::Result<Option<Value>> {
+    ) -> std::io::Result<Option<DocumentValue>> {
         let Some(stale_offset) = self.primary_memory_index.get(key).copied() else {
             return Ok(None);
         };
@@ -258,8 +258,8 @@ impl Drawer {
             key,
             stale_offset,
             deleted_record,
-            true, // mark_metadata_dirty
-            true, // update_secondary_indexes
+            true,
+            true,
         )
     }
 
@@ -267,10 +267,10 @@ impl Drawer {
         &mut self,
         key: &str,
         stale_offset: u64,
-        deleted_record: Value,
+        deleted_record: DocumentValue,
         mark_metadata_dirty: bool,
         update_secondary_indexes: bool,
-    ) -> std::io::Result<Option<Value>> {
+    ) -> std::io::Result<Option<DocumentValue>> {
         let Some((_stale_offset, old_block)) =
             self.historical_block_entry(stale_offset, Some(&deleted_record))?
         else {

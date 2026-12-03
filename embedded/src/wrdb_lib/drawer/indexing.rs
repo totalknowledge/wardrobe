@@ -14,7 +14,7 @@ pub(super) enum SecondaryIndexPredicate {
 impl Drawer {
     pub(crate) fn indexed_candidate_offsets(
         &mut self,
-        filter_map: &Map<String, Value>,
+        filter_map: &DocumentMap,
     ) -> std::io::Result<Option<Vec<u64>>> {
         if filter_map.is_empty() {
             return Ok(None);
@@ -83,21 +83,21 @@ impl Drawer {
             let mut offsets = if field_name == &self.primary_key {
                 let mut pk_keys = Vec::new();
                 match expected_value {
-                    Value::String(s) if !s.contains('%') => pk_keys.push(s.clone()),
-                    Value::Object(map) => {
-                        if let Some(Value::Array(cands)) = map.get("$in") {
+                    DocumentValue::String(s) if !s.contains('%') => pk_keys.push(s.clone()),
+                    DocumentValue::Object(map) => {
+                        if let Some(DocumentValue::Array(cands)) = map.get("$in") {
                             for cand in cands {
-                                if let Value::String(s) = cand {
+                                if let DocumentValue::String(s) = cand {
                                     if !s.contains('%') {
                                         pk_keys.push(s.clone());
                                     }
-                                } else if let Value::Object(cand_map) = cand {
+                                } else if let DocumentValue::Object(cand_map) = cand {
                                     if let Some(id) = query::id_only_reference(cand_map) {
                                         pk_keys.push(id.to_string());
                                     }
                                 }
                             }
-                        } else if let Some(Value::String(s)) = map.get("$eq") {
+                        } else if let Some(DocumentValue::String(s)) = map.get("$eq") {
                             if !s.contains('%') {
                                 pk_keys.push(s.clone());
                             }
@@ -171,7 +171,9 @@ impl Drawer {
                 ));
             }
 
-            if record.get(&self.primary_key).and_then(Value::as_str) != Some(primary_key.as_str()) {
+            if record.get(&self.primary_key).and_then(DocumentValue::as_str)
+                != Some(primary_key.as_str())
+            {
                 continue;
             }
 
@@ -397,15 +399,15 @@ impl Drawer {
         }
     }
 
-    pub(super) fn secondary_index_key(value: &Value) -> Option<String> {
+    pub(super) fn secondary_index_key(value: &DocumentValue) -> Option<String> {
         match value {
-            Value::Null => Some("0:".to_string()),
-            Value::Bool(false) => Some("1:0".to_string()),
-            Value::Bool(true) => Some("1:1".to_string()),
-            Value::Number(number) => number
+            DocumentValue::Null => Some("0:".to_string()),
+            DocumentValue::Bool(false) => Some("1:0".to_string()),
+            DocumentValue::Bool(true) => Some("1:1".to_string()),
+            value if value.is_number() => value
                 .as_f64()
                 .map(|number| format!("2:{:016x}", Self::sortable_f64_bits(number))),
-            Value::String(value) => Some(format!("3:{value}")),
+            DocumentValue::String(value) => Some(format!("3:{value}")),
             _ => None,
         }
     }
@@ -420,10 +422,10 @@ impl Drawer {
             || key.starts_with("3:")
     }
 
-    pub(super) fn primary_key_for_record(&self, record: &Value) -> std::io::Result<String> {
+    pub(super) fn primary_key_for_record(&self, record: &DocumentValue) -> std::io::Result<String> {
         record
             .get(&self.primary_key)
-            .and_then(Value::as_str)
+            .and_then(DocumentValue::as_str)
             .map(ToOwned::to_owned)
             .ok_or_else(|| {
                 std::io::Error::new(
@@ -436,8 +438,8 @@ impl Drawer {
             })
     }
 
-    pub(super) fn equality_filter_index_key(value: &Value) -> Option<String> {
-        if let Value::String(value) = value {
+    pub(super) fn equality_filter_index_key(value: &DocumentValue) -> Option<String> {
+        if let DocumentValue::String(value) = value {
             if value.contains('%') {
                 return None;
             }
@@ -445,10 +447,12 @@ impl Drawer {
         Self::secondary_index_key(value)
     }
 
-    pub(super) fn secondary_index_predicate(value: &Value) -> Option<SecondaryIndexPredicate> {
-        if let Value::Object(map) = value {
+    pub(super) fn secondary_index_predicate(
+        value: &DocumentValue,
+    ) -> Option<SecondaryIndexPredicate> {
+        if let DocumentValue::Object(map) = value {
             if map.keys().any(|key| key.starts_with('$')) {
-                if let Some(Value::Array(candidates)) = map.get("$in") {
+                if let Some(DocumentValue::Array(candidates)) = map.get("$in") {
                     let mut keys = Vec::new();
                     for cand in candidates {
                         let key = Self::equality_filter_index_key(cand)?;
@@ -464,7 +468,7 @@ impl Drawer {
     }
 
     pub(super) fn range_filter_index_predicate(
-        map: &Map<String, Value>,
+        map: &DocumentMap,
     ) -> Option<SecondaryIndexPredicate> {
         let mut lower: Option<(String, bool)> = None;
         let mut upper: Option<(String, bool)> = None;

@@ -57,6 +57,14 @@ The root directory must permit the transient exclusive lock marker. The database
 
 The embedded API exposes the canonical `read`, `upsert`, `delete`, `inspect`, `count`, `compact`, `create`, `alter`, `drop`, `backup`, `restore`, `grant`, `revoke`, and `status` operations.
 
+## Native Typed Values and BSON Interchange
+
+Documents flow through `WardrobeEngine` and WRDB version-2 storage as `DocumentValue` values, supporting native binary payloads (`Binary` / `BinarySubtype`) alongside JSON-compatible types and unsigned 64-bit integers.
+
+- Deserialize BSON commands directly with `Command::from_bson_slice` / `Command::from_bson_document` and serialize results directly with `CommandResult::to_bson_vec` / `CommandResult::to_bson_document` without JSON conversion.
+- JSON boundaries (`Command::from_json_slice`, `CommandResult::to_json_vec`, and `serde_json`) preserve native binary values using standard BSON Extended JSON v2 (`{"$binary": {"base64": "...", "subType": "00"}}`).
+- See [Storage Format Compatibility](../API.md#storage-format-compatibility) for WRDB version-2 binary encoding (`0x0B`), `u64` BSON boundary rules, and binary filtering/indexing limits.
+
 API documentation is available on [docs.rs](https://docs.rs/wardrobe-embedded).
 
 ## License

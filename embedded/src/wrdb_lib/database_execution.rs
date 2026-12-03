@@ -1,6 +1,7 @@
 use super::{QueryModifiers, StorageLocator, WardrobeEngine};
 use crate::wrdb_lib::command::dispatch as command_dispatch;
 use crate::OperationOptions;
+use crate::wrdb_lib::core::storage_format::{DocumentMap, DocumentValue};
 use crate::wrdb_lib::database::Database;
 use crate::wrdb_lib::drawer::{
     Drawer, VacuumReport, delete_rules, hydration, nested_decomposition, relationship,
@@ -18,7 +19,7 @@ use uuid::Uuid;
 #[derive(Default)]
 struct RequestHydrationCache {
     records: hydration::HydrationCache,
-    virtual_children: HashMap<VirtualRelationshipCacheKey, Vec<Value>>,
+    virtual_children: HashMap<VirtualRelationshipCacheKey, Vec<DocumentValue>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -108,7 +109,7 @@ impl WardrobeEngine {
     pub(super) fn upsert_in_database(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        payload: Value,
+        payload: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<String> {
         let wal_payload = payload.clone();
@@ -120,7 +121,7 @@ impl WardrobeEngine {
     pub(super) fn bulk_upsert_in_database(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        records: Vec<Value>,
+        records: Vec<DocumentValue>,
         atomic: bool,
         context: ExecutionContext<'_>,
     ) -> Result<Vec<String>> {
@@ -146,7 +147,7 @@ impl WardrobeEngine {
     fn bulk_upsert_in_database_unlogged(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        records: Vec<Value>,
+        records: Vec<DocumentValue>,
         context: ExecutionContext<'_>,
     ) -> Result<Vec<String>> {
         let target_primary_key = "_id";
@@ -156,7 +157,7 @@ impl WardrobeEngine {
         let mut prepared_records = Vec::with_capacity(records.len());
 
         for payload in records {
-            let Value::Object(map) = payload else {
+            let DocumentValue::Object(map) = payload else {
                 return Err(Error::new(
                     ErrorKind::InvalidInput,
                     "Payload root must be a JSON object",
@@ -225,9 +226,9 @@ impl WardrobeEngine {
             let mut full_record = processed_map;
             full_record.insert(
                 target_primary_key.to_string(),
-                Value::String(record_key.clone()),
+                DocumentValue::String(record_key.clone()),
             );
-            let full_record_value = Value::Object(full_record);
+            let full_record_value = DocumentValue::Object(full_record);
             reverse_records.push((record_key, full_record_value.clone()));
             full_records.push(full_record_value);
         }
@@ -258,7 +259,7 @@ impl WardrobeEngine {
     fn upsert_child_in_database_unlogged(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        payload: Value,
+        payload: DocumentValue,
         context: ExecutionContext<'_>,
         hidden_field: Option<&str>,
     ) -> Result<String> {
@@ -273,9 +274,9 @@ impl WardrobeEngine {
         Self::write_lock(&drawer_handle)?.mark_hidden_field(hidden_field)?;
 
         let mut payload = payload;
-        if let Value::Object(map) = &payload {
+        if let DocumentValue::Object(map) = &payload {
             if map.len() == 2 && map.contains_key(hidden_field) {
-                if let Some(record_id) = map.get("_id").and_then(Value::as_str) {
+                if let Some(record_id) = map.get("_id").and_then(DocumentValue::as_str) {
                     let record_key = pointer::normalize_primary_key(
                         &physical_drawer_name,
                         drawer_name,
@@ -284,10 +285,10 @@ impl WardrobeEngine {
                     let existing_record = Self::write_lock(&drawer_handle)?
                         .find_by_primary_key_with_migration(&record_key)?;
 
-                    if let Some(Value::Object(mut existing_map)) = existing_record {
+                    if let Some(DocumentValue::Object(mut existing_map)) = existing_record {
                         if let Some(parent_pointer) = map.get(hidden_field) {
                             existing_map.insert(hidden_field.to_string(), parent_pointer.clone());
-                            payload = Value::Object(existing_map);
+                            payload = DocumentValue::Object(existing_map);
                         }
                     }
                 }
@@ -300,10 +301,10 @@ impl WardrobeEngine {
     fn upsert_in_database_unlogged(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        payload: Value,
+        payload: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<String> {
-        if let Value::Object(map) = payload {
+        if let DocumentValue::Object(map) = payload {
             let target_primary_key = "_id";
             let physical_drawer_name =
                 routing::scoped_drawer_name(drawer_name, context.drawer_namespace);
@@ -359,9 +360,9 @@ impl WardrobeEngine {
             let mut full_record = processed_map;
             full_record.insert(
                 target_primary_key.to_string(),
-                Value::String(record_key.clone()),
+                DocumentValue::String(record_key.clone()),
             );
-            let full_record_value = Value::Object(full_record);
+            let full_record_value = DocumentValue::Object(full_record);
 
             let (relationship_constraints, delete_rules, upsert_result) = {
                 let mut drawer = Self::write_lock(&drawer_handle)?;
@@ -399,7 +400,7 @@ impl WardrobeEngine {
         context: ExecutionContext<'_>,
         options: &OperationOptions,
         hydrate: bool,
-    ) -> std::io::Result<Vec<Value>> {
+    ) -> std::io::Result<Vec<DocumentValue>> {
         let physical_drawer_name =
             routing::scoped_drawer_name(drawer_name, context.drawer_namespace);
         let mut records = if let Some(drawer) = Self::active_drawer_handle_or_load_from_disk(
@@ -451,7 +452,7 @@ impl WardrobeEngine {
     pub(super) fn find_by_filter_in_database(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        filter: Value,
+        filter: DocumentValue,
         modifiers: Option<QueryModifiers>,
         context: ExecutionContext<'_>,
         options: &OperationOptions,
@@ -522,7 +523,7 @@ impl WardrobeEngine {
     pub(super) fn count_in_database(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        filter: Option<Value>,
+        filter: Option<DocumentValue>,
         modifiers: Option<QueryModifiers>,
         context: ExecutionContext<'_>,
     ) -> Result<usize> {
@@ -615,7 +616,7 @@ impl WardrobeEngine {
         context: ExecutionContext<'_>,
         options: &OperationOptions,
         hydrate: bool,
-    ) -> Result<Option<Value>> {
+    ) -> Result<Option<DocumentValue>> {
         let physical_pointer = routing::scoped_pointer(pointer, context.drawer_namespace);
         let (drawer_name, record_key) = pointer::parse_pointer(&physical_pointer)?;
 
@@ -657,7 +658,7 @@ impl WardrobeEngine {
                     )?;
                 }
                 Self::remove_hidden_fields_from_value(database_core, &drawer_name, &mut record)?;
-                if let Value::Object(ref mut map) = record {
+                if let DocumentValue::Object(ref mut map) = record {
                     map.remove("_id");
                 }
                 return Ok(Some(record));
@@ -695,7 +696,7 @@ impl WardrobeEngine {
     pub(super) fn delete_by_filter_in_database(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        filter: Value,
+        filter: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<usize> {
         let wal_filter = filter.clone();
@@ -718,7 +719,7 @@ impl WardrobeEngine {
     fn delete_by_filter_in_database_unlogged(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        filter: Value,
+        filter: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<usize> {
         let filter_map = query::filter_map(&filter)?;
@@ -800,13 +801,16 @@ impl WardrobeEngine {
         Ok(deleted_count)
     }
 
-    fn primary_key_from_record_for_delete(record: &Value) -> Result<String> {
-        let id = record.get("_id").and_then(Value::as_str).ok_or_else(|| {
-            Error::new(
-                ErrorKind::InvalidData,
-                "record is missing a string _id for delete",
-            )
-        })?;
+    fn primary_key_from_record_for_delete(record: &DocumentValue) -> Result<String> {
+        let id = record
+            .get("_id")
+            .and_then(DocumentValue::as_str)
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::InvalidData,
+                    "record is missing a string _id for delete",
+                )
+            })?;
 
         if id.starts_with('@') {
             let (_, record_key) = pointer::parse_pointer(id)?;
@@ -892,7 +896,7 @@ impl WardrobeEngine {
     fn apply_delete_rule_side_effects(
         database_core: &RwLock<Database>,
         pointer: &str,
-        record: &Value,
+        record: &DocumentValue,
         cascade_fields: &[String],
         inverse_delete_rules: &[delete_rules::InverseDeleteRule],
         active_delete_path: &mut HashSet<String>,
@@ -1054,7 +1058,7 @@ impl WardrobeEngine {
         mapped_by: &str,
         parent_pointer: &str,
         context: ExecutionContext<'_>,
-    ) -> Result<Vec<Value>> {
+    ) -> Result<Vec<DocumentValue>> {
         if let Some(records) = Self::records_matching_parent_pointer_from_reverse_index(
             database_core,
             target_drawer,
@@ -1096,7 +1100,7 @@ impl WardrobeEngine {
         mapped_by: &str,
         parent_pointer: &str,
         context: ExecutionContext<'_>,
-    ) -> Result<Option<Vec<Value>>> {
+    ) -> Result<Option<Vec<DocumentValue>>> {
         let physical_target_drawer =
             routing::scoped_drawer_name(target_drawer, context.drawer_namespace);
         let reverse_entries = {
@@ -1150,7 +1154,7 @@ impl WardrobeEngine {
         database_core: &RwLock<Database>,
         drawer_name: &str,
         record_key: &str,
-    ) -> Result<Option<Value>> {
+    ) -> Result<Option<DocumentValue>> {
         let Some(drawer) = Self::active_drawer_handle_or_load_from_disk(
             database_core,
             drawer_name,
@@ -1172,7 +1176,7 @@ impl WardrobeEngine {
     fn attach_virtual_relationships(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        records: &mut [Value],
+        records: &mut [DocumentValue],
         include_ids: bool,
         context: ExecutionContext<'_>,
         excluded_fields: &HashSet<String>,
@@ -1224,7 +1228,7 @@ impl WardrobeEngine {
         context: ExecutionContext<'_>,
         excluded_fields: &HashSet<String>,
         hydration_cache: &mut RequestHydrationCache,
-    ) -> Result<Vec<Value>> {
+    ) -> Result<Vec<DocumentValue>> {
         let physical_target_drawer =
             routing::scoped_drawer_name(target_drawer, context.drawer_namespace);
         let cache_key = VirtualRelationshipCacheKey {
@@ -1245,10 +1249,10 @@ impl WardrobeEngine {
             Vec::new(),
         )? {
             let mut drawer = Self::write_lock(&drawer)?;
-            let mut filter_map = serde_json::Map::new();
+            let mut filter_map = DocumentMap::new();
             filter_map.insert(
                 mapped_by.to_string(),
-                Value::String(parent_pointer.to_string()),
+                DocumentValue::String(parent_pointer.to_string()),
             );
             if let Some(offsets) = drawer.indexed_candidate_offsets(&filter_map)? {
                 drawer.records_at_offsets_with_migration(offsets)?
@@ -1287,7 +1291,7 @@ impl WardrobeEngine {
     fn remove_hidden_fields_from_records(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        records: &mut [Value],
+        records: &mut [DocumentValue],
     ) -> Result<()> {
         let hidden_fields = Self::hidden_output_fields_for_drawer(database_core, drawer_name)?;
         if hidden_fields.is_empty() {
@@ -1304,7 +1308,7 @@ impl WardrobeEngine {
     fn remove_hidden_fields_from_value(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        record: &mut Value,
+        record: &mut DocumentValue,
     ) -> Result<()> {
         let hidden_fields = Self::hidden_output_fields_for_drawer(database_core, drawer_name)?;
         Drawer::remove_hidden_fields_from_value(record, &hidden_fields);
@@ -1333,7 +1337,7 @@ impl command_dispatch::DatabaseCommandExecutor for WardrobeEngine {
     fn upsert_in_database(
         database: &RwLock<Database>,
         drawer_name: &str,
-        payload: Value,
+        payload: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<String> {
         WardrobeEngine::upsert_in_database(database, drawer_name, payload, context)
@@ -1342,7 +1346,7 @@ impl command_dispatch::DatabaseCommandExecutor for WardrobeEngine {
     fn bulk_upsert_in_database(
         database: &RwLock<Database>,
         drawer_name: &str,
-        records: Vec<Value>,
+        records: Vec<DocumentValue>,
         atomic: bool,
         context: ExecutionContext<'_>,
     ) -> Result<Vec<String>> {
@@ -1355,7 +1359,7 @@ impl command_dispatch::DatabaseCommandExecutor for WardrobeEngine {
         context: ExecutionContext<'_>,
         options: &OperationOptions,
         hydrate: bool,
-    ) -> Result<Vec<Value>> {
+    ) -> Result<Vec<DocumentValue>> {
         WardrobeEngine::find_all_in_database(database, drawer_name, context, options, hydrate)
     }
 
@@ -1365,14 +1369,14 @@ impl command_dispatch::DatabaseCommandExecutor for WardrobeEngine {
         context: ExecutionContext<'_>,
         options: &OperationOptions,
         hydrate: bool,
-    ) -> Result<Option<Value>> {
+    ) -> Result<Option<DocumentValue>> {
         WardrobeEngine::find_by_id_in_database(database, pointer, context, options, hydrate)
     }
 
     fn find_by_filter_in_database(
         database: &RwLock<Database>,
         drawer_name: &str,
-        filter: Value,
+        filter: DocumentValue,
         modifiers: Option<QueryModifiers>,
         context: ExecutionContext<'_>,
         options: &OperationOptions,
@@ -1392,7 +1396,7 @@ impl command_dispatch::DatabaseCommandExecutor for WardrobeEngine {
     fn count_in_database(
         database: &RwLock<Database>,
         drawer_name: &str,
-        filter: Option<Value>,
+        filter: Option<DocumentValue>,
         modifiers: Option<QueryModifiers>,
         context: ExecutionContext<'_>,
     ) -> Result<usize> {
@@ -1410,7 +1414,7 @@ impl command_dispatch::DatabaseCommandExecutor for WardrobeEngine {
     fn delete_by_filter_in_database(
         database: &RwLock<Database>,
         drawer_name: &str,
-        filter: Value,
+        filter: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<usize> {
         WardrobeEngine::delete_by_filter_in_database(database, drawer_name, filter, context)
@@ -1457,7 +1461,7 @@ impl wal::WalReplayExecutor for WardrobeEngine {
     fn replay_upsert(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        payload: Value,
+        payload: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<()> {
         WardrobeEngine::upsert_in_database_unlogged(database_core, drawer_name, payload, context)
@@ -1467,7 +1471,7 @@ impl wal::WalReplayExecutor for WardrobeEngine {
     fn replay_bulk_upsert(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        records: Vec<Value>,
+        records: Vec<DocumentValue>,
         context: ExecutionContext<'_>,
     ) -> Result<()> {
         WardrobeEngine::bulk_upsert_in_database_unlogged(
@@ -1491,7 +1495,7 @@ impl wal::WalReplayExecutor for WardrobeEngine {
     fn replay_delete_by_filter(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        filter: Value,
+        filter: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<()> {
         WardrobeEngine::delete_by_filter_in_database_unlogged(

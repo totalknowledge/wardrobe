@@ -4,13 +4,13 @@ impl Drawer {
     pub(super) fn read_logical_record_at_offset(
         &self,
         offset: u64,
-    ) -> std::io::Result<Option<Value>> {
+    ) -> std::io::Result<Option<DocumentValue>> {
         self.data_reader
             .read_record_at_offset(offset, Some(&self.field_name_map))
             .map(|record| record.map(|record| self.decode_record_from_storage(record)))
     }
 
-    pub fn find_by_primary_key(&self, key: &str) -> std::io::Result<Option<Value>> {
+    pub fn find_by_primary_key(&self, key: &str) -> std::io::Result<Option<DocumentValue>> {
         if let Some(&offset) = self.primary_memory_index.get(key) {
             return self.read_logical_record_at_offset(offset);
         }
@@ -20,24 +20,32 @@ impl Drawer {
     pub fn find_by_primary_key_with_migration(
         &mut self,
         key: &str,
-    ) -> std::io::Result<Option<Value>> {
+    ) -> std::io::Result<Option<DocumentValue>> {
         if let Some(&offset) = self.primary_memory_index.get(key) {
             return self.read_record_at_offset_with_lazy_migration(offset);
         }
         Ok(None)
     }
 
-    pub fn find_by_secondary_key(&mut self, field: &str, key: &str) -> std::io::Result<Vec<Value>> {
+    pub fn find_by_secondary_key(
+        &mut self,
+        field: &str,
+        key: &str,
+    ) -> std::io::Result<Vec<DocumentValue>> {
         if !self.index_can_satisfy_filter(field) {
             return Ok(Vec::new());
         }
 
-        let mut index_keys = vec![
-            Self::equality_filter_index_key(&Value::String(key.to_string()))
-                .expect("plain string without wildcard should be indexable"),
-        ];
+        let mut index_keys = Vec::new();
+        if let Some(index_key) =
+            Self::equality_filter_index_key(&DocumentValue::String(key.to_string()))
+        {
+            index_keys.push(index_key);
+        }
         if let Ok(integer) = key.parse::<i64>() {
-            if let Some(index_key) = Self::equality_filter_index_key(&Value::from(integer)) {
+            if let Some(index_key) =
+                Self::equality_filter_index_key(&DocumentValue::from(integer))
+            {
                 index_keys.push(index_key);
             }
         }
@@ -47,7 +55,7 @@ impl Drawer {
         let mut indexed_offsets = Vec::new();
         let mut used_index = false;
         for filter_value in Self::secondary_lookup_filter_values(key) {
-            let mut filter_map = Map::new();
+            let mut filter_map = DocumentMap::new();
             filter_map.insert(field.to_string(), filter_value);
             if let Some(offsets) = self.indexed_candidate_offsets(&filter_map)? {
                 used_index = true;
@@ -72,10 +80,10 @@ impl Drawer {
         Ok(matching_records)
     }
 
-    fn secondary_lookup_filter_values(key: &str) -> Vec<Value> {
-        let mut values = vec![Value::String(key.to_string())];
+    fn secondary_lookup_filter_values(key: &str) -> Vec<DocumentValue> {
+        let mut values = vec![DocumentValue::String(key.to_string())];
         if let Ok(integer) = key.parse::<i64>() {
-            values.push(Value::from(integer));
+            values.push(DocumentValue::from(integer));
         }
         values
     }
@@ -83,7 +91,7 @@ impl Drawer {
     pub(crate) fn records_at_offsets_with_migration<I>(
         &mut self,
         offsets: I,
-    ) -> std::io::Result<Vec<Value>>
+    ) -> std::io::Result<Vec<DocumentValue>>
     where
         I: IntoIterator<Item = u64>,
     {
@@ -113,9 +121,9 @@ impl Drawer {
 
     pub(crate) fn records_matching_filter_candidates(
         &mut self,
-        filter_map: &Map<String, Value>,
+        filter_map: &DocumentMap,
         drawer_namespace: Option<&str>,
-    ) -> std::io::Result<Vec<Value>> {
+    ) -> std::io::Result<Vec<DocumentValue>> {
         let mut records = if let Some(offsets) = self.indexed_candidate_offsets(filter_map)? {
             self.records_at_offsets_with_migration(offsets)?
         } else {
@@ -156,7 +164,9 @@ impl Drawer {
         Ok(dead_bytes > 65_536 && dead_bytes > live_bytes / 2)
     }
 
-    pub(super) fn find_all_records_by_streaming_live_offsets(&self) -> std::io::Result<Vec<Value>> {
+    pub(super) fn find_all_records_by_streaming_live_offsets(
+        &self,
+    ) -> std::io::Result<Vec<DocumentValue>> {
         if self.primary_memory_index.is_empty() {
             return Ok(Vec::new());
         }
@@ -186,7 +196,7 @@ impl Drawer {
         Ok(live_records)
     }
 
-    pub fn find_all_records(&self) -> std::io::Result<Vec<Value>> {
+    pub fn find_all_records(&self) -> std::io::Result<Vec<DocumentValue>> {
         if self.should_read_by_primary_offsets()? {
             let records = self.data_reader.read_records_at_offsets(
                 self.sorted_live_primary_offsets(),
@@ -201,7 +211,7 @@ impl Drawer {
         self.find_all_records_by_streaming_live_offsets()
     }
 
-    pub fn find_all_records_with_migration(&mut self) -> std::io::Result<Vec<Value>> {
+    pub fn find_all_records_with_migration(&mut self) -> std::io::Result<Vec<DocumentValue>> {
         #[cfg(test)]
         {
             self.test_metrics.find_all_records_with_migration_calls += 1;

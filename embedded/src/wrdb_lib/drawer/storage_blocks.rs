@@ -4,7 +4,7 @@ impl Drawer {
     pub(super) fn historical_block_entry(
         &self,
         stale_offset: u64,
-        old_record: Option<&Value>,
+        old_record: Option<&DocumentValue>,
     ) -> std::io::Result<Option<(u64, DataBlockIndexEntry)>> {
         if let Some(block_entry) = self.data_block_index.get(&stale_offset).copied() {
             return Ok(Some((stale_offset, block_entry)));
@@ -105,6 +105,8 @@ impl Drawer {
         for line in index_lines {
             let index_entry_opt = if BsonBinaryFormat::is_binary_frame(&line) {
                 BsonBinaryFormat::deserialize_record(&line)?
+                    .map(|record| record.to_json_value())
+                    .transpose()?
             } else if NativeBinaryIndexFormat::is_binary_frame(&line) {
                 NativeBinaryIndexFormat::deserialize_index_entry(&line, &self.field_name_map)?
             } else {

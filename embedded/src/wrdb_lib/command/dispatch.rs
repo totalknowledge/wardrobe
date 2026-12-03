@@ -8,6 +8,7 @@ use crate::engine::{
     OperationSelection, ReturnShapeResolution, UpsertContext, merge_payload_into_record,
     record_pointer, resolve_read_shape, upsert_record_target,
 };
+use crate::wrdb_lib::core::storage_format::DocumentValue;
 use crate::wrdb_lib::database::Database;
 use crate::wrdb_lib::drawer::{VacuumReport, hydration};
 use crate::wrdb_lib::pointer;
@@ -79,14 +80,14 @@ pub(crate) trait DatabaseCommandExecutor {
     fn upsert_in_database(
         database: &RwLock<Database>,
         drawer_name: &str,
-        payload: Value,
+        payload: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<String>;
 
     fn bulk_upsert_in_database(
         database: &RwLock<Database>,
         drawer_name: &str,
-        records: Vec<Value>,
+        records: Vec<DocumentValue>,
         atomic: bool,
         context: ExecutionContext<'_>,
     ) -> Result<Vec<String>>;
@@ -97,7 +98,7 @@ pub(crate) trait DatabaseCommandExecutor {
         context: ExecutionContext<'_>,
         options: &OperationOptions,
         hydrate: bool,
-    ) -> Result<Vec<Value>>;
+    ) -> Result<Vec<DocumentValue>>;
 
     fn find_by_id_in_database(
         database: &RwLock<Database>,
@@ -105,12 +106,12 @@ pub(crate) trait DatabaseCommandExecutor {
         context: ExecutionContext<'_>,
         options: &OperationOptions,
         hydrate: bool,
-    ) -> Result<Option<Value>>;
+    ) -> Result<Option<DocumentValue>>;
 
     fn find_by_filter_in_database(
         database: &RwLock<Database>,
         drawer_name: &str,
-        filter: Value,
+        filter: DocumentValue,
         modifiers: Option<QueryModifiers>,
         context: ExecutionContext<'_>,
         options: &OperationOptions,
@@ -120,7 +121,7 @@ pub(crate) trait DatabaseCommandExecutor {
     fn count_in_database(
         database: &RwLock<Database>,
         drawer_name: &str,
-        filter: Option<Value>,
+        filter: Option<DocumentValue>,
         modifiers: Option<QueryModifiers>,
         context: ExecutionContext<'_>,
     ) -> Result<usize>;
@@ -134,7 +135,7 @@ pub(crate) trait DatabaseCommandExecutor {
     fn delete_by_filter_in_database(
         database: &RwLock<Database>,
         drawer_name: &str,
-        filter: Value,
+        filter: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<usize>;
 
@@ -398,7 +399,7 @@ where
 
 fn execute_upsert_in_database<E>(
     database: &RwLock<Database>,
-    payload: Value,
+    payload: DocumentValue,
     filter: OperationFilter,
     options: OperationOptions,
     context: ExecutionContext<'_>,
@@ -419,7 +420,7 @@ where
 
 fn upsert_payload_in_database<E>(
     database: &RwLock<Database>,
-    payload: Value,
+    payload: DocumentValue,
     context_filter: UpsertContext,
     options: OperationOptions,
     context: ExecutionContext<'_>,
@@ -438,12 +439,17 @@ where
     }
 
     match payload {
-        Value::Array(records)
+        DocumentValue::Array(records)
             if context_filter.pointer.is_none()
                 && context_filter.query.is_none()
                 && context_filter.drawer_name().is_some() =>
         {
-            let drawer_name = context_filter.drawer_name().unwrap();
+            let drawer_name = context_filter.drawer_name().ok_or_else(|| {
+                Error::new(
+                    ErrorKind::InvalidInput,
+                    "bulk upsert requires a drawer filter",
+                )
+            })?;
             E::bulk_upsert_in_database(
                 database,
                 drawer_name,
@@ -452,8 +458,9 @@ where
                 context,
             )
         }
-        Value::Array(records) => {
-            let mut grouped_records = std::collections::HashMap::<String, Vec<Value>>::new();
+        DocumentValue::Array(records) => {
+            let mut grouped_records =
+                std::collections::HashMap::<String, Vec<DocumentValue>>::new();
             for record in records {
                 let (drawer_name, record) = upsert_record_target(record, &context_filter)?;
                 grouped_records.entry(drawer_name).or_default().push(record);
@@ -480,7 +487,7 @@ where
 
 fn upsert_by_query_in_database<E>(
     database: &RwLock<Database>,
-    payload: Value,
+    payload: DocumentValue,
     context_filter: UpsertContext,
     options: OperationOptions,
     context: ExecutionContext<'_>,
@@ -639,7 +646,7 @@ where
 
 fn hydrate_read_records_in_database<E>(
     database: &RwLock<Database>,
-    records: &mut [Value],
+    records: &mut [DocumentValue],
     options: &OperationOptions,
     context: ExecutionContext<'_>,
 ) -> Result<()>
@@ -827,7 +834,10 @@ pub(crate) fn command_drawer_name(command: &Command) -> Option<String> {
     }
 }
 
-fn upsert_command_drawer_name(payload: &Value, filter: &OperationFilter) -> Option<String> {
+fn upsert_command_drawer_name(
+    payload: &DocumentValue,
+    filter: &OperationFilter,
+) -> Option<String> {
     UpsertContext::from_filter(filter.clone())
         .ok()
         .and_then(|context| context.drawer_name().map(str::to_string))
@@ -840,13 +850,13 @@ fn selection_drawer_name(filter: &OperationFilter) -> Option<String> {
         .and_then(|selection| selection.drawer_name)
 }
 
-fn payload_pointer_drawer_name(payload: &Value) -> Option<String> {
+fn payload_pointer_drawer_name(payload: &DocumentValue) -> Option<String> {
     match payload {
-        Value::Object(object) => object
+        DocumentValue::Object(object) => object
             .get("_id")
-            .and_then(Value::as_str)
+            .and_then(DocumentValue::as_str)
             .and_then(|pointer| pointer::try_parse_pointer(pointer).map(|(drawer, _)| drawer)),
-        Value::Array(records) => records.iter().find_map(payload_pointer_drawer_name),
+        DocumentValue::Array(records) => records.iter().find_map(payload_pointer_drawer_name),
         _ => None,
     }
 }
@@ -1144,7 +1154,7 @@ mod tests {
         fn upsert_in_database(
             _database: &RwLock<Database>,
             drawer_name: &str,
-            _payload: Value,
+            _payload: DocumentValue,
             context: ExecutionContext<'_>,
         ) -> Result<String> {
             Ok(format!(
@@ -1156,7 +1166,7 @@ mod tests {
         fn bulk_upsert_in_database(
             _database: &RwLock<Database>,
             drawer_name: &str,
-            records: Vec<Value>,
+            records: Vec<DocumentValue>,
             atomic: bool,
             context: ExecutionContext<'_>,
         ) -> Result<Vec<String>> {
@@ -1176,19 +1186,19 @@ mod tests {
             context: ExecutionContext<'_>,
             _options: &OperationOptions,
             _hydrate: bool,
-        ) -> Result<Vec<Value>> {
+        ) -> Result<Vec<DocumentValue>> {
             if drawer_name == "nispuk/default/plants" {
-                return Ok(vec![json!({
+                return Ok(vec![DocumentValue::from(json!({
                     "_id": "c21b0f6f-b6cb-4a34-a72b-c39568a7e0c5",
                     "plantType": "@nispuk/default/plant_types:fab3d886c9094b61bd6cbd1806daac0e",
                     "bed": "1"
-                })]);
+                }))]);
             }
 
-            Ok(vec![json!({
+            Ok(vec![DocumentValue::from(json!({
                 "drawer": drawer_name,
                 "scope": context.drawer_namespace.unwrap_or("root")
-            })])
+            }))])
         }
 
         fn find_by_id_in_database(
@@ -1197,33 +1207,33 @@ mod tests {
             _context: ExecutionContext<'_>,
             _options: &OperationOptions,
             _hydrate: bool,
-        ) -> Result<Option<Value>> {
+        ) -> Result<Option<DocumentValue>> {
             if pointer == "@nispuk/default/plant_types:fab3d886c9094b61bd6cbd1806daac0e" {
-                return Ok(Some(json!({
+                return Ok(Some(DocumentValue::from(json!({
                     "_id": "fab3d886c9094b61bd6cbd1806daac0e",
                     "name": "Aloha Mix",
                     "category": "flower"
-                })));
+                }))));
             }
 
-            Ok(Some(json!({"pointer": pointer})))
+            Ok(Some(DocumentValue::from(json!({"pointer": pointer}))))
         }
 
         fn find_by_filter_in_database(
             _database: &RwLock<Database>,
             drawer_name: &str,
-            filter: Value,
+            filter: DocumentValue,
             modifiers: Option<QueryModifiers>,
             _context: ExecutionContext<'_>,
             _options: &OperationOptions,
             _hydrate: bool,
         ) -> Result<QueryRecords> {
             Ok(QueryRecords {
-                records: vec![json!({
+                records: vec![DocumentValue::from(json!({
                     "drawer": drawer_name,
                     "filter": filter,
                     "has_modifiers": modifiers.is_some()
-                })],
+                }))],
                 pagination: None,
             })
         }
@@ -1231,7 +1241,7 @@ mod tests {
         fn count_in_database(
             _database: &RwLock<Database>,
             _drawer_name: &str,
-            filter: Option<Value>,
+            filter: Option<DocumentValue>,
             modifiers: Option<QueryModifiers>,
             _context: ExecutionContext<'_>,
         ) -> Result<usize> {
@@ -1249,7 +1259,7 @@ mod tests {
         fn delete_by_filter_in_database(
             _database: &RwLock<Database>,
             _drawer_name: &str,
-            _filter: Value,
+            _filter: DocumentValue,
             _context: ExecutionContext<'_>,
         ) -> Result<usize> {
             Ok(3)
@@ -1561,7 +1571,7 @@ mod tests {
             execute_command(
                 &engine,
                 Command::Upsert {
-                    payload: json!({"_id": "one"}),
+                    payload: json!({"_id": "one"}).into(),
                     filter: OperationFilter::drawer("gem"),
                     options: OperationOptions::default(),
                 },
@@ -1587,7 +1597,7 @@ mod tests {
             execute_in_database::<FakeDatabaseExecutor>(
                 &database,
                 Command::Upsert {
-                    payload: json!({"_id": "one"}),
+                    payload: json!({"_id": "one"}).into(),
                     filter: OperationFilter::drawer("gem"),
                     options: OperationOptions::default(),
                 },
@@ -1602,7 +1612,7 @@ mod tests {
             execute_in_database::<FakeDatabaseExecutor>(
                 &database,
                 Command::Upsert {
-                    payload: json!([{"_id": "one"}, {"_id": "two"}]),
+                    payload: json!([{"_id": "one"}, {"_id": "two"}]).into(),
                     filter: OperationFilter::drawer("gem"),
                     options: OperationOptions::default(),
                 },
@@ -1615,7 +1625,7 @@ mod tests {
             execute_in_database::<FakeDatabaseExecutor>(
                 &database,
                 Command::Upsert {
-                    payload: json!([{"_id": "one"}]),
+                    payload: json!([{"_id": "one"}]).into(),
                     filter: OperationFilter::drawer("gem"),
                     options: OperationOptions::new().atomic(false),
                 },

@@ -1,3 +1,4 @@
+use crate::wrdb_lib::core::storage_format::DocumentValue;
 use crate::wrdb_lib::pointer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,7 +43,7 @@ impl ReverseRelationshipIndex {
         &mut self,
         child_drawer: &str,
         child_id: &str,
-        record: &Value,
+        record: &DocumentValue,
         relationship_constraints: &BTreeMap<String, Value>,
         delete_rules: &BTreeMap<String, Value>,
     ) {
@@ -61,7 +62,7 @@ impl ReverseRelationshipIndex {
         &mut self,
         child_drawer: &str,
         child_id: &str,
-        record: &Value,
+        record: &DocumentValue,
         relationship_constraints: &BTreeMap<String, Value>,
         delete_rules: &BTreeMap<String, Value>,
     ) {
@@ -107,7 +108,7 @@ impl ReverseRelationshipIndex {
     fn record_relationship_entries(
         child_drawer: &str,
         child_id: &str,
-        record: &Value,
+        record: &DocumentValue,
         relationship_constraints: &BTreeMap<String, Value>,
         delete_rules: &BTreeMap<String, Value>,
     ) -> Vec<(String, ReverseRelationshipEntry)> {
@@ -196,11 +197,11 @@ mod tests {
         index.add_record(
             "book",
             "book_001",
-            &json!({
+            &DocumentValue::from(json!({
                 "_id": "book_001",
                 "author_id": "@entity:entity_001",
                 "tags": ["@tag:t1", "ordinary text"]
-            }),
+            })),
             &BTreeMap::new(),
             &BTreeMap::new(),
         );
@@ -222,14 +223,14 @@ mod tests {
         index.replace_record(
             "book",
             "book_001",
-            &json!({"_id": "book_001", "author_id": "@entity:old"}),
+            &DocumentValue::from(json!({"_id": "book_001", "author_id": "@entity:old"})),
             &BTreeMap::new(),
             &BTreeMap::new(),
         );
         index.replace_record(
             "book",
             "book_001",
-            &json!({"_id": "book_001", "author_id": "@entity:new"}),
+            &DocumentValue::from(json!({"_id": "book_001", "author_id": "@entity:new"})),
             &BTreeMap::new(),
             &BTreeMap::new(),
         );

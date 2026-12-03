@@ -1,4 +1,7 @@
 use crate::wrdb_lib::command::Command;
+use crate::wrdb_lib::core::storage_format::{
+    DocumentMap, DocumentValue, deserialize_native_value, serialize_native_value,
+};
 use crate::wrdb_lib::core::writer::DatabaseWriter;
 use crate::wrdb_lib::database::Database;
 use crate::wrdb_lib::routing::ExecutionContext;

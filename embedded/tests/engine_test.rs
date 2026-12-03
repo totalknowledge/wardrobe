@@ -32,7 +32,7 @@ const INDEX_STATUS_KEY: &str = "s";
 
 fn upsert_command(payload: serde_json::Value, filter: impl Into<OperationFilter>) -> Command {
     Command::Upsert {
-        payload,
+        payload: payload.into(),
         filter: filter.into(),
         options: OperationOptions::default(),
     }
@@ -157,9 +157,10 @@ fn write_legacy_drawer_record(
     index_record.insert(INDEX_SIZE_CLASS_KEY.to_string(), json!(data_size_class));
     index_record.insert(INDEX_CRC_KEY.to_string(), json!(0));
     index_record.insert(INDEX_STATUS_KEY.to_string(), json!(1));
-    let serialized_index =
-        BsonBinaryFormat::serialize_record(&serde_json::Value::Object(index_record))
-            .expect("legacy fixture index should serialize using compact binary format");
+    let serialized_index = BsonBinaryFormat::serialize_record(
+        &wardrobe_embedded::DocumentValue::from(serde_json::Value::Object(index_record)),
+    )
+    .expect("legacy fixture index should serialize using compact binary format");
     fs::write(&index_path, serialized_index).expect("legacy index file should write");
 
     write_drawer_metadata(
@@ -252,6 +253,7 @@ fn drawer_records_from_disk(path: &Path) -> Vec<serde_json::Value> {
                     )
                     .ok()
                     .flatten()
+                    .and_then(|record| record.to_json_value().ok())
                 } else if NativeBinaryIndexFormat::is_binary_frame(slot) {
                     NativeBinaryIndexFormat::deserialize_index_entry(slot, &name_map)
                         .ok()
@@ -379,7 +381,10 @@ where
 {
     let target = target.into();
     match engine.read(target.filter, target.options)? {
-        ReadResult::Records(records) => Ok(records),
+        ReadResult::Records(records) => records
+            .into_iter()
+            .map(|record| record.to_json_value())
+            .collect(),
         other => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("expected records, got {other:?}"),
@@ -393,7 +398,7 @@ where
 {
     let target = target.into();
     match engine.read(target.filter, target.options)? {
-        ReadResult::Record(record) => Ok(record),
+        ReadResult::Record(record) => record.map(|value| value.to_json_value()).transpose(),
         other => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("expected record, got {other:?}"),
@@ -4707,7 +4712,7 @@ fn us_112_delete_by_empty_filter_deletes_all_records_in_drawer() {
         .delete(
             OperationFilter::many(vec![
                 OperationFilter::drawer("gem"),
-                OperationFilter::Query(json!({})),
+                OperationFilter::Query(json!({}).into()),
             ]),
             OperationOptions::new().multi(true),
         )
@@ -7758,4 +7763,726 @@ fn client_reuses_remote_connection_and_rejects_read_only() {
     }
     client.close();
     server.join().unwrap();
+}
+
+fn encode_bson_doc(document: &bson::Document) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    document
+        .to_writer(&mut bytes)
+        .expect("bson document should encode");
+    bytes
+}
+
+fn read_typed_record(
+    engine: &WardrobeEngine,
+    filter: OperationFilter,
+) -> io::Result<Option<wardrobe_embedded::DocumentValue>> {
+    match engine.read(filter, None::<OperationOptions>)? {
+        ReadResult::Record(record) => Ok(record),
+        other => panic!("expected single typed record, got {other:?}"),
+    }
+}
+
+fn read_typed_records(
+    engine: &WardrobeEngine,
+    filter: OperationFilter,
+) -> io::Result<Vec<wardrobe_embedded::DocumentValue>> {
+    match engine.read(filter, None::<OperationOptions>)? {
+        ReadResult::Records(records) => Ok(records),
+        other => panic!("expected typed records, got {other:?}"),
+    }
+}
+
+#[test]
+fn issue_19_bson_execution_hierarchical_updates_and_dual_serialization() {
+    use bson::{Binary, Bson, Document, doc, spec::BinarySubtype};
+
+    let database = TempDatabase::new("issue_19_bson_execution");
+    let storage_pool = database.path.to_string_lossy().into_owned();
+    let engine = WardrobeEngine::open(&storage_pool).expect("engine should open");
+
+    engine
+        .upsert(
+            json!({"_id": "@author:a1", "name": "Ada"}),
+            "author",
+            None::<OperationOptions>,
+        )
+        .expect("author upsert should succeed");
+
+    let mut contents_bytes: Vec<u8> = (0u8..=255u8).collect();
+    contents_bytes.extend_from_slice(&[0x00, 0xFF, 0xFE, 0x80, 0x00]);
+    let checksum_bytes = vec![0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C];
+    let thumb_bytes = vec![0x00, 0x89, 0x50, 0x4E, 0x47, 0xFF];
+
+    let upsert_bson = encode_bson_doc(&doc! {
+        "upsert": {
+            "payload": {
+                "_id": "@resource:shader_01",
+                "name": "water.spv",
+                "content_type": "application/octet-stream",
+                "version": 1_i64,
+                "checksum": Binary {
+                    subtype: BinarySubtype::Md5,
+                    bytes: checksum_bytes.clone(),
+                },
+                "metadata": {
+                    "lod": 0_i64,
+                    "tags": ["water", "pbr"],
+                    "thumbnail": Binary {
+                        subtype: BinarySubtype::Generic,
+                        bytes: thumb_bytes.clone(),
+                    },
+                    "chunks": [
+                        Binary {
+                            subtype: BinarySubtype::Generic,
+                            bytes: vec![1, 0, 2],
+                        }
+                    ]
+                },
+                "contents": Binary {
+                    subtype: BinarySubtype::UserDefined(0x80),
+                    bytes: contents_bytes.clone(),
+                },
+                "byte_list": [0_i64, 1_i64, 2_i64, 255_i64],
+                "author": "@author:a1",
+            },
+            "filter": { "Drawer": "resource" },
+            "options": {},
+        }
+    });
+
+    let command = Command::from_bson_slice(&upsert_bson).expect("bson upsert command should parse");
+    engine
+        .execute_command(command)
+        .expect("bson upsert should execute");
+
+    let drw_files: Vec<String> = fs::read_dir(&database.path)
+        .expect("database directory should be readable")
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.ends_with(".drw").then_some(name)
+        })
+        .collect();
+    assert!(drw_files.contains(&"resource.drw".to_string()));
+    assert!(drw_files.contains(&"author.drw".to_string()));
+    assert!(
+        !drw_files.iter().any(|name| name.contains("contents") || name.contains("checksum")),
+        "binary fields must not create independent drawers: {drw_files:?}"
+    );
+
+    let read_bson = encode_bson_doc(&doc! {
+        "read": {
+            "filter": { "Pointer": "@resource:shader_01" },
+            "options": {},
+        }
+    });
+    let read_result = engine
+        .execute_command(Command::from_bson_slice(&read_bson).expect("bson read should parse"))
+        .expect("bson read should execute");
+
+    let result_bson_bytes = read_result
+        .to_bson_vec()
+        .expect("command result should serialize directly to BSON");
+    let result_bson_doc = Document::from_reader(&mut io::Cursor::new(&result_bson_bytes))
+        .expect("result BSON should be valid");
+    let record_doc = result_bson_doc
+        .get_document("read")
+        .expect("read envelope")
+        .get_document("Record")
+        .expect("record payload");
+    assert_eq!(
+        record_doc.get("contents"),
+        Some(&Bson::Binary(Binary {
+            subtype: BinarySubtype::UserDefined(0x80),
+            bytes: contents_bytes.clone(),
+        }))
+    );
+    assert_eq!(
+        record_doc.get("checksum"),
+        Some(&Bson::Binary(Binary {
+            subtype: BinarySubtype::Md5,
+            bytes: checksum_bytes.clone(),
+        }))
+    );
+    assert_eq!(
+        record_doc
+            .get_document("metadata")
+            .expect("metadata")
+            .get("thumbnail"),
+        Some(&Bson::Binary(Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: thumb_bytes.clone(),
+        }))
+    );
+    assert!(matches!(record_doc.get("byte_list"), Some(Bson::Array(_))));
+    assert_eq!(
+        record_doc
+            .get_document("author")
+            .expect("hydrated author")
+            .get_str("name")
+            .expect("author name"),
+        "Ada"
+    );
+
+    let result_json_bytes = read_result
+        .to_json_vec()
+        .expect("command result should serialize to JSON");
+    let result_json: serde_json::Value =
+        serde_json::from_slice(&result_json_bytes).expect("valid JSON");
+    assert!(result_json["read"]["Record"]["contents"]["$binary"]["base64"].is_string());
+    assert_eq!(
+        result_json["read"]["Record"]["contents"]["$binary"]["subType"],
+        "80"
+    );
+    assert_eq!(result_json["read"]["Record"]["byte_list"], json!([0, 1, 2, 255]));
+
+    engine
+        .upsert(
+            json!({"version": 2}),
+            OperationFilter::query_in("resource", json!({"name": "water.spv"})),
+            None::<OperationOptions>,
+        )
+        .expect("filtered update of unrelated field should succeed");
+    let after_unrelated_update = read_typed_record(
+        &engine,
+        OperationFilter::pointer("@resource:shader_01"),
+    )
+    .expect("read after unrelated update")
+    .expect("record should exist");
+    assert_eq!(after_unrelated_update["version"], 2);
+    assert_eq!(
+        after_unrelated_update["contents"]
+            .as_binary()
+            .expect("contents must remain native binary after unrelated update")
+            .bytes,
+        contents_bytes
+    );
+    assert_eq!(
+        after_unrelated_update["contents"]
+            .as_binary()
+            .expect("binary")
+            .subtype,
+        BinarySubtype::UserDefined(0x80)
+    );
+
+    let updated_contents = vec![0xFE, 0x00, 0xDC, 0xBA];
+    let update_bin_bson = encode_bson_doc(&doc! {
+        "upsert": {
+            "payload": {
+                "contents": Binary {
+                    subtype: BinarySubtype::UserDefined(0x85),
+                    bytes: updated_contents.clone(),
+                },
+            },
+            "filter": {
+                "Many": [
+                    { "Drawer": "resource" },
+                    { "Query": { "name": "water.spv" } }
+                ]
+            },
+            "options": {},
+        }
+    });
+    engine
+        .execute_command(
+            Command::from_bson_slice(&update_bin_bson).expect("bson binary update should parse"),
+        )
+        .expect("bson binary update should execute");
+    let after_bin_update = read_typed_record(
+        &engine,
+        OperationFilter::pointer("@resource:shader_01"),
+    )
+    .expect("read after binary update")
+    .expect("record should exist");
+    assert_eq!(after_bin_update["name"], "water.spv");
+    assert_eq!(after_bin_update["version"], 2);
+    assert_eq!(
+        after_bin_update["contents"].as_binary().expect("binary"),
+        &Binary {
+            subtype: BinarySubtype::UserDefined(0x85),
+            bytes: updated_contents,
+        }
+    );
+
+    let batch_bson = encode_bson_doc(&doc! {
+        "upsert": {
+            "payload": [
+                {
+                    "_id": "@resource:b1",
+                    "name": "batch1",
+                    "contents": Binary { subtype: BinarySubtype::Generic, bytes: vec![10, 20] }
+                },
+                {
+                    "_id": "@resource:b2",
+                    "name": "batch2",
+                    "contents": Binary { subtype: BinarySubtype::Generic, bytes: vec![30, 40] }
+                }
+            ],
+            "filter": { "Drawer": "resource" },
+            "options": {},
+        }
+    });
+    engine
+        .execute_command(Command::from_bson_slice(&batch_bson).expect("batch bson should parse"))
+        .expect("batch bson upsert should execute");
+
+    let count_result = engine
+        .execute_command(
+            Command::from_bson_slice(&encode_bson_doc(&doc! {
+                "count": { "filter": { "Drawer": "resource" }, "options": {} }
+            }))
+            .expect("bson count"),
+        )
+        .expect("count should execute");
+    assert_eq!(count_result, CommandResult::Count(3));
+
+    let inspect_result = engine
+        .execute_command(
+            Command::from_bson_slice(&encode_bson_doc(&doc! {
+                "inspect": { "filter": { "Pointer": "@resource:b1" }, "options": {} }
+            }))
+            .expect("bson inspect"),
+        )
+        .expect("inspect should execute");
+    let inspect_bson = inspect_result.to_bson_vec().expect("inspect -> bson");
+    assert_eq!(
+        CommandResult::from_bson_slice(&inspect_bson).expect("inspect bson round-trip"),
+        inspect_result
+    );
+
+    let delete_result = engine
+        .execute_command(
+            Command::from_bson_slice(&encode_bson_doc(&doc! {
+                "delete": { "filter": { "Pointer": "@resource:b2" }, "options": {} }
+            }))
+            .expect("bson delete"),
+        )
+        .expect("delete should execute");
+    assert_eq!(
+        delete_result,
+        CommandResult::Delete(DeleteResult { deleted: 1 })
+    );
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("resource"), None::<OperationOptions>)
+            .expect("count after delete"),
+        2
+    );
+}
+
+#[test]
+fn issue_19_binary_filtering_and_indexing_restrictions() {
+    use bson::{Binary, doc, spec::BinarySubtype};
+
+    let database = TempDatabase::new("issue_19_binary_filter_index");
+    let storage_pool = database.path.to_string_lossy().into_owned();
+    let engine = WardrobeEngine::open(&storage_pool).expect("engine should open");
+
+    engine
+        .create(CreateRequest::database("media"))
+        .expect("create db");
+    engine
+        .create(CreateRequest::schema("media", "default"))
+        .expect("create schema");
+    engine
+        .create(CreateRequest::drawer("media", "default", "items"))
+        .expect("create drawer");
+    engine
+        .alter(AlterRequest::schema_rule(
+            "media/default/items",
+            "add",
+            "index",
+            "blob",
+            json!({"kind": "index"}),
+        ))
+        .expect("secondary index on blob field should succeed");
+
+    let target_bytes = vec![1, 2, 3];
+    let batch = encode_bson_doc(&doc! {
+        "upsert": {
+            "payload": [
+                {
+                    "_id": "bin_generic",
+                    "blob": Binary { subtype: BinarySubtype::Generic, bytes: target_bytes.clone() }
+                },
+                {
+                    "_id": "bin_custom",
+                    "blob": Binary { subtype: BinarySubtype::UserDefined(0x80), bytes: target_bytes.clone() }
+                },
+                {
+                    "_id": "base64_string",
+                    "blob": "AQID"
+                },
+                {
+                    "_id": "int_array",
+                    "blob": [1_i64, 2_i64, 3_i64]
+                }
+            ],
+            "filter": { "Drawer": "media/default/items" },
+            "options": {},
+        }
+    });
+    engine
+        .execute_command(Command::from_bson_slice(&batch).expect("batch parse"))
+        .expect("batch upsert with secondary index should skip binary values without failing");
+
+    let eq_query = encode_bson_doc(&doc! {
+        "read": {
+            "filter": {
+                "Many": [
+                    { "Drawer": "media/default/items" },
+                    {
+                        "Query": {
+                            "blob": Binary { subtype: BinarySubtype::Generic, bytes: target_bytes.clone() }
+                        }
+                    }
+                ]
+            },
+            "options": {},
+        }
+    });
+    let eq_res = engine
+        .execute_command(Command::from_bson_slice(&eq_query).expect("eq query parse"))
+        .expect("eq query execute");
+    match eq_res {
+        CommandResult::Read(ReadResult::Records(records)) => {
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0]["_id"], "bin_generic");
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+
+    let in_query = encode_bson_doc(&doc! {
+        "read": {
+            "filter": {
+                "Many": [
+                    { "Drawer": "media/default/items" },
+                    {
+                        "Query": {
+                            "blob": {
+                                "$in": [
+                                    Binary { subtype: BinarySubtype::Generic, bytes: target_bytes.clone() },
+                                    Binary { subtype: BinarySubtype::UserDefined(0x80), bytes: target_bytes.clone() }
+                                ]
+                            }
+                        }
+                    }
+                ]
+            },
+            "options": {},
+        }
+    });
+    let in_res = engine
+        .execute_command(Command::from_bson_slice(&in_query).expect("in query parse"))
+        .expect("in query execute");
+    match in_res {
+        CommandResult::Read(ReadResult::Records(records)) => {
+            assert_eq!(records.len(), 2);
+            let ids: Vec<&str> = records.iter().filter_map(|r| r["_id"].as_str()).collect();
+            assert!(ids.contains(&"bin_generic"));
+            assert!(ids.contains(&"bin_custom"));
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+
+    let ne_query = encode_bson_doc(&doc! {
+        "read": {
+            "filter": {
+                "Many": [
+                    { "Drawer": "media/default/items" },
+                    {
+                        "Query": {
+                            "blob": {
+                                "$ne": Binary { subtype: BinarySubtype::Generic, bytes: target_bytes.clone() }
+                            }
+                        }
+                    }
+                ]
+            },
+            "options": {},
+        }
+    });
+    let ne_res = engine
+        .execute_command(Command::from_bson_slice(&ne_query).expect("ne query parse"))
+        .expect("ne query execute");
+    match ne_res {
+        CommandResult::Read(ReadResult::Records(records)) => {
+            assert_eq!(records.len(), 3);
+            assert!(records.iter().all(|r| r["_id"] != "bin_generic"));
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+
+    let gt_query = encode_bson_doc(&doc! {
+        "read": {
+            "filter": {
+                "Many": [
+                    { "Drawer": "media/default/items" },
+                    {
+                        "Query": {
+                            "blob": {
+                                "$gt": Binary { subtype: BinarySubtype::Generic, bytes: vec![0] }
+                            }
+                        }
+                    }
+                ]
+            },
+            "options": {},
+        }
+    });
+    let gt_res = engine
+        .execute_command(Command::from_bson_slice(&gt_query).expect("gt query parse"))
+        .expect("gt query must not fail");
+    assert_eq!(gt_res, CommandResult::Read(ReadResult::Records(Vec::new())));
+
+    let str_records = read_records(
+        &engine,
+        OperationFilter::query_in("media/default/items", json!({"blob": "AQID"})),
+    )
+    .expect("string equality must still match indexed string only");
+    assert_eq!(str_records.len(), 1);
+    assert_eq!(str_records[0]["_id"], "base64_string");
+
+    let sorted = engine
+        .read(
+            OperationFilter::drawer("media/default/items"),
+            Some(OperationOptions::new().order_by("blob")),
+        )
+        .expect("order_by on drawer with binary field must succeed safely");
+    match sorted {
+        ReadResult::Records(records) => assert_eq!(records.len(), 4),
+        other => panic!("unexpected result: {other:?}"),
+    }
+}
+
+#[test]
+fn issue_19_binary_persistence_reopen_wal_recovery_compaction_backup_restore() {
+    use bson::{Binary, doc, spec::BinarySubtype};
+
+    let database = TempDatabase::new("issue_19_persistence");
+    let storage_pool = database.path.to_string_lossy().into_owned();
+    let payload_keep: Vec<u8> = (0u8..=255u8)
+        .chain([0x00, 0xFF, 0x00, 0x80, 0xAA, 0x55])
+        .collect();
+    let payload_delete = vec![0x11, 0x22, 0x00, 0xFF];
+
+    {
+        let engine = WardrobeEngine::builder()
+            .directory(&database.path)
+            .open()
+            .expect("engine should open");
+        let cmd = Command::from_bson_slice(&encode_bson_doc(&doc! {
+            "upsert": {
+                "payload": {
+                    "_id": "@resource:keep",
+                    "name": "mesh.bin",
+                    "contents": Binary {
+                        subtype: BinarySubtype::UserDefined(0x83),
+                        bytes: payload_keep.clone(),
+                    }
+                },
+                "filter": { "Drawer": "resource" },
+                "options": {},
+            }
+        }))
+        .expect("bson upsert parse");
+        engine.execute_command(cmd).expect("upsert keep");
+    }
+
+    let wal_bytes = fs::read(database.path.join(WAL_FILE_NAME)).expect("wal should exist");
+    assert!(
+        wal_bytes.windows(6).any(|w| w == b"\x00WDTX\x01"),
+        "WAL must store binary transaction payloads natively"
+    );
+    assert!(
+        wal_bytes
+            .windows(payload_keep.len())
+            .any(|w| w == payload_keep.as_slice()),
+        "WAL must contain contiguous raw binary bytes rather than Base64"
+    );
+
+    let replay_dir = TempDatabase::new("issue_19_wal_replay");
+    fs::create_dir_all(&replay_dir.path).expect("replay dir");
+    fs::write(replay_dir.path.join(WAL_FILE_NAME), &wal_bytes).expect("seed wal");
+    {
+        let recovered = WardrobeEngine::builder()
+            .directory(&replay_dir.path)
+            .open()
+            .expect("WAL recovery should replay binary transaction");
+        let rec = read_typed_record(&recovered, OperationFilter::pointer("@resource:keep"))
+            .expect("read recovered")
+            .expect("recovered record must exist");
+        assert_eq!(
+            rec["contents"].as_binary().expect("binary"),
+            &Binary {
+                subtype: BinarySubtype::UserDefined(0x83),
+                bytes: payload_keep.clone(),
+            }
+        );
+    }
+
+    {
+        let ro = open_read_only(&replay_dir.path).expect("reopen ReadOnly after recovery");
+        let rec = read_typed_record(&ro, OperationFilter::pointer("@resource:keep"))
+            .expect("read only read")
+            .expect("record exists in ReadOnly");
+        assert_eq!(
+            rec["contents"].as_binary().expect("binary"),
+            &Binary {
+                subtype: BinarySubtype::UserDefined(0x83),
+                bytes: payload_keep.clone(),
+            }
+        );
+    }
+
+    let engine = WardrobeEngine::open(&storage_pool).expect("reopen ReadWrite");
+    engine
+        .create(CreateRequest::database("assets"))
+        .expect("create db");
+    engine
+        .create(CreateRequest::schema("assets", "default"))
+        .expect("create schema");
+    engine
+        .create(CreateRequest::drawer("assets", "default", "blobs"))
+        .expect("create drawer");
+    for (id, bytes, subtype) in [
+        ("keep", payload_keep.clone(), BinarySubtype::UserDefined(0x83)),
+        ("drop_me", payload_delete, BinarySubtype::Generic),
+    ] {
+        let cmd = Command::from_bson_slice(&encode_bson_doc(&doc! {
+            "upsert": {
+                "payload": {
+                    "_id": id,
+                    "contents": Binary { subtype, bytes }
+                },
+                "filter": { "Drawer": "assets/default/blobs" },
+                "options": {},
+            }
+        }))
+        .expect("parse");
+        engine.execute_command(cmd).expect("upsert");
+    }
+    assert_eq!(
+        engine
+            .delete(
+                OperationFilter::query_in("assets/default/blobs", json!({"_id": "drop_me"})),
+                None::<OperationOptions>,
+            )
+            .expect("delete"),
+        1
+    );
+
+    engine
+        .compact(CompactRequest::drawer_with_mode(
+            "assets/default/blobs",
+            CompactMode::Vacuum,
+        ))
+        .expect("vacuum compaction should succeed");
+    let after_compact =
+        read_typed_records(&engine, OperationFilter::drawer("assets/default/blobs"))
+            .expect("read after compact");
+    assert_eq!(after_compact.len(), 1);
+    assert_eq!(
+        after_compact[0]["contents"].as_binary().expect("binary"),
+        &Binary {
+            subtype: BinarySubtype::UserDefined(0x83),
+            bytes: payload_keep.clone(),
+        }
+    );
+
+    let archive = engine
+        .backup("assets/default/blobs")
+        .expect("backup should succeed");
+    engine
+        .restore("assets/default/blobs_restored", archive)
+        .expect("restore should succeed");
+    let restored = read_typed_records(
+        &engine,
+        OperationFilter::drawer("assets/default/blobs_restored"),
+    )
+    .expect("read restored");
+    assert_eq!(restored.len(), 1);
+    assert_eq!(
+        restored[0]["contents"].as_binary().expect("binary"),
+        &Binary {
+            subtype: BinarySubtype::UserDefined(0x83),
+            bytes: payload_keep,
+        }
+    );
+}
+
+#[test]
+fn issue_19_multi_megabyte_binary_resource_stored_contiguously() {
+    use bson::{Binary, Bson, Document, doc, spec::BinarySubtype};
+
+    let database = TempDatabase::new("issue_19_large_binary");
+    let storage_pool = database.path.to_string_lossy().into_owned();
+    let engine = WardrobeEngine::open(&storage_pool).expect("engine should open");
+
+    let payload_size = 4 * 1024 * 1024;
+    let mut large_payload = Vec::with_capacity(payload_size);
+    for idx in 0..payload_size {
+        let byte = if idx % 257 == 0 {
+            0x00
+        } else {
+            ((idx.wrapping_mul(31).wrapping_add(17)) & 0xFF) as u8
+        };
+        large_payload.push(byte);
+    }
+
+    let upsert_bson = encode_bson_doc(&doc! {
+        "upsert": {
+            "payload": {
+                "_id": "@resource:large_tex",
+                "name": "albedo_4k.ktx2",
+                "contents": Binary {
+                    subtype: BinarySubtype::UserDefined(0x80),
+                    bytes: large_payload.clone(),
+                }
+            },
+            "filter": { "Drawer": "resource" },
+            "options": {},
+        }
+    });
+    engine
+        .execute_command(Command::from_bson_slice(&upsert_bson).expect("large bson upsert parse"))
+        .expect("large bson upsert execute");
+
+    let drw_size = fs::metadata(database.path.join("resource.drw"))
+        .expect("resource.drw should exist")
+        .len() as usize;
+    assert!(
+        drw_size >= payload_size && drw_size < payload_size + 256 * 1024,
+        "expected compact contiguous storage near {payload_size} bytes, got {drw_size} bytes"
+    );
+
+    let read_res = engine
+        .execute_command(
+            Command::from_bson_slice(&encode_bson_doc(&doc! {
+                "read": {
+                    "filter": { "Pointer": "@resource:large_tex" },
+                    "options": {},
+                }
+            }))
+            .expect("large bson read parse"),
+        )
+        .expect("large bson read execute");
+
+    let result_bson = read_res.to_bson_vec().expect("large result -> bson");
+    let result_doc =
+        Document::from_reader(&mut io::Cursor::new(&result_bson)).expect("valid result bson");
+    let returned = result_doc
+        .get_document("read")
+        .expect("read")
+        .get_document("Record")
+        .expect("record")
+        .get("contents");
+    assert_eq!(
+        returned,
+        Some(&Bson::Binary(Binary {
+            subtype: BinarySubtype::UserDefined(0x80),
+            bytes: large_payload,
+        }))
+    );
 }

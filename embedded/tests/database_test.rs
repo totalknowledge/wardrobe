@@ -13,7 +13,7 @@ fn read_record(
         .read(filter, None::<OperationOptions>)
         .expect("read should succeed")
     {
-        ReadResult::Record(record) => record,
+        ReadResult::Record(record) => record.map(|value| value.to_json_value().expect("record json")),
         other => panic!("expected record, got {other:?}"),
     }
 }

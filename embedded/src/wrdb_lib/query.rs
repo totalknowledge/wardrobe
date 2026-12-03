@@ -1,6 +1,6 @@
 use crate::wrdb_lib::command::PaginationMetadata;
+use crate::wrdb_lib::core::storage_format::{DocumentMap, DocumentValue};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use std::cmp::Ordering;
 use std::io::{Error, ErrorKind, Result};
 
@@ -27,7 +27,7 @@ pub(crate) const DEFAULT_PAGE_SIZE: usize = 100;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct QueryRecords {
-    pub(crate) records: Vec<Value>,
+    pub(crate) records: Vec<DocumentValue>,
     pub(crate) pagination: Option<PaginationMetadata>,
 }
 
@@ -62,7 +62,7 @@ impl SortableValue<'_> {
     }
 }
 
-pub(crate) fn filter_map(filter: &Value) -> Result<&Map<String, Value>> {
+pub(crate) fn filter_map(filter: &DocumentValue) -> Result<&DocumentMap> {
     let map = filter
         .as_object()
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Filter root must be a JSON object"))?;
@@ -70,7 +70,7 @@ pub(crate) fn filter_map(filter: &Value) -> Result<&Map<String, Value>> {
     Ok(map)
 }
 
-fn validate_filter_map(map: &Map<String, Value>) -> Result<()> {
+fn validate_filter_map(map: &DocumentMap) -> Result<()> {
     for (key, val) in map {
         if key == "$in" {
             if !val.is_array() {
@@ -90,25 +90,28 @@ fn validate_filter_map(map: &Map<String, Value>) -> Result<()> {
                 }
             }
         }
-        if let Value::Object(nested) = val {
+        if let DocumentValue::Object(nested) = val {
             validate_filter_map(nested)?;
         }
     }
     Ok(())
 }
 
-pub(crate) fn resolve_field_path<'a>(value: &'a Value, field_path: &str) -> Option<&'a Value> {
+pub(crate) fn resolve_field_path<'a>(
+    value: &'a DocumentValue,
+    field_path: &str,
+) -> Option<&'a DocumentValue> {
     field_path
         .split('.')
         .try_fold(value, |current, segment| current.as_object()?.get(segment))
 }
 
 pub(crate) fn record_matches_filter(
-    record: &Value,
-    filter_map: &Map<String, Value>,
+    record: &DocumentValue,
+    filter_map: &DocumentMap,
     drawer_namespace: Option<&str>,
 ) -> bool {
-    let Value::Object(_) = record else {
+    let DocumentValue::Object(_) = record else {
         return false;
     };
 
@@ -121,15 +124,15 @@ pub(crate) fn record_matches_filter(
 
 fn field_matches_filter(
     field_name: &str,
-    actual_value: &Value,
-    expected_value: &Value,
+    actual_value: &DocumentValue,
+    expected_value: &DocumentValue,
     drawer_namespace: Option<&str>,
 ) -> bool {
     match expected_value {
-        Value::String(expected_string) => actual_value
+        DocumentValue::String(expected_string) => actual_value
             .as_str()
             .is_some_and(|actual_string| matches_string_filter(actual_string, expected_string)),
-        Value::Object(expected_map) => {
+        DocumentValue::Object(expected_map) => {
             if expected_map.keys().any(|key| key.starts_with('$')) {
                 return scalar_matches_operator_filter(
                     field_name,
@@ -149,7 +152,7 @@ fn field_matches_filter(
                 return actual_value.as_str() == Some(normalized_pointer.as_str());
             }
 
-            let Value::Object(actual_map) = actual_value else {
+            let DocumentValue::Object(actual_map) = actual_value else {
                 return false;
             };
 
@@ -164,8 +167,8 @@ fn field_matches_filter(
                 })
             })
         }
-        Value::Array(expected_array) => {
-            let Value::Array(actual_array) = actual_value else {
+        DocumentValue::Array(expected_array) => {
+            let DocumentValue::Array(actual_array) = actual_value else {
                 return false;
             };
 
@@ -187,22 +190,21 @@ fn field_matches_filter(
 
 fn scalar_matches_operator_filter(
     field_name: &str,
-    actual_value: &Value,
-    expected_map: &Map<String, Value>,
+    actual_value: &DocumentValue,
+    expected_map: &DocumentMap,
     drawer_namespace: Option<&str>,
 ) -> bool {
     expected_map.iter().all(|(operator, expected_value)| {
         match operator.as_str() {
             "$in" => {
-                let Value::Array(candidates) = expected_value else {
+                let DocumentValue::Array(candidates) = expected_value else {
                     return false;
                 };
                 candidates.iter().any(|candidate| {
                     candidate_matches_value(field_name, actual_value, candidate, drawer_namespace)
                 })
             }
-            "$ne" => compare_scalar_values(actual_value, expected_value)
-                .map_or(true, |ordering| ordering != Ordering::Equal),
+            "$ne" => !values_equal_for_filter(actual_value, expected_value),
             "$gt" => compare_scalar_values(actual_value, expected_value)
                 .is_some_and(|ordering| ordering == Ordering::Greater),
             "$gte" => compare_scalar_values(actual_value, expected_value)
@@ -211,17 +213,24 @@ fn scalar_matches_operator_filter(
                 .is_some_and(|ordering| ordering == Ordering::Less),
             "$lte" => compare_scalar_values(actual_value, expected_value)
                 .is_some_and(|ordering| matches!(ordering, Ordering::Less | Ordering::Equal)),
-            "$eq" => compare_scalar_values(actual_value, expected_value)
-                .is_some_and(|ordering| ordering == Ordering::Equal),
+            "$eq" => values_equal_for_filter(actual_value, expected_value),
             _ => false,
         }
     })
 }
 
+fn values_equal_for_filter(actual_value: &DocumentValue, expected_value: &DocumentValue) -> bool {
+    match (actual_value, expected_value) {
+        (DocumentValue::Binary(actual), DocumentValue::Binary(expected)) => actual == expected,
+        _ => compare_scalar_values(actual_value, expected_value)
+            .is_some_and(|ordering| ordering == Ordering::Equal),
+    }
+}
+
 fn candidate_matches_value(
     field_name: &str,
-    actual_value: &Value,
-    candidate: &Value,
+    actual_value: &DocumentValue,
+    candidate: &DocumentValue,
     drawer_namespace: Option<&str>,
 ) -> bool {
     if actual_value == candidate {
@@ -234,7 +243,7 @@ fn candidate_matches_value(
         relationship_drawer_name(field_name)
     };
 
-    if let Value::Object(cand_map) = candidate {
+    if let DocumentValue::Object(cand_map) = candidate {
         if let Some(reference_id) = id_only_reference(cand_map) {
             let normalized_pointer = pointer::normalize_reference_pointer_for_namespace(
                 &target_drawer,
@@ -245,7 +254,9 @@ fn candidate_matches_value(
         }
     }
 
-    if let (Value::String(actual_str), Value::String(cand_str)) = (actual_value, candidate) {
+    if let (DocumentValue::String(actual_str), DocumentValue::String(cand_str)) =
+        (actual_value, candidate)
+    {
         if matches_string_filter(actual_str, cand_str) {
             return true;
         }
@@ -274,17 +285,42 @@ fn candidate_matches_value(
         return normalized_actual == normalized_cand;
     }
 
-    compare_scalar_values(actual_value, candidate).is_some_and(|o| o == Ordering::Equal)
+    values_equal_for_filter(actual_value, candidate)
 }
 
-fn compare_scalar_values(actual_value: &Value, expected_value: &Value) -> Option<Ordering> {
+fn compare_scalar_values(
+    actual_value: &DocumentValue,
+    expected_value: &DocumentValue,
+) -> Option<Ordering> {
     match (actual_value, expected_value) {
-        (Value::Null, Value::Null) => Some(Ordering::Equal),
-        (Value::Bool(actual), Value::Bool(expected)) => Some(actual.cmp(expected)),
-        (Value::Number(actual), Value::Number(expected)) => {
+        (DocumentValue::Null, DocumentValue::Null) => Some(Ordering::Equal),
+        (DocumentValue::Bool(actual), DocumentValue::Bool(expected)) => Some(actual.cmp(expected)),
+        (DocumentValue::Int64(actual), DocumentValue::Int64(expected)) => {
+            Some(actual.cmp(expected))
+        }
+        (DocumentValue::UInt64(actual), DocumentValue::UInt64(expected)) => {
+            Some(actual.cmp(expected))
+        }
+        (DocumentValue::Int64(actual), DocumentValue::UInt64(expected)) => {
+            if *actual < 0 {
+                Some(Ordering::Less)
+            } else {
+                Some((*actual as u64).cmp(expected))
+            }
+        }
+        (DocumentValue::UInt64(actual), DocumentValue::Int64(expected)) => {
+            if *expected < 0 {
+                Some(Ordering::Greater)
+            } else {
+                Some(actual.cmp(&(*expected as u64)))
+            }
+        }
+        (actual, expected) if actual.is_number() && expected.is_number() => {
             actual.as_f64()?.partial_cmp(&expected.as_f64()?)
         }
-        (Value::String(actual), Value::String(expected)) => Some(actual.cmp(expected)),
+        (DocumentValue::String(actual), DocumentValue::String(expected)) => {
+            Some(actual.cmp(expected))
+        }
         _ => None,
     }
 }
@@ -328,7 +364,7 @@ pub(crate) fn matches_string_filter(actual_value: &str, expected_filter: &str) -
 }
 
 pub(crate) fn apply_query_modifiers(
-    records: &mut Vec<Value>,
+    records: &mut Vec<DocumentValue>,
     modifiers: Option<&QueryModifiers>,
 ) -> Result<Option<PaginationMetadata>> {
     let Some(modifiers) = modifiers else {
@@ -366,7 +402,7 @@ pub(crate) fn apply_query_modifiers(
 }
 
 fn apply_cursor_or_page_pagination(
-    records: &mut Vec<Value>,
+    records: &mut Vec<DocumentValue>,
     modifiers: &QueryModifiers,
 ) -> Result<Option<PaginationMetadata>> {
     if modifiers.limit.is_some() || modifiers.offset.is_some() {
@@ -470,7 +506,11 @@ fn apply_cursor_or_page_pagination(
     }))
 }
 
-fn encode_cursor(record: &Value, order_by: &str, order_direction: OrderDirection) -> Result<String> {
+fn encode_cursor(
+    record: &DocumentValue,
+    order_by: &str,
+    order_direction: OrderDirection,
+) -> Result<String> {
     let id = record_id(record).ok_or_else(|| {
         Error::new(
             ErrorKind::InvalidData,
@@ -485,13 +525,13 @@ fn encode_cursor(record: &Value, order_by: &str, order_direction: OrderDirection
     .map_err(|_| Error::new(ErrorKind::InvalidData, "failed to encode pagination cursor"))
 }
 
-fn record_id(record: &Value) -> Option<&str> {
-    record.get("_id").and_then(Value::as_str)
+fn record_id(record: &DocumentValue) -> Option<&str> {
+    record.get("_id").and_then(DocumentValue::as_str)
 }
 
 fn compare_records_by_field(
-    left: &Value,
-    right: &Value,
+    left: &DocumentValue,
+    right: &DocumentValue,
     field_name: &str,
     direction: OrderDirection,
     sort_type: Option<SortableType>,
@@ -525,7 +565,11 @@ fn compare_records_by_field(
     }
 }
 
-fn compare_records_by_id(left: &Value, right: &Value, direction: OrderDirection) -> Ordering {
+fn compare_records_by_id(
+    left: &DocumentValue,
+    right: &DocumentValue,
+    direction: OrderDirection,
+) -> Ordering {
     let ordering = match (record_id(left), record_id(right)) {
         (Some(left_id), Some(right_id)) => left_id.cmp(right_id),
         (Some(_), None) => Ordering::Less,
@@ -538,27 +582,33 @@ fn compare_records_by_id(left: &Value, right: &Value, direction: OrderDirection)
     }
 }
 
-fn sort_type_for_records(records: &[Value], field_name: &str) -> Option<SortableType> {
+fn sort_type_for_records(records: &[DocumentValue], field_name: &str) -> Option<SortableType> {
     records.iter().find_map(|record| {
         resolve_field_path(record, field_name).and_then(|value| match value {
-            Value::Bool(_) => Some(SortableType::Bool),
-            Value::Number(_) => Some(SortableType::Number),
-            Value::String(_) => Some(SortableType::String),
+            DocumentValue::Bool(_) => Some(SortableType::Bool),
+            DocumentValue::Int64(_) | DocumentValue::UInt64(_) | DocumentValue::Double(_) => {
+                Some(SortableType::Number)
+            }
+            DocumentValue::String(_) => Some(SortableType::String),
             _ => None,
         })
     })
 }
 
-fn sortable_value(value: &Value, sort_type: SortableType) -> Option<SortableValue<'_>> {
+fn sortable_value(value: &DocumentValue, sort_type: SortableType) -> Option<SortableValue<'_>> {
     match (value, sort_type) {
-        (Value::Bool(value), SortableType::Bool) => Some(SortableValue::Bool(*value)),
-        (Value::Number(value), SortableType::Number) => value.as_f64().map(SortableValue::Number),
-        (Value::String(value), SortableType::String) => Some(SortableValue::String(value)),
+        (DocumentValue::Bool(value), SortableType::Bool) => Some(SortableValue::Bool(*value)),
+        (value, SortableType::Number) if value.is_number() => {
+            value.as_f64().map(SortableValue::Number)
+        }
+        (DocumentValue::String(value), SortableType::String) => {
+            Some(SortableValue::String(value))
+        }
         _ => None,
     }
 }
 
-pub(crate) fn id_only_reference(map: &Map<String, Value>) -> Option<&str> {
+pub(crate) fn id_only_reference(map: &DocumentMap) -> Option<&str> {
     if map.len() == 1 {
         map.get("_id").and_then(|value| value.as_str())
     } else {
@@ -581,7 +631,7 @@ fn relationship_drawer_name(field_name: &str) -> String {
     field_name.to_string()
 }
 
-pub(crate) fn apply_projection(records: &mut [Value], projection: &[String]) {
+pub(crate) fn apply_projection(records: &mut [DocumentValue], projection: &[String]) {
     if projection.is_empty() {
         return;
     }
@@ -590,9 +640,9 @@ pub(crate) fn apply_projection(records: &mut [Value], projection: &[String]) {
     }
 }
 
-fn prune_value_with_projection(value: &mut Value, prefix: &str, projection: &[String]) {
+fn prune_value_with_projection(value: &mut DocumentValue, prefix: &str, projection: &[String]) {
     match value {
-        Value::Object(map) => {
+        DocumentValue::Object(map) => {
             let is_exclusion = projection.iter().any(|p| p.starts_with('-') || p.starts_with('!'));
 
             if is_exclusion {
@@ -649,7 +699,7 @@ fn prune_value_with_projection(value: &mut Value, prefix: &str, projection: &[St
                 });
             }
         }
-        Value::Array(arr) => {
+        DocumentValue::Array(arr) => {
             for item in arr {
                 prune_value_with_projection(item, prefix, projection);
             }
@@ -665,15 +715,15 @@ mod tests {
 
     #[test]
     fn fixed_field_paths_resolve_nested_objects_and_filters() {
-        let record = json!({
+        let record = DocumentValue::from(json!({
             "_id": "hero",
             "attributes": {"strength": 18}
-        });
-        let filter = json!({"attributes.strength": 18});
+        }));
+        let filter = DocumentValue::from(json!({"attributes.strength": 18}));
 
         assert_eq!(
             resolve_field_path(&record, "attributes.strength"),
-            Some(&json!(18))
+            Some(&DocumentValue::from(18))
         );
         assert!(resolve_field_path(&record, "attributes.dexterity").is_none());
         assert!(record_matches_filter(
@@ -686,9 +736,9 @@ mod tests {
     #[test]
     fn query_modifiers_sort_by_fixed_field_paths() {
         let mut records = vec![
-            json!({"_id": "weak", "attributes": {"strength": 8}}),
-            json!({"_id": "strong", "attributes": {"strength": 18}}),
-            json!({"_id": "missing", "attributes": {}}),
+            DocumentValue::from(json!({"_id": "weak", "attributes": {"strength": 8}})),
+            DocumentValue::from(json!({"_id": "strong", "attributes": {"strength": 18}})),
+            DocumentValue::from(json!({"_id": "missing", "attributes": {}})),
         ];
         let modifiers = QueryModifiers {
             order_by: Some("attributes.strength".to_string()),
@@ -708,14 +758,14 @@ mod tests {
 
     #[test]
     fn filters_cover_nested_objects_arrays_references_and_scalar_operators() {
-        let record = json!({
+        let record = DocumentValue::from(json!({
             "_id": "hero",
             "name": "Bob the Brave",
             "level": 7,
             "guild": "@guild:heroes",
             "attributes": {"strength": 18},
             "tags": ["hero", "fighter"]
-        });
+        }));
 
         for filter in [
             json!({"name": "Bob%"}),
@@ -726,6 +776,7 @@ mod tests {
             json!({"attributes": {"strength": 18}}),
             json!({"tags": ["hero", "fighter"]}),
         ] {
+            let filter = DocumentValue::from(filter);
             assert!(record_matches_filter(
                 &record,
                 filter.as_object().expect("filter"),
@@ -741,15 +792,17 @@ mod tests {
             json!({"tags": ["hero"]}),
             json!({"missing": true}),
         ] {
+            let filter = DocumentValue::from(filter);
             assert!(!record_matches_filter(
                 &record,
                 filter.as_object().expect("filter"),
                 None
             ));
         }
+        let empty = DocumentValue::from(json!({}));
         assert!(!record_matches_filter(
-            &json!("not an object"),
-            json!({}).as_object().expect("filter"),
+            &DocumentValue::from("not an object"),
+            empty.as_object().expect("filter"),
             None
         ));
     }
@@ -757,8 +810,8 @@ mod tests {
     #[test]
     fn query_modifiers_cover_bool_string_pagination_and_empty_results() {
         let mut bool_records = vec![
-            json!({"_id": "false", "active": false}),
-            json!({"_id": "true", "active": true}),
+            DocumentValue::from(json!({"_id": "false", "active": false})),
+            DocumentValue::from(json!({"_id": "true", "active": true})),
         ];
         apply_query_modifiers(
             &mut bool_records,
@@ -771,11 +824,14 @@ mod tests {
             }),
         )
         .expect("modifiers should apply");
-        assert_eq!(bool_records, vec![json!({"_id": "true", "active": true})]);
+        assert_eq!(
+            bool_records,
+            vec![DocumentValue::from(json!({"_id": "true", "active": true}))]
+        );
 
         let mut string_records = vec![
-            json!({"_id": "b", "name": "Beta"}),
-            json!({"_id": "a", "name": "Alpha"}),
+            DocumentValue::from(json!({"_id": "b", "name": "Beta"})),
+            DocumentValue::from(json!({"_id": "a", "name": "Alpha"})),
         ];
         apply_query_modifiers(
             &mut string_records,

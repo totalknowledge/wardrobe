@@ -25,14 +25,14 @@ pub(crate) trait WalReplayExecutor {
     fn replay_upsert(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        payload: Value,
+        payload: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<()>;
 
     fn replay_bulk_upsert(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        records: Vec<Value>,
+        records: Vec<DocumentValue>,
         context: ExecutionContext<'_>,
     ) -> Result<()>;
 
@@ -45,7 +45,7 @@ pub(crate) trait WalReplayExecutor {
     fn replay_delete_by_filter(
         database_core: &RwLock<Database>,
         drawer_name: &str,
-        filter: Value,
+        filter: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<()>;
 }
@@ -107,7 +107,7 @@ fn pending_committed_operations(
             continue;
         }
 
-        let record = match serde_json::from_slice::<TransactionWalRecord>(&entry.payload) {
+        let record = match TransactionWalRecord::from_wal_payload(&entry.payload) {
             Ok(record) => record,
             Err(error) if access_mode == AccessMode::ReadOnly && entry.scope == "transaction" => {
                 return Err(Error::new(ErrorKind::InvalidData, error));

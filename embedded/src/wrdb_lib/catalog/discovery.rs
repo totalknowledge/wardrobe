@@ -391,6 +391,8 @@ fn drawer_record_count_from_index(index_path: &Path) -> Result<Option<usize>> {
     for slot in index_entries {
         let index_entry_opt = if BsonBinaryFormat::is_binary_frame(&slot) {
             BsonBinaryFormat::deserialize_record(&slot)?
+                .map(|record| record.to_json_value())
+                .transpose()?
         } else if NativeBinaryIndexFormat::is_binary_frame(&slot) {
             NativeBinaryIndexFormat::deserialize_index_entry(&slot, &field_name_map)?
         } else {

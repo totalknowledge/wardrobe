@@ -17,6 +17,8 @@ impl Default for DurabilityPolicy {
 
 use crate::engine::WardrobeEngine;
 
+const NATIVE_COMMAND_WAL_PREFIX: &[u8] = b"\x00WDCB\x01";
+
 pub(crate) fn append_command(
     engine: &WardrobeEngine,
     database_path: &Path,
@@ -30,12 +32,29 @@ pub(crate) fn append_command(
     let scope = schema_name
         .map(|schema_name| format!("schema:{schema_name}"))
         .unwrap_or_else(|| "database".to_string());
-    let payload = serde_json::to_vec(command).map_err(|error| {
-        Error::new(
-            ErrorKind::InvalidData,
-            format!("Failed to serialize WAL command payload: {error}"),
-        )
-    })?;
+    let payload = if command.contains_binary() {
+        match command.to_bson_vec() {
+            Ok(bson_bytes) => {
+                let mut encoded = Vec::with_capacity(NATIVE_COMMAND_WAL_PREFIX.len() + bson_bytes.len());
+                encoded.extend_from_slice(NATIVE_COMMAND_WAL_PREFIX);
+                encoded.extend_from_slice(&bson_bytes);
+                encoded
+            }
+            Err(_) => serde_json::to_vec(command).map_err(|error| {
+                Error::new(
+                    ErrorKind::InvalidData,
+                    format!("Failed to serialize WAL command payload: {error}"),
+                )
+            })?,
+        }
+    } else {
+        serde_json::to_vec(command).map_err(|error| {
+            Error::new(
+                ErrorKind::InvalidData,
+                format!("Failed to serialize WAL command payload: {error}"),
+            )
+        })?
+    };
 
     let journal = engine.logical_wal_journal(database_path)?;
     journal.append(operation, &scope, &payload)?;

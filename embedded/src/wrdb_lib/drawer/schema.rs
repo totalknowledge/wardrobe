@@ -355,9 +355,12 @@ impl Drawer {
         fields
     }
 
-    pub(crate) fn remove_hidden_fields_from_value(value: &mut Value, hidden_fields: &[String]) {
+    pub(crate) fn remove_hidden_fields_from_value(
+        value: &mut DocumentValue,
+        hidden_fields: &[String],
+    ) {
         match value {
-            Value::Object(map) => {
+            DocumentValue::Object(map) => {
                 for field_name in hidden_fields {
                     map.remove(field_name);
                 }
@@ -365,7 +368,7 @@ impl Drawer {
                     Self::remove_hidden_fields_from_value(field_value, hidden_fields);
                 }
             }
-            Value::Array(values) => {
+            DocumentValue::Array(values) => {
                 for value in values {
                     Self::remove_hidden_fields_from_value(value, hidden_fields);
                 }

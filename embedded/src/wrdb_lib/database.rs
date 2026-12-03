@@ -3,6 +3,7 @@ use crate::wrdb_lib::drawer::Drawer;
 use crate::wrdb_lib::pointer;
 use crate::wrdb_lib::reverse_relationships::{ReverseRelationshipEntry, ReverseRelationshipIndex};
 use crate::wrdb_lib::wal::{self, DurabilityPolicy, WalJournal};
+use crate::wrdb_lib::core::storage_format::DocumentValue;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Error, ErrorKind};
@@ -306,7 +307,7 @@ impl Database {
         &mut self,
         child_drawer: &str,
         child_id: &str,
-        record: &Value,
+        record: &DocumentValue,
         relationship_constraints: &BTreeMap<String, Value>,
         delete_rules: &BTreeMap<String, Value>,
     ) -> std::io::Result<()> {
@@ -323,7 +324,7 @@ impl Database {
     pub(crate) fn replace_reverse_relationships_for_records(
         &mut self,
         child_drawer: &str,
-        records: &[(String, Value)],
+        records: &[(String, DocumentValue)],
         relationship_constraints: &BTreeMap<String, Value>,
         delete_rules: &BTreeMap<String, Value>,
     ) -> std::io::Result<()> {
@@ -391,7 +392,7 @@ impl Database {
             for record in records {
                 let Some(record_key) = record
                     .get("_id")
-                    .and_then(Value::as_str)
+                    .and_then(DocumentValue::as_str)
                     .map(pointer::clean_primary_key_token)
                 else {
                     continue;

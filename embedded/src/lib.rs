@@ -40,7 +40,8 @@ pub use wrdb_lib::config::{
 pub use wrdb_lib::core::reader::DatabaseReader;
 pub use wrdb_lib::core::recycler::Recycler;
 pub use wrdb_lib::core::storage_format::{
-    BsonBinaryFormat, NativeBinaryIndexFormat, StorageFormat,
+    Binary, BinarySubtype, BsonBinaryFormat, DocumentMap, DocumentValue, NativeBinaryIndexFormat,
+    StorageFormat,
 };
 pub use wrdb_lib::core::writer::DatabaseWriter;
 pub use wrdb_lib::database::Database;

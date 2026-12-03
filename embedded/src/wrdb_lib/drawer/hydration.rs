@@ -1,12 +1,12 @@
 use super::relationship::VirtualRelationship;
+use crate::wrdb_lib::core::storage_format::DocumentValue;
 use crate::wrdb_lib::pointer;
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::Result;
 
 #[derive(Default)]
 pub(crate) struct HydrationCache {
-    records: HashMap<String, Option<Value>>,
+    records: HashMap<String, Option<DocumentValue>>,
 }
 
 fn is_field_excluded(field_name: &str, prefix: &str, excluded_fields: &HashSet<String>) -> bool {
@@ -27,12 +27,12 @@ fn is_field_excluded(field_name: &str, prefix: &str, excluded_fields: &HashSet<S
 
 #[cfg(test)]
 pub(crate) fn hydrate_records<F>(
-    records: &mut [Value],
+    records: &mut [DocumentValue],
     include_ids: bool,
     fetch_record: F,
 ) -> Result<()>
 where
-    F: FnMut(&str, &str) -> Result<Option<Value>>,
+    F: FnMut(&str, &str) -> Result<Option<DocumentValue>>,
 {
     let mut cache = HydrationCache::default();
     let excluded = HashSet::new();
@@ -40,18 +40,18 @@ where
 }
 
 pub(crate) fn hydrate_records_with_cache<F>(
-    records: &mut [Value],
+    records: &mut [DocumentValue],
     include_ids: bool,
     excluded_fields: &HashSet<String>,
     cache: &mut HydrationCache,
     mut fetch_record: F,
 ) -> Result<()>
 where
-    F: FnMut(&str, &str) -> Result<Option<Value>>,
+    F: FnMut(&str, &str) -> Result<Option<DocumentValue>>,
 {
     for record in records {
         let mut active_pointer_path = HashSet::new();
-        if let Value::Object(map) = record {
+        if let DocumentValue::Object(map) = record {
             if let Some(pointer) = map.get("_id").and_then(|value| value.as_str()) {
                 active_pointer_path.insert(pointer.to_string());
             }
@@ -72,13 +72,13 @@ where
 
 #[cfg(test)]
 pub(crate) fn hydrate_value<F>(
-    current_value: &mut Value,
+    current_value: &mut DocumentValue,
     include_ids: bool,
     active_pointer_path: &mut HashSet<String>,
     fetch_record: &mut F,
 ) -> Result<()>
 where
-    F: FnMut(&str, &str) -> Result<Option<Value>>,
+    F: FnMut(&str, &str) -> Result<Option<DocumentValue>>,
 {
     let mut cache = HydrationCache::default();
     let excluded = HashSet::new();
@@ -94,7 +94,7 @@ where
 }
 
 pub(crate) fn hydrate_value_with_cache<F>(
-    current_value: &mut Value,
+    current_value: &mut DocumentValue,
     include_ids: bool,
     excluded_fields: &HashSet<String>,
     active_pointer_path: &mut HashSet<String>,
@@ -102,7 +102,7 @@ pub(crate) fn hydrate_value_with_cache<F>(
     fetch_record: &mut F,
 ) -> Result<()>
 where
-    F: FnMut(&str, &str) -> Result<Option<Value>>,
+    F: FnMut(&str, &str) -> Result<Option<DocumentValue>>,
 {
     hydrate_value_with_cache_internal(
         current_value,
@@ -116,7 +116,7 @@ where
 }
 
 pub(crate) fn hydrate_value_with_cache_internal<F>(
-    current_value: &mut Value,
+    current_value: &mut DocumentValue,
     include_ids: bool,
     prefix: &str,
     excluded_fields: &HashSet<String>,
@@ -125,10 +125,10 @@ pub(crate) fn hydrate_value_with_cache_internal<F>(
     fetch_record: &mut F,
 ) -> Result<()>
 where
-    F: FnMut(&str, &str) -> Result<Option<Value>>,
+    F: FnMut(&str, &str) -> Result<Option<DocumentValue>>,
 {
     match current_value {
-        Value::Object(map) => {
+        DocumentValue::Object(map) => {
             let pointer_updates = map
                 .iter()
                 .filter_map(|(field_name, field_value)| {
@@ -184,7 +184,7 @@ where
                 }
             }
         }
-        Value::Array(values) => {
+        DocumentValue::Array(values) => {
             for value in values {
                 if let Some(pointer) = value
                     .as_str()
@@ -223,14 +223,14 @@ where
 
 pub(crate) fn hydrate_virtual_relationships<F>(
     drawer_name: &str,
-    records: &mut [Value],
+    records: &mut [DocumentValue],
     virtual_relationships: &[VirtualRelationship],
     include_ids: bool,
     excluded_fields: &HashSet<String>,
     mut load_children: F,
 ) -> Result<()>
 where
-    F: FnMut(&VirtualRelationship, &str, bool) -> Result<Vec<Value>>,
+    F: FnMut(&VirtualRelationship, &str, bool) -> Result<Vec<DocumentValue>>,
 {
     if virtual_relationships.is_empty() {
         return Ok(());
@@ -253,7 +253,10 @@ where
             if !include_ids {
                 remove_root_ids(&mut child_records);
             }
-            record_map.insert(relationship.field_name.clone(), Value::Array(child_records));
+            record_map.insert(
+                relationship.field_name.clone(),
+                DocumentValue::Array(child_records),
+            );
         }
     }
 
@@ -267,9 +270,9 @@ fn resolve_pointer<F>(
     active_pointer_path: &mut HashSet<String>,
     cache: &mut HydrationCache,
     fetch_record: &mut F,
-) -> Result<Option<Value>>
+) -> Result<Option<DocumentValue>>
 where
-    F: FnMut(&str, &str) -> Result<Option<Value>>,
+    F: FnMut(&str, &str) -> Result<Option<DocumentValue>>,
 {
     let (drawer_name, record_key) = pointer::parse_pointer(pointer)?;
     let canonical_pointer = pointer::format_pointer(&drawer_name, &record_key);
@@ -309,14 +312,14 @@ where
     Ok(record)
 }
 
-fn remove_root_ids(records: &mut [Value]) {
+fn remove_root_ids(records: &mut [DocumentValue]) {
     for record in records {
         remove_root_id(record);
     }
 }
 
-fn remove_root_id(record: &mut Value) {
-    if let Value::Object(map) = record {
+fn remove_root_id(record: &mut DocumentValue) {
+    if let DocumentValue::Object(map) = record {
         map.remove("_id");
     }
 }
@@ -327,19 +330,19 @@ mod tests {
     use serde_json::json;
     use std::collections::HashMap;
 
-    fn test_store() -> HashMap<(String, String), Value> {
+    fn test_store() -> HashMap<(String, String), DocumentValue> {
         HashMap::from([
             (
                 ("gem".to_string(), "fire".to_string()),
-                json!({"_id": "@gem:fire", "element": "Fire"}),
+                DocumentValue::from(json!({"_id": "@gem:fire", "element": "Fire"})),
             ),
             (
                 ("gem".to_string(), "water".to_string()),
-                json!({"_id": "@gem:water", "element": "Water"}),
+                DocumentValue::from(json!({"_id": "@gem:water", "element": "Water"})),
             ),
             (
                 ("weapon".to_string(), "blade".to_string()),
-                json!({"_id": "@weapon:blade", "gem": "@gem:fire"}),
+                DocumentValue::from(json!({"_id": "@weapon:blade", "gem": "@gem:fire"})),
             ),
         ])
     }
@@ -347,7 +350,8 @@ mod tests {
     #[test]
     fn hydrate_records_expands_object_pointers() {
         let store = test_store();
-        let mut records = vec![json!({"_id": "@weapon:blade", "gem": "@gem:fire"})];
+        let mut records =
+            vec![DocumentValue::from(json!({"_id": "@weapon:blade", "gem": "@gem:fire"}))];
 
         hydrate_records(&mut records, true, |drawer_name, record_key| {
             Ok(store
@@ -365,8 +369,8 @@ mod tests {
         let store = test_store();
         let mut fetch_count = 0usize;
         let mut records = vec![
-            json!({"_id": "@weapon:blade", "gem": "@gem:fire"}),
-            json!({"_id": "@weapon:axe", "gem": "@gem:fire"}),
+            DocumentValue::from(json!({"_id": "@weapon:blade", "gem": "@gem:fire"})),
+            DocumentValue::from(json!({"_id": "@weapon:axe", "gem": "@gem:fire"})),
         ];
 
         hydrate_records(&mut records, true, |drawer_name, record_key| {
@@ -387,8 +391,9 @@ mod tests {
     #[test]
     fn hydrate_records_expands_array_pointers_and_removes_ids_when_requested() {
         let store = test_store();
-        let mut records =
-            vec![json!({"_id": "@weapon:blade", "gems": ["@gem:fire", "@gem:water"]})];
+        let mut records = vec![DocumentValue::from(
+            json!({"_id": "@weapon:blade", "gems": ["@gem:fire", "@gem:water"]}),
+        )];
 
         hydrate_records(&mut records, false, |drawer_name, record_key| {
             Ok(store
@@ -405,7 +410,7 @@ mod tests {
     #[test]
     fn hydrate_value_recurses_into_nested_objects() {
         let store = test_store();
-        let mut record = json!({"nested": {"gem": "@gem:fire"}});
+        let mut record = DocumentValue::from(json!({"nested": {"gem": "@gem:fire"}}));
         let mut active_path = HashSet::new();
 
         hydrate_value(
@@ -427,9 +432,10 @@ mod tests {
     fn hydrate_value_skips_active_pointer_cycles() {
         let store = HashMap::from([(
             ("node".to_string(), "root".to_string()),
-            json!({"_id": "@node:root", "self": "@node:root"}),
+            DocumentValue::from(json!({"_id": "@node:root", "self": "@node:root"})),
         )]);
-        let mut record = json!({"_id": "@node:root", "self": "@node:root"});
+        let mut record =
+            DocumentValue::from(json!({"_id": "@node:root", "self": "@node:root"}));
         let mut active_path = HashSet::from(["@node:root".to_string()]);
 
         hydrate_value(
@@ -454,7 +460,7 @@ mod tests {
             target_drawer: "weapon".to_string(),
             mapped_by: "owner".to_string(),
         }];
-        let mut records = vec![json!({"_id": "alice", "name": "Alice"})];
+        let mut records = vec![DocumentValue::from(json!({"_id": "alice", "name": "Alice"}))];
 
         let excluded = HashSet::new();
         hydrate_virtual_relationships(
@@ -466,7 +472,9 @@ mod tests {
             |relationship: &VirtualRelationship, parent_pointer, _include_ids| {
                 assert_eq!(relationship.target_drawer, "weapon");
                 assert_eq!(parent_pointer, "@character:alice");
-                Ok(vec![json!({"_id": "@weapon:blade", "name": "Blade"})])
+                Ok(vec![DocumentValue::from(
+                    json!({"_id": "@weapon:blade", "name": "Blade"}),
+                )])
             },
         )
         .expect("virtual hydration should succeed");

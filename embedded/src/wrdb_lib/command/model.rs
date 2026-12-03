@@ -1,11 +1,13 @@
+use crate::wrdb_lib::core::storage_format::DocumentValue;
 use crate::wrdb_lib::drawer::VacuumReport;
 use crate::wrdb_lib::query::{OrderDirection, QueryModifiers};
 use crate::wrdb_lib::storage::{StorageCoordinate, StorageInventory, StorageLocator, StorageScope};
 use crate::wrdb_lib::wal::WalVerification;
+use bson::{Bson, Document};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::io::{Error, ErrorKind, Result};
+use std::io::{Cursor, Error, ErrorKind, Result};
 use std::marker::PhantomData;
 use wardrobe_client::{AccessMode, CommandAccess};
 
@@ -85,7 +87,7 @@ pub enum OperationFilter {
     None,
     Drawer(String),
     Pointer(String),
-    Query(Value),
+    Query(DocumentValue),
     Many(Vec<OperationFilter>),
 }
 
@@ -107,9 +109,9 @@ impl OperationFilter {
         Self::Pointer(pointer)
     }
 
-    pub fn query(query: Value) -> Self {
-        match query {
-            Value::Object(ref fields) if fields.is_empty() => Self::None,
+    pub fn query(query: impl Into<DocumentValue>) -> Self {
+        match query.into() {
+            DocumentValue::Object(ref fields) if fields.is_empty() => Self::None,
             query => Self::Query(query),
         }
     }
@@ -122,8 +124,81 @@ impl OperationFilter {
         }
     }
 
-    pub fn query_in(drawer_name: impl Into<String>, query: Value) -> Self {
+    pub fn query_in(drawer_name: impl Into<String>, query: impl Into<DocumentValue>) -> Self {
         Self::Many(vec![Self::drawer(drawer_name), Self::query(query)])
+    }
+
+    pub fn contains_binary(&self) -> bool {
+        match self {
+            Self::Query(value) => value.contains_binary(),
+            Self::Many(filters) => filters.iter().any(Self::contains_binary),
+            Self::None | Self::Drawer(_) | Self::Pointer(_) => false,
+        }
+    }
+
+    pub(crate) fn from_bson(value: Bson) -> Result<Self> {
+        match value {
+            Bson::String(variant) if variant == "None" => Ok(Self::None),
+            Bson::Document(document) => {
+                let (variant, inner) = take_single_bson_entry(document, "operation filter")?;
+                match variant.as_str() {
+                    "Drawer" => Ok(Self::Drawer(expect_bson_string("Drawer", inner)?)),
+                    "Pointer" => Ok(Self::Pointer(expect_bson_string("Pointer", inner)?)),
+                    "Query" => Ok(Self::Query(DocumentValue::try_from_bson(inner)?)),
+                    "Many" => {
+                        let Bson::Array(items) = inner else {
+                            return Err(Error::new(
+                                ErrorKind::InvalidInput,
+                                "OperationFilter::Many must be a BSON array",
+                            ));
+                        };
+                        let mut filters = Vec::with_capacity(items.len());
+                        for item in items {
+                            filters.push(Self::from_bson(item)?);
+                        }
+                        Ok(Self::Many(filters))
+                    }
+                    other => Err(Error::new(
+                        ErrorKind::InvalidInput,
+                        format!("Unsupported operation filter variant '{other}'"),
+                    )),
+                }
+            }
+            _ => Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Invalid BSON operation filter representation",
+            )),
+        }
+    }
+
+    pub(crate) fn to_bson(&self) -> Result<Bson> {
+        match self {
+            Self::None => Ok(Bson::String("None".to_string())),
+            Self::Drawer(name) => {
+                let mut document = Document::new();
+                document.insert("Drawer", Bson::String(name.clone()));
+                Ok(Bson::Document(document))
+            }
+            Self::Pointer(pointer) => {
+                let mut document = Document::new();
+                document.insert("Pointer", Bson::String(pointer.clone()));
+                Ok(Bson::Document(document))
+            }
+            Self::Query(query) => {
+                let mut document = Document::new();
+                document.insert("Query", query.to_bson()?);
+                Ok(Bson::Document(document))
+            }
+            Self::Many(filters) => {
+                let mut encoded = Vec::with_capacity(filters.len());
+                for filter in filters {
+                    encoded.push(filter.to_bson()?);
+                }
+                let mut document = Document::new();
+                document.insert("Many", Bson::Array(encoded));
+                Ok(Bson::Document(document))
+            }
+        }
     }
 }
 
@@ -161,26 +236,32 @@ impl From<&String> for OperationFilter {
     }
 }
 
-impl From<Value> for OperationFilter {
-    fn from(value: Value) -> Self {
+impl From<DocumentValue> for OperationFilter {
+    fn from(value: DocumentValue) -> Self {
         match value {
-            Value::Null => Self::None,
-            Value::String(value) => Self::from(value),
-            Value::Array(filters) => {
+            DocumentValue::Null => Self::None,
+            DocumentValue::String(value) => Self::from(value),
+            DocumentValue::Array(filters) => {
                 Self::many(filters.into_iter().map(OperationFilter::from).collect())
             }
-            Value::Object(fields) if fields.is_empty() => Self::None,
-            Value::Object(fields) => {
-                if let Some(Value::String(id)) = fields.get("_id") {
+            DocumentValue::Object(fields) if fields.is_empty() => Self::None,
+            DocumentValue::Object(fields) => {
+                if let Some(DocumentValue::String(id)) = fields.get("_id") {
                     return Self::pointer(id.clone());
                 }
-                if let Some(Value::String(drawer_name)) = fields.get("drawer") {
+                if let Some(DocumentValue::String(drawer_name)) = fields.get("drawer") {
                     return Self::drawer(drawer_name.clone());
                 }
-                Self::Query(Value::Object(fields))
+                Self::Query(DocumentValue::Object(fields))
             }
             value => Self::Query(value),
         }
+    }
+}
+
+impl From<Value> for OperationFilter {
+    fn from(value: Value) -> Self {
+        Self::from(DocumentValue::from(value))
     }
 }
 
@@ -522,10 +603,78 @@ impl PartialEq<DeleteResult> for usize {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum InspectResult {
     Drawer(DrawerInspectionMetrics),
-    Record(Option<Value>),
-    Query(Vec<Value>),
+    Record(Option<DocumentValue>),
+    Query(Vec<DocumentValue>),
     Storage(StorageDiagnosis),
     Path(CheckReport),
+}
+
+impl InspectResult {
+    pub(crate) fn to_bson(&self) -> Result<Bson> {
+        let mut document = Document::new();
+        match self {
+            Self::Drawer(metrics) => {
+                document.insert("Drawer", serialize_struct_to_bson(metrics)?);
+            }
+            Self::Record(record) => {
+                let encoded = match record {
+                    Some(value) => value.to_bson()?,
+                    None => Bson::Null,
+                };
+                document.insert("Record", encoded);
+            }
+            Self::Query(records) => {
+                let mut encoded = Vec::with_capacity(records.len());
+                for record in records {
+                    encoded.push(record.to_bson()?);
+                }
+                document.insert("Query", Bson::Array(encoded));
+            }
+            Self::Storage(diagnosis) => {
+                document.insert("Storage", serialize_struct_to_bson(diagnosis)?);
+            }
+            Self::Path(report) => {
+                document.insert("Path", serialize_struct_to_bson(report)?);
+            }
+        }
+        Ok(Bson::Document(document))
+    }
+
+    pub(crate) fn from_bson(value: Bson) -> Result<Self> {
+        let Bson::Document(document) = value else {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "InspectResult BSON value must be a document",
+            ));
+        };
+        let (variant, inner) = take_single_bson_entry(document, "inspect result")?;
+        match variant.as_str() {
+            "Drawer" => Ok(Self::Drawer(deserialize_struct_from_bson(inner)?)),
+            "Record" => match inner {
+                Bson::Null => Ok(Self::Record(None)),
+                other => Ok(Self::Record(Some(DocumentValue::try_from_bson(other)?))),
+            },
+            "Query" => {
+                let Bson::Array(items) = inner else {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "InspectResult::Query must be a BSON array",
+                    ));
+                };
+                let mut records = Vec::with_capacity(items.len());
+                for item in items {
+                    records.push(DocumentValue::try_from_bson(item)?);
+                }
+                Ok(Self::Query(records))
+            }
+            "Storage" => Ok(Self::Storage(deserialize_struct_from_bson(inner)?)),
+            "Path" => Ok(Self::Path(deserialize_struct_from_bson(inner)?)),
+            other => Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("Unsupported InspectResult variant '{other}'"),
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -538,17 +687,124 @@ pub struct PaginationMetadata {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PaginatedReadResult {
-    pub records: Vec<Value>,
+    pub records: Vec<DocumentValue>,
     pub pagination: PaginationMetadata,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ReadResult {
-    Records(Vec<Value>),
+    Records(Vec<DocumentValue>),
     Page(PaginatedReadResult),
-    Record(Option<Value>),
+    Record(Option<DocumentValue>),
     Pointers(Vec<String>),
     Exists(bool),
+}
+
+impl ReadResult {
+    pub(crate) fn to_bson(&self) -> Result<Bson> {
+        let mut document = Document::new();
+        match self {
+            Self::Records(records) => {
+                let mut encoded = Vec::with_capacity(records.len());
+                for record in records {
+                    encoded.push(record.to_bson()?);
+                }
+                document.insert("Records", Bson::Array(encoded));
+            }
+            Self::Page(page) => {
+                let mut encoded_records = Vec::with_capacity(page.records.len());
+                for record in &page.records {
+                    encoded_records.push(record.to_bson()?);
+                }
+                let mut page_doc = Document::new();
+                page_doc.insert("records", Bson::Array(encoded_records));
+                page_doc.insert("pagination", serialize_struct_to_bson(&page.pagination)?);
+                document.insert("Page", Bson::Document(page_doc));
+            }
+            Self::Record(record) => {
+                let encoded = match record {
+                    Some(value) => value.to_bson()?,
+                    None => Bson::Null,
+                };
+                document.insert("Record", encoded);
+            }
+            Self::Pointers(pointers) => {
+                document.insert("Pointers", serialize_struct_to_bson(pointers)?);
+            }
+            Self::Exists(exists) => {
+                document.insert("Exists", Bson::Boolean(*exists));
+            }
+        }
+        Ok(Bson::Document(document))
+    }
+
+    pub(crate) fn from_bson(value: Bson) -> Result<Self> {
+        let Bson::Document(document) = value else {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "ReadResult BSON value must be a document",
+            ));
+        };
+        let (variant, inner) = take_single_bson_entry(document, "read result")?;
+        match variant.as_str() {
+            "Records" => {
+                let Bson::Array(items) = inner else {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "ReadResult::Records must be a BSON array",
+                    ));
+                };
+                let mut records = Vec::with_capacity(items.len());
+                for item in items {
+                    records.push(DocumentValue::try_from_bson(item)?);
+                }
+                Ok(Self::Records(records))
+            }
+            "Page" => {
+                let Bson::Document(mut page_doc) = inner else {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "ReadResult::Page must be a BSON document",
+                    ));
+                };
+                let records_bson = take_required_bson_field(&mut page_doc, "records", "Page")?;
+                let pagination_bson =
+                    take_required_bson_field(&mut page_doc, "pagination", "Page")?;
+                reject_extra_bson_fields(&page_doc, "Page")?;
+                let Bson::Array(items) = records_bson else {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "PaginatedReadResult.records must be a BSON array",
+                    ));
+                };
+                let mut records = Vec::with_capacity(items.len());
+                for item in items {
+                    records.push(DocumentValue::try_from_bson(item)?);
+                }
+                let pagination: PaginationMetadata = deserialize_struct_from_bson(pagination_bson)?;
+                Ok(Self::Page(PaginatedReadResult {
+                    records,
+                    pagination,
+                }))
+            }
+            "Record" => match inner {
+                Bson::Null => Ok(Self::Record(None)),
+                other => Ok(Self::Record(Some(DocumentValue::try_from_bson(other)?))),
+            },
+            "Pointers" => Ok(Self::Pointers(deserialize_struct_from_bson(inner)?)),
+            "Exists" => match inner {
+                Bson::Boolean(exists) => Ok(Self::Exists(exists)),
+                _ => Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "ReadResult::Exists must be a BSON boolean",
+                )),
+            },
+            other => Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("Unsupported ReadResult variant '{other}'"),
+            )),
+        }
+    }
 }
 
 fn expect_bool(key: &str, value: &Value) -> Result<bool> {
@@ -1073,7 +1329,7 @@ where
 #[serde(rename_all = "snake_case")]
 pub enum Command {
     Upsert {
-        payload: Value,
+        payload: DocumentValue,
         filter: OperationFilter,
         options: OperationOptions,
     },
@@ -1149,6 +1405,279 @@ impl Command {
     pub fn validate_access_mode(&self, configured_mode: AccessMode) -> Result<()> {
         self.access_requirement().validate(configured_mode)
     }
+
+    pub fn contains_binary(&self) -> bool {
+        match self {
+            Self::Upsert {
+                payload, filter, ..
+            } => payload.contains_binary() || filter.contains_binary(),
+            Self::Read { filter, .. }
+            | Self::Delete { filter, .. }
+            | Self::Inspect { filter, .. }
+            | Self::Count { filter, .. } => filter.contains_binary(),
+            Self::Execute { command, .. }
+            | Self::ExecuteInScope { command, .. }
+            | Self::ExecuteForTenant { command, .. } => command.contains_binary(),
+            _ => false,
+        }
+    }
+
+    pub fn from_json_slice(bytes: &[u8]) -> Result<Self> {
+        serde_json::from_slice(bytes).map_err(|error| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("Failed to deserialize JSON command: {error}"),
+            )
+        })
+    }
+
+    pub fn to_json_vec(&self) -> Result<Vec<u8>> {
+        serde_json::to_vec(self).map_err(|error| {
+            Error::new(
+                ErrorKind::InvalidData,
+                format!("Failed to serialize command to JSON: {error}"),
+            )
+        })
+    }
+
+    pub fn from_bson_slice(bytes: &[u8]) -> Result<Self> {
+        let document = decode_bson_document_slice(bytes)?;
+        Self::from_bson_document(document)
+    }
+
+    pub fn from_bson_document(document: Document) -> Result<Self> {
+        let (variant, inner) = take_single_bson_entry(document, "command")?;
+        match variant.as_str() {
+            "upsert" => {
+                let mut fields = expect_bson_document("upsert", inner)?;
+                let payload = DocumentValue::try_from_bson(take_required_bson_field(
+                    &mut fields,
+                    "payload",
+                    "upsert",
+                )?)?;
+                let filter = OperationFilter::from_bson(take_required_bson_field(
+                    &mut fields,
+                    "filter",
+                    "upsert",
+                )?)?;
+                let options: OperationOptions = deserialize_struct_from_bson(
+                    take_required_bson_field(&mut fields, "options", "upsert")?,
+                )?;
+                reject_extra_bson_fields(&fields, "upsert")?;
+                Ok(Self::Upsert {
+                    payload,
+                    filter,
+                    options,
+                })
+            }
+            "read" => {
+                let (filter, options) = parse_filter_and_options("read", inner)?;
+                Ok(Self::Read { filter, options })
+            }
+            "delete" => {
+                let (filter, options) = parse_filter_and_options("delete", inner)?;
+                Ok(Self::Delete { filter, options })
+            }
+            "inspect" => {
+                let (filter, options) = parse_filter_and_options("inspect", inner)?;
+                Ok(Self::Inspect { filter, options })
+            }
+            "count" => {
+                let (filter, options) = parse_filter_and_options("count", inner)?;
+                Ok(Self::Count { filter, options })
+            }
+            "compact" => Ok(Self::Compact(deserialize_struct_from_bson(inner)?)),
+            "create" => Ok(Self::Create(deserialize_struct_from_bson(inner)?)),
+            "alter" => Ok(Self::Alter(deserialize_struct_from_bson(inner)?)),
+            "drop" => Ok(Self::Drop(deserialize_struct_from_bson(inner)?)),
+            "backup" => {
+                let mut fields = expect_bson_document("backup", inner)?;
+                let source_path = expect_bson_string(
+                    "source_path",
+                    take_required_bson_field(&mut fields, "source_path", "backup")?,
+                )?;
+                reject_extra_bson_fields(&fields, "backup")?;
+                Ok(Self::Backup { source_path })
+            }
+            "restore" => {
+                let mut fields = expect_bson_document("restore", inner)?;
+                let destination_path = expect_bson_string(
+                    "destination_path",
+                    take_required_bson_field(&mut fields, "destination_path", "restore")?,
+                )?;
+                let archive: BackupArchive = deserialize_struct_from_bson(
+                    take_required_bson_field(&mut fields, "archive", "restore")?,
+                )?;
+                reject_extra_bson_fields(&fields, "restore")?;
+                Ok(Self::Restore {
+                    destination_path,
+                    archive,
+                })
+            }
+            "grant" => Ok(Self::Grant(deserialize_struct_from_bson(inner)?)),
+            "revoke" => Ok(Self::Revoke(deserialize_struct_from_bson(inner)?)),
+            "status" => Ok(Self::Status(deserialize_struct_from_bson(inner)?)),
+            "execute_for_tenant" => {
+                let mut fields = expect_bson_document("execute_for_tenant", inner)?;
+                let tenant_id = expect_bson_string(
+                    "tenant_id",
+                    take_required_bson_field(&mut fields, "tenant_id", "execute_for_tenant")?,
+                )?;
+                let database_name = expect_bson_string(
+                    "database_name",
+                    take_required_bson_field(&mut fields, "database_name", "execute_for_tenant")?,
+                )?;
+                let schema_name = expect_bson_string(
+                    "schema_name",
+                    take_required_bson_field(&mut fields, "schema_name", "execute_for_tenant")?,
+                )?;
+                let command_doc = expect_bson_document(
+                    "command",
+                    take_required_bson_field(&mut fields, "command", "execute_for_tenant")?,
+                )?;
+                reject_extra_bson_fields(&fields, "execute_for_tenant")?;
+                Ok(Self::ExecuteForTenant {
+                    tenant_id,
+                    database_name,
+                    schema_name,
+                    command: Box::new(Self::from_bson_document(command_doc)?),
+                })
+            }
+            "execute" => {
+                let mut fields = expect_bson_document("execute", inner)?;
+                let coordinate: StorageCoordinate = deserialize_struct_from_bson(
+                    take_required_bson_field(&mut fields, "coordinate", "execute")?,
+                )?;
+                let command_doc = expect_bson_document(
+                    "command",
+                    take_required_bson_field(&mut fields, "command", "execute")?,
+                )?;
+                reject_extra_bson_fields(&fields, "execute")?;
+                Ok(Self::Execute {
+                    coordinate,
+                    command: Box::new(Self::from_bson_document(command_doc)?),
+                })
+            }
+            "execute_in_scope" => {
+                let mut fields = expect_bson_document("execute_in_scope", inner)?;
+                let scope: StorageScope = deserialize_struct_from_bson(take_required_bson_field(
+                    &mut fields,
+                    "scope",
+                    "execute_in_scope",
+                )?)?;
+                let command_doc = expect_bson_document(
+                    "command",
+                    take_required_bson_field(&mut fields, "command", "execute_in_scope")?,
+                )?;
+                reject_extra_bson_fields(&fields, "execute_in_scope")?;
+                Ok(Self::ExecuteInScope {
+                    scope,
+                    command: Box::new(Self::from_bson_document(command_doc)?),
+                })
+            }
+            other => Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("Unsupported command variant '{other}'"),
+            )),
+        }
+    }
+
+    pub fn to_bson_document(&self) -> Result<Document> {
+        let mut root = Document::new();
+        match self {
+            Self::Upsert {
+                payload,
+                filter,
+                options,
+            } => {
+                let mut body = Document::new();
+                body.insert("payload", payload.to_bson()?);
+                body.insert("filter", filter.to_bson()?);
+                body.insert("options", serialize_struct_to_bson(options)?);
+                root.insert("upsert", Bson::Document(body));
+            }
+            Self::Read { filter, options } => {
+                root.insert("read", encode_filter_and_options(filter, options)?);
+            }
+            Self::Delete { filter, options } => {
+                root.insert("delete", encode_filter_and_options(filter, options)?);
+            }
+            Self::Inspect { filter, options } => {
+                root.insert("inspect", encode_filter_and_options(filter, options)?);
+            }
+            Self::Count { filter, options } => {
+                root.insert("count", encode_filter_and_options(filter, options)?);
+            }
+            Self::Compact(request) => {
+                root.insert("compact", serialize_struct_to_bson(request)?);
+            }
+            Self::Create(request) => {
+                root.insert("create", serialize_struct_to_bson(request)?);
+            }
+            Self::Alter(request) => {
+                root.insert("alter", serialize_struct_to_bson(request)?);
+            }
+            Self::Drop(request) => {
+                root.insert("drop", serialize_struct_to_bson(request)?);
+            }
+            Self::Backup { source_path } => {
+                let mut body = Document::new();
+                body.insert("source_path", Bson::String(source_path.clone()));
+                root.insert("backup", Bson::Document(body));
+            }
+            Self::Restore {
+                destination_path,
+                archive,
+            } => {
+                let mut body = Document::new();
+                body.insert("destination_path", Bson::String(destination_path.clone()));
+                body.insert("archive", serialize_struct_to_bson(archive)?);
+                root.insert("restore", Bson::Document(body));
+            }
+            Self::Grant(request) => {
+                root.insert("grant", serialize_struct_to_bson(request)?);
+            }
+            Self::Revoke(request) => {
+                root.insert("revoke", serialize_struct_to_bson(request)?);
+            }
+            Self::Status(request) => {
+                root.insert("status", serialize_struct_to_bson(request)?);
+            }
+            Self::ExecuteForTenant {
+                tenant_id,
+                database_name,
+                schema_name,
+                command,
+            } => {
+                let mut body = Document::new();
+                body.insert("tenant_id", Bson::String(tenant_id.clone()));
+                body.insert("database_name", Bson::String(database_name.clone()));
+                body.insert("schema_name", Bson::String(schema_name.clone()));
+                body.insert("command", Bson::Document(command.to_bson_document()?));
+                root.insert("execute_for_tenant", Bson::Document(body));
+            }
+            Self::Execute {
+                coordinate,
+                command,
+            } => {
+                let mut body = Document::new();
+                body.insert("coordinate", serialize_struct_to_bson(coordinate)?);
+                body.insert("command", Bson::Document(command.to_bson_document()?));
+                root.insert("execute", Bson::Document(body));
+            }
+            Self::ExecuteInScope { scope, command } => {
+                let mut body = Document::new();
+                body.insert("scope", serialize_struct_to_bson(scope)?);
+                body.insert("command", Bson::Document(command.to_bson_document()?));
+                root.insert("execute_in_scope", Bson::Document(body));
+            }
+        }
+        Ok(root)
+    }
+
+    pub fn to_bson_vec(&self) -> Result<Vec<u8>> {
+        encode_bson_document_vec(&self.to_bson_document()?)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1168,6 +1697,275 @@ pub enum CommandResult {
     Grant(Value),
     Revoke(Value),
     Status(Value),
+}
+
+impl CommandResult {
+    pub fn to_json_vec(&self) -> Result<Vec<u8>> {
+        serde_json::to_vec(self).map_err(|error| {
+            Error::new(
+                ErrorKind::InvalidData,
+                format!("Failed to serialize command result to JSON: {error}"),
+            )
+        })
+    }
+
+    pub fn from_json_slice(bytes: &[u8]) -> Result<Self> {
+        serde_json::from_slice(bytes).map_err(|error| {
+            Error::new(
+                ErrorKind::InvalidData,
+                format!("Failed to deserialize command result from JSON: {error}"),
+            )
+        })
+    }
+
+    pub fn to_bson_document(&self) -> Result<Document> {
+        let mut root = Document::new();
+        match self {
+            Self::Upsert(result) => {
+                root.insert("upsert", serialize_struct_to_bson(result)?);
+            }
+            Self::Read(result) => {
+                root.insert("read", result.to_bson()?);
+            }
+            Self::Delete(result) => {
+                root.insert("delete", serialize_struct_to_bson(result)?);
+            }
+            Self::Inspect(result) => {
+                root.insert("inspect", result.to_bson()?);
+            }
+            Self::Count(count) => {
+                let count_i64 = i64::try_from(*count).map_err(|_| {
+                    Error::new(
+                        ErrorKind::InvalidInput,
+                        "Count exceeds standard BSON signed 64-bit integer range",
+                    )
+                })?;
+                root.insert("count", Bson::Int64(count_i64));
+            }
+            Self::Compact(report) => {
+                root.insert("compact", serialize_struct_to_bson(report)?);
+            }
+            Self::Create(result) => {
+                root.insert("create", serialize_struct_to_bson(result)?);
+            }
+            Self::Alter(value) => {
+                root.insert("alter", serialize_struct_to_bson(value)?);
+            }
+            Self::Drop(value) => {
+                root.insert("drop", serialize_struct_to_bson(value)?);
+            }
+            Self::Backup(archive) => {
+                root.insert("backup", serialize_struct_to_bson(archive)?);
+            }
+            Self::Restore(report) => {
+                root.insert("restore", serialize_struct_to_bson(report)?);
+            }
+            Self::Grant(value) => {
+                root.insert("grant", serialize_struct_to_bson(value)?);
+            }
+            Self::Revoke(value) => {
+                root.insert("revoke", serialize_struct_to_bson(value)?);
+            }
+            Self::Status(value) => {
+                root.insert("status", serialize_struct_to_bson(value)?);
+            }
+        }
+        Ok(root)
+    }
+
+    pub fn to_bson_vec(&self) -> Result<Vec<u8>> {
+        encode_bson_document_vec(&self.to_bson_document()?)
+    }
+
+    pub fn from_bson_slice(bytes: &[u8]) -> Result<Self> {
+        let document = decode_bson_document_slice(bytes)?;
+        Self::from_bson_document(document)
+    }
+
+    pub fn from_bson_document(document: Document) -> Result<Self> {
+        let (variant, inner) = take_single_bson_entry(document, "command result")?;
+        match variant.as_str() {
+            "upsert" => Ok(Self::Upsert(deserialize_struct_from_bson(inner)?)),
+            "read" => Ok(Self::Read(ReadResult::from_bson(inner)?)),
+            "delete" => Ok(Self::Delete(deserialize_struct_from_bson(inner)?)),
+            "inspect" => Ok(Self::Inspect(InspectResult::from_bson(inner)?)),
+            "count" => {
+                let raw = match inner {
+                    Bson::Int32(value) => i64::from(value),
+                    Bson::Int64(value) => value,
+                    _ => {
+                        return Err(Error::new(
+                            ErrorKind::InvalidData,
+                            "CommandResult::Count must be an integer",
+                        ));
+                    }
+                };
+                let count = usize::try_from(raw).map_err(|_| {
+                    Error::new(
+                        ErrorKind::InvalidData,
+                        "CommandResult::Count is out of range",
+                    )
+                })?;
+                Ok(Self::Count(count))
+            }
+            "compact" => Ok(Self::Compact(deserialize_struct_from_bson(inner)?)),
+            "create" => Ok(Self::Create(deserialize_struct_from_bson(inner)?)),
+            "alter" => Ok(Self::Alter(deserialize_struct_from_bson(inner)?)),
+            "drop" => Ok(Self::Drop(deserialize_struct_from_bson(inner)?)),
+            "backup" => Ok(Self::Backup(deserialize_struct_from_bson(inner)?)),
+            "restore" => Ok(Self::Restore(deserialize_struct_from_bson(inner)?)),
+            "grant" => Ok(Self::Grant(deserialize_struct_from_bson(inner)?)),
+            "revoke" => Ok(Self::Revoke(deserialize_struct_from_bson(inner)?)),
+            "status" => Ok(Self::Status(deserialize_struct_from_bson(inner)?)),
+            other => Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("Unsupported CommandResult variant '{other}'"),
+            )),
+        }
+    }
+}
+
+fn decode_bson_document_slice(bytes: &[u8]) -> Result<Document> {
+    if bytes.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "BSON payload cannot be empty",
+        ));
+    }
+    let mut cursor = Cursor::new(bytes);
+    let document = Document::from_reader(&mut cursor).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("Invalid BSON payload: {error}"),
+        )
+    })?;
+    if cursor.position() as usize != bytes.len() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "BSON payload contains trailing bytes",
+        ));
+    }
+    Ok(document)
+}
+
+fn encode_bson_document_vec(document: &Document) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    document.to_writer(&mut bytes).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("Failed to encode BSON document: {error}"),
+        )
+    })?;
+    Ok(bytes)
+}
+
+fn take_single_bson_entry(document: Document, label: &str) -> Result<(String, Bson)> {
+    let mut entries = document.into_iter();
+    let Some(first) = entries.next() else {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("BSON {label} document must contain exactly one entry"),
+        ));
+    };
+    if entries.next().is_some() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("BSON {label} document must contain exactly one entry"),
+        ));
+    }
+    Ok(first)
+}
+
+fn expect_bson_document(field: &str, value: Bson) -> Result<Document> {
+    match value {
+        Bson::Document(document) => Ok(document),
+        _ => Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("BSON field '{field}' must be a document"),
+        )),
+    }
+}
+
+fn expect_bson_string(field: &str, value: Bson) -> Result<String> {
+    match value {
+        Bson::String(string) => Ok(string),
+        _ => Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("BSON field '{field}' must be a string"),
+        )),
+    }
+}
+
+fn take_required_bson_field(document: &mut Document, field: &str, context: &str) -> Result<Bson> {
+    document.remove(field).ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("Missing required BSON field '{field}' in '{context}'"),
+        )
+    })
+}
+
+fn reject_extra_bson_fields(document: &Document, context: &str) -> Result<()> {
+    if let Some(key) = document.keys().next() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("Unexpected BSON field '{key}' in '{context}'"),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_filter_and_options(
+    context: &str,
+    inner: Bson,
+) -> Result<(OperationFilter, OperationOptions)> {
+    let mut fields = expect_bson_document(context, inner)?;
+    let filter = OperationFilter::from_bson(take_required_bson_field(
+        &mut fields,
+        "filter",
+        context,
+    )?)?;
+    let options: OperationOptions = deserialize_struct_from_bson(take_required_bson_field(
+        &mut fields,
+        "options",
+        context,
+    )?)?;
+    reject_extra_bson_fields(&fields, context)?;
+    Ok((filter, options))
+}
+
+fn encode_filter_and_options(
+    filter: &OperationFilter,
+    options: &OperationOptions,
+) -> Result<Bson> {
+    let mut body = Document::new();
+    body.insert("filter", filter.to_bson()?);
+    body.insert("options", serialize_struct_to_bson(options)?);
+    Ok(Bson::Document(body))
+}
+
+fn serialize_struct_to_bson<T>(value: &T) -> Result<Bson>
+where
+    T: Serialize,
+{
+    bson::to_bson(value).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("Failed to serialize value to BSON: {error}"),
+        )
+    })
+}
+
+fn deserialize_struct_from_bson<T>(value: Bson) -> Result<T>
+where
+    T: DeserializeOwned,
+{
+    bson::from_bson(value).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("Failed to deserialize value from BSON: {error}"),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -1202,7 +2000,7 @@ mod tests {
             }
             let mutations = [
                 Command::Upsert {
-                    payload: json!({"title": "Book"}),
+                    payload: DocumentValue::from(json!({"title": "Book"})),
                     filter: filter.clone(),
                     options: options.clone().create_if_missing(false),
                 },
@@ -1436,7 +2234,7 @@ mod tests {
             OperationFilter::query_in("gem", json!({"color": "red"})),
             OperationFilter::Many(vec![
                 OperationFilter::Drawer("gem".to_string()),
-                OperationFilter::Query(json!({"color": "red"})),
+                OperationFilter::Query(DocumentValue::from(json!({"color": "red"}))),
             ])
         );
         assert_eq!(OperationFilter::many(Vec::new()), OperationFilter::None);
@@ -1466,7 +2264,7 @@ mod tests {
             OperationFilter::from(json!(["gem", {"color": "red"}])),
             OperationFilter::Many(vec![
                 OperationFilter::Drawer("gem".to_string()),
-                OperationFilter::Query(json!({"color": "red"})),
+                OperationFilter::Query(DocumentValue::from(json!({"color": "red"}))),
             ])
         );
         assert_eq!(

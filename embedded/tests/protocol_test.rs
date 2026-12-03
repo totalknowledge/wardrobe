@@ -1,8 +1,11 @@
-use std::io::{Cursor, ErrorKind, Write};
+use bson::{Binary, Bson, Document, doc, spec::BinarySubtype};
 use serde_json::json;
+use std::io::{Cursor, ErrorKind, Write};
 use wardrobe_embedded::{
-    Command, CommandResult, OperationFilter, OperationOptions, PaginatedReadResult,
-    PaginationMetadata, PROTOCOL_MAGIC, ProtocolFrame, ProtocolOpcode, ReadResult,
+    AlterRequest, BackupArchive, Command, CommandResult, CompactMode, CompactRequest,
+    CreateRequest, DocumentMap, DocumentValue, DropRequest, InspectResult, OperationFilter,
+    OperationOptions, PaginatedReadResult, PaginationMetadata, PermissionRequest, PROTOCOL_MAGIC,
+    ProtocolFrame, ProtocolOpcode, ReadResult, StatusRequest, StorageCoordinate, StorageScope,
 };
 
 #[derive(Default)]
@@ -123,7 +126,7 @@ fn cursor_page_options_and_metadata_round_trip_through_protocol_payloads() {
     assert_eq!(decoded_command, command);
 
     let result = CommandResult::Read(ReadResult::Page(PaginatedReadResult {
-        records: vec![json!({"_id": "book-25", "rank": 25})],
+        records: vec![json!({"_id": "book-25", "rank": 25}).into()],
         pagination: PaginationMetadata {
             next_cursor: Some("cursor-next".to_string()),
             has_more: true,
@@ -134,4 +137,307 @@ fn cursor_page_options_and_metadata_round_trip_through_protocol_payloads() {
     let result_json = serde_json::to_vec(&result).expect("result should serialize");
     let decoded_result: CommandResult = serde_json::from_slice(&result_json).expect("result should deserialize");
     assert_eq!(decoded_result, result);
+}
+
+fn doc_to_bson_bytes(document: &Document) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    document
+        .to_writer(&mut bytes)
+        .expect("bson document should encode");
+    bytes
+}
+
+#[test]
+fn issue_19_bson_command_ingestion_covers_all_canonical_operation_families() {
+    let payload_bytes = vec![0x00, 0xFF, 0x7F, 0x80, 0x01];
+    let upsert_doc = doc! {
+        "upsert": {
+            "payload": {
+                "_id": "res-1",
+                "name": "shader",
+                "contents": Binary {
+                    subtype: BinarySubtype::UserDefined(0x80),
+                    bytes: payload_bytes.clone(),
+                },
+                "ints": [0_i64, 255_i64, 127_i64],
+            },
+            "filter": { "Drawer": "resource" },
+            "options": {},
+        }
+    };
+    let parsed_upsert =
+        Command::from_bson_slice(&doc_to_bson_bytes(&upsert_doc)).expect("bson upsert should parse");
+    match &parsed_upsert {
+        Command::Upsert { payload, filter, .. } => {
+            assert_eq!(filter, &OperationFilter::drawer("resource"));
+            let binary = payload["contents"]
+                .as_binary()
+                .expect("contents must remain native binary");
+            assert_eq!(binary.subtype, BinarySubtype::UserDefined(0x80));
+            assert_eq!(binary.bytes, payload_bytes);
+            assert!(payload["ints"].is_array());
+            assert!(!payload["ints"].is_binary());
+        }
+        other => panic!("expected upsert command, got {other:?}"),
+    }
+
+    let read_doc = doc! {
+        "read": {
+            "filter": {
+                "Many": [
+                    { "Drawer": "resource" },
+                    {
+                        "Query": {
+                            "checksum": Binary {
+                                subtype: BinarySubtype::Md5,
+                                bytes: vec![0xAB; 16],
+                            }
+                        }
+                    }
+                ]
+            },
+            "options": {},
+        }
+    };
+    let parsed_read =
+        Command::from_bson_slice(&doc_to_bson_bytes(&read_doc)).expect("bson read should parse");
+    assert!(parsed_read.contains_binary());
+
+    let canonical_commands = vec![
+        parsed_upsert,
+        parsed_read,
+        Command::Delete {
+            filter: OperationFilter::drawer("resource"),
+            options: OperationOptions::default(),
+        },
+        Command::Inspect {
+            filter: OperationFilter::pointer("@resource:res-1"),
+            options: OperationOptions::default(),
+        },
+        Command::Count {
+            filter: OperationFilter::drawer("resource"),
+            options: OperationOptions::default(),
+        },
+        Command::Create(CreateRequest::database("assets")),
+        Command::Alter(AlterRequest::schema_rule(
+            "resource",
+            "add",
+            "index",
+            "name",
+            json!({"kind": "index"}),
+        )),
+        Command::Drop(DropRequest::drawer("assets", "default", "resource")),
+        Command::Compact(CompactRequest::drawer_with_mode(
+            "resource",
+            CompactMode::Vacuum,
+        )),
+        Command::Backup {
+            source_path: "assets".to_string(),
+        },
+        Command::Restore {
+            destination_path: "assets_copy".to_string(),
+            archive: BackupArchive {
+                format: "wardrobe-backup-v1".to_string(),
+                source_path: "assets".to_string(),
+                scope: "assets".to_string(),
+                files: Vec::new(),
+            },
+        },
+        Command::Grant(PermissionRequest::new("reader", "database")),
+        Command::Revoke(PermissionRequest::new("reader", "database")),
+        Command::Status(StatusRequest::Databases),
+        Command::Execute {
+            coordinate: StorageCoordinate::new("default", "assets", "default"),
+            command: Box::new(Command::Count {
+                filter: OperationFilter::drawer("resource"),
+                options: OperationOptions::default(),
+            }),
+        },
+        Command::ExecuteInScope {
+            scope: StorageScope::schema("assets", "default"),
+            command: Box::new(Command::Count {
+                filter: OperationFilter::drawer("resource"),
+                options: OperationOptions::default(),
+            }),
+        },
+        Command::ExecuteForTenant {
+            tenant_id: "blue_lava".to_string(),
+            database_name: "assets".to_string(),
+            schema_name: "default".to_string(),
+            command: Box::new(Command::Count {
+                filter: OperationFilter::drawer("resource"),
+                options: OperationOptions::default(),
+            }),
+        },
+    ];
+
+    for command in canonical_commands {
+        let bytes = command
+            .to_bson_vec()
+            .unwrap_or_else(|err| panic!("failed to encode command {command:?} to BSON: {err}"));
+        let reparsed = Command::from_bson_slice(&bytes)
+            .unwrap_or_else(|err| panic!("failed to parse BSON for {command:?}: {err}"));
+        assert_eq!(reparsed, command);
+
+        let json_bytes = command
+            .to_json_vec()
+            .unwrap_or_else(|err| panic!("failed to encode command {command:?} to JSON: {err}"));
+        let reparsed_json = Command::from_json_slice(&json_bytes)
+            .unwrap_or_else(|err| panic!("failed to parse JSON for {command:?}: {err}"));
+        assert_eq!(reparsed_json, command);
+    }
+}
+
+#[test]
+fn issue_19_bson_ingestion_rejects_malformed_inputs() {
+    assert!(Command::from_bson_slice(&[]).is_err());
+    assert!(Command::from_bson_slice(&[0x10, 0x00, 0x00]).is_err());
+
+    let valid = doc_to_bson_bytes(&doc! {
+        "count": { "filter": { "Drawer": "resource" }, "options": {} }
+    });
+    let mut with_trailing = valid.clone();
+    with_trailing.push(0x00);
+    assert!(Command::from_bson_slice(&with_trailing).is_err());
+
+    let unknown = doc_to_bson_bytes(&doc! { "unknown_op": {} });
+    assert!(Command::from_bson_slice(&unknown).is_err());
+
+    let multi_key = doc_to_bson_bytes(&doc! {
+        "count": { "filter": { "Drawer": "a" }, "options": {} },
+        "backup": { "source_path": "b" }
+    });
+    assert!(Command::from_bson_slice(&multi_key).is_err());
+}
+
+#[test]
+fn issue_19_four_path_serialization_matrix_and_result_variants() {
+    let raw_bytes = vec![0x00, 0x01, 0x02, 0x80, 0xFE, 0xFF];
+    let bson_command_bytes = doc_to_bson_bytes(&doc! {
+        "upsert": {
+            "payload": {
+                "_id": "asset-1",
+                "data": Binary {
+                    subtype: BinarySubtype::Generic,
+                    bytes: raw_bytes.clone(),
+                },
+                "custom": Binary {
+                    subtype: BinarySubtype::UserDefined(0x82),
+                    bytes: vec![0xAA, 0xBB],
+                },
+                "ints": [0_i64, 1_i64, 2_i64],
+                "text": "AAECgP7/",
+            },
+            "filter": { "Drawer": "resource" },
+            "options": {},
+        }
+    });
+
+    let from_bson = Command::from_bson_slice(&bson_command_bytes).expect("bson -> typed");
+    let bson_out = from_bson.to_bson_vec().expect("typed -> bson");
+    let bson_doc = Document::from_reader(&mut Cursor::new(&bson_out)).expect("valid bson out");
+    let upsert_payload = bson_doc
+        .get_document("upsert")
+        .expect("upsert")
+        .get_document("payload")
+        .expect("payload");
+    assert_eq!(
+        upsert_payload.get("data"),
+        Some(&Bson::Binary(Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: raw_bytes.clone(),
+        }))
+    );
+    assert_eq!(
+        upsert_payload.get("custom"),
+        Some(&Bson::Binary(Binary {
+            subtype: BinarySubtype::UserDefined(0x82),
+            bytes: vec![0xAA, 0xBB],
+        }))
+    );
+    assert!(matches!(upsert_payload.get("ints"), Some(Bson::Array(_))));
+
+    let json_out = from_bson.to_json_vec().expect("typed -> json");
+    let json_val: serde_json::Value = serde_json::from_slice(&json_out).expect("valid json out");
+    assert_eq!(
+        json_val["upsert"]["payload"]["data"],
+        json!({"$binary": {"base64": "AAECgP7/", "subType": "00"}})
+    );
+    assert_eq!(
+        json_val["upsert"]["payload"]["custom"],
+        json!({"$binary": {"base64": "qrs=", "subType": "82"}})
+    );
+    assert_eq!(json_val["upsert"]["payload"]["ints"], json!([0, 1, 2]));
+    assert_eq!(json_val["upsert"]["payload"]["text"], json!("AAECgP7/"));
+
+    let from_json = Command::from_json_slice(&json_out).expect("json -> typed");
+    assert_eq!(from_json, from_bson);
+
+    let json_to_json = from_json.to_json_vec().expect("json -> typed -> json");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&json_to_json).expect("json"),
+        json_val
+    );
+
+    let json_to_bson = from_json.to_bson_vec().expect("json -> typed -> bson");
+    let json_to_bson_doc =
+        Document::from_reader(&mut Cursor::new(&json_to_bson)).expect("valid bson");
+    assert_eq!(json_to_bson_doc, bson_doc);
+
+    let mut record = DocumentMap::new();
+    record.insert("_id".to_string(), DocumentValue::String("asset-1".to_string()));
+    record.insert(
+        "blob".to_string(),
+        DocumentValue::binary_with_subtype(BinarySubtype::Uuid, vec![0x55; 16]),
+    );
+    let mut nested = DocumentMap::new();
+    nested.insert("thumb".to_string(), DocumentValue::binary(vec![1, 2, 3]));
+    record.insert("meta".to_string(), DocumentValue::Object(nested));
+    let typed_record = DocumentValue::Object(record);
+
+    let results = vec![
+        CommandResult::Read(ReadResult::Record(Some(typed_record.clone()))),
+        CommandResult::Read(ReadResult::Record(None)),
+        CommandResult::Read(ReadResult::Records(vec![typed_record.clone()])),
+        CommandResult::Read(ReadResult::Records(Vec::new())),
+        CommandResult::Read(ReadResult::Page(PaginatedReadResult {
+            records: vec![typed_record.clone()],
+            pagination: PaginationMetadata {
+                next_cursor: Some("next".to_string()),
+                has_more: true,
+                page: Some(1),
+                page_size: 10,
+            },
+        })),
+        CommandResult::Inspect(InspectResult::Record(Some(typed_record.clone()))),
+        CommandResult::Count(42),
+        CommandResult::Status(json!({"ok": true})),
+    ];
+
+    for result in results {
+        let bson_bytes = result.to_bson_vec().expect("result -> bson");
+        let from_bson = CommandResult::from_bson_slice(&bson_bytes).expect("bson -> result");
+        assert_eq!(from_bson, result);
+
+        let json_bytes = result.to_json_vec().expect("result -> json");
+        let from_json = CommandResult::from_json_slice(&json_bytes).expect("json -> result");
+        assert_eq!(from_json, result);
+    }
+
+    let mut overflow_record = DocumentMap::new();
+    overflow_record.insert("_id".to_string(), DocumentValue::String("big-u64".to_string()));
+    overflow_record.insert("counter".to_string(), DocumentValue::UInt64(u64::MAX));
+    let overflow_result =
+        CommandResult::Read(ReadResult::Record(Some(DocumentValue::Object(overflow_record))));
+    let err = overflow_result
+        .to_bson_vec()
+        .expect_err("u64::MAX in CommandResult must fail explicitly at BSON boundary");
+    assert_eq!(err.kind(), ErrorKind::InvalidInput);
+    let json_ok = overflow_result
+        .to_json_vec()
+        .expect("u64::MAX must still serialize cleanly to JSON");
+    assert_eq!(
+        CommandResult::from_json_slice(&json_ok).expect("u64::MAX JSON round-trip"),
+        overflow_result
+    );
 }

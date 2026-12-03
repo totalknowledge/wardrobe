@@ -1,4 +1,5 @@
 use super::relationship;
+use crate::wrdb_lib::core::storage_format::DocumentValue;
 use crate::wrdb_lib::pointer;
 use crate::wrdb_lib::routing;
 use serde_json::Value;
@@ -49,7 +50,7 @@ pub(crate) fn evaluate_restrict_delete_rules<F>(
     mut records_matching_parent_pointer: F,
 ) -> Result<()>
 where
-    F: FnMut(&str, &str, &str) -> Result<Vec<Value>>,
+    F: FnMut(&str, &str, &str) -> Result<Vec<DocumentValue>>,
 {
     let restricted_pointers = collect_inverse_delete_rule_pointers(
         parent_pointer,
@@ -80,7 +81,7 @@ pub(crate) fn collect_inverse_delete_rule_pointers<F>(
     mut records_matching_parent_pointer: F,
 ) -> Result<Vec<String>>
 where
-    F: FnMut(&str, &str, &str) -> Result<Vec<Value>>,
+    F: FnMut(&str, &str, &str) -> Result<Vec<DocumentValue>>,
 {
     let mut pointers = Vec::new();
 
@@ -111,8 +112,8 @@ pub(crate) fn apply_set_null_delete_rules<F, G>(
     mut upsert_child_record: G,
 ) -> Result<()>
 where
-    F: FnMut(&str, &str, &str) -> Result<Vec<Value>>,
-    G: FnMut(&str, &str, Value) -> Result<()>,
+    F: FnMut(&str, &str, &str) -> Result<Vec<DocumentValue>>,
+    G: FnMut(&str, &str, DocumentValue) -> Result<()>,
 {
     for rule in inverse_delete_rules
         .iter()
@@ -135,10 +136,13 @@ where
     Ok(())
 }
 
-pub(crate) fn collect_cascade_pointers(record: &Value, cascade_fields: &[String]) -> Vec<String> {
+pub(crate) fn collect_cascade_pointers(
+    record: &DocumentValue,
+    cascade_fields: &[String],
+) -> Vec<String> {
     let mut pointers = Vec::new();
 
-    if let Value::Object(map) = record {
+    if let DocumentValue::Object(map) = record {
         for field in cascade_fields {
             if let Some(value) = map.get(field) {
                 pointer::collect_pointer_strings(value, &mut pointers);
@@ -149,21 +153,25 @@ pub(crate) fn collect_cascade_pointers(record: &Value, cascade_fields: &[String]
     pointers
 }
 
-pub(crate) fn value_contains_pointer(value: &Value, pointer: &str) -> bool {
+pub(crate) fn value_contains_pointer(value: &DocumentValue, pointer: &str) -> bool {
     match value {
-        Value::String(value) => value == pointer,
-        Value::Array(values) => values
+        DocumentValue::String(value) => value == pointer,
+        DocumentValue::Array(values) => values
             .iter()
             .any(|value| value_contains_pointer(value, pointer)),
-        Value::Object(map) => map
+        DocumentValue::Object(map) => map
             .values()
             .any(|value| value_contains_pointer(value, pointer)),
         _ => false,
     }
 }
 
-fn clear_parent_pointer_field(record: &mut Value, field_name: &str, pointer: &str) -> bool {
-    let Value::Object(map) = record else {
+fn clear_parent_pointer_field(
+    record: &mut DocumentValue,
+    field_name: &str,
+    pointer: &str,
+) -> bool {
+    let DocumentValue::Object(map) = record else {
         return false;
     };
 
@@ -173,11 +181,11 @@ fn clear_parent_pointer_field(record: &mut Value, field_name: &str, pointer: &st
 
     let mut remove_field = false;
     let changed = match field_value {
-        Value::String(value) if value == pointer => {
+        DocumentValue::String(value) if value == pointer => {
             remove_field = true;
             true
         }
-        Value::Array(values) => {
+        DocumentValue::Array(values) => {
             let original_len = values.len();
             values.retain(|value| !value_contains_pointer(value, pointer));
             if values.is_empty() {
@@ -256,7 +264,9 @@ mod tests {
             &rules,
             None,
             |_target_drawer, _mapped_by, _parent_pointer| {
-                Ok(vec![json!({"_id": "blade", "owner": "@character:alice"})])
+                Ok(vec![DocumentValue::from(
+                    json!({"_id": "blade", "owner": "@character:alice"}),
+                )])
             },
         )
         .expect_err("restrict rule should fail");
@@ -280,7 +290,10 @@ mod tests {
             DeleteAction::Cascade,
             Some("tenant"),
             |_target_drawer, _mapped_by, _parent_pointer| {
-                Ok(vec![json!({"_id": "blade"}), json!({"_id": "bow"})])
+                Ok(vec![
+                    DocumentValue::from(json!({"_id": "blade"})),
+                    DocumentValue::from(json!({"_id": "bow"})),
+                ])
             },
         )
         .expect("cascade pointers should collect");
@@ -304,8 +317,10 @@ mod tests {
             None,
             |_target_drawer, _mapped_by, _parent_pointer| {
                 Ok(vec![
-                    json!({"_id": "blade", "owner": "@character:alice"}),
-                    json!({"_id": "bow", "owner": ["@character:alice", "@character:bob"]}),
+                    DocumentValue::from(json!({"_id": "blade", "owner": "@character:alice"})),
+                    DocumentValue::from(
+                        json!({"_id": "bow", "owner": ["@character:alice", "@character:bob"]}),
+                    ),
                 ])
             },
             |target_drawer, field_name, record| {
@@ -322,11 +337,11 @@ mod tests {
 
     #[test]
     fn cascade_fields_collect_nested_pointer_values() {
-        let record = json!({
+        let record = DocumentValue::from(json!({
             "weapon": "@weapon:blade",
             "ignored": "@gem:fire",
             "nested": [{"gem": "@gem:water"}]
-        });
+        }));
         let fields = vec!["weapon".to_string(), "nested".to_string()];
 
         let pointers = collect_cascade_pointers(&record, &fields);

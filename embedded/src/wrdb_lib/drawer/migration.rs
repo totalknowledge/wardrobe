@@ -21,7 +21,7 @@ impl Drawer {
     pub(super) fn read_record_at_offset_with_lazy_migration(
         &mut self,
         offset: u64,
-    ) -> std::io::Result<Option<Value>> {
+    ) -> std::io::Result<Option<DocumentValue>> {
         let Some(record) = self
             .data_reader
             .read_record_at_offset(offset, Some(&self.field_name_map))?
@@ -45,8 +45,8 @@ impl Drawer {
     pub(super) fn write_migrated_record_at_offset(
         &mut self,
         offset: u64,
-        old_record: &Value,
-        migrated_record: &Value,
+        old_record: &DocumentValue,
+        migrated_record: &DocumentValue,
     ) -> std::io::Result<()> {
         let old_primary_key_value = old_record
             .get(&self.primary_key)
@@ -142,23 +142,23 @@ impl Drawer {
         self.metadata_format_version < DRAWER_METADATA_FORMAT_VERSION
     }
 
-    pub(super) fn migrate_legacy_record_value(&self, record: &mut Value) -> bool {
+    pub(super) fn migrate_legacy_record_value(&self, record: &mut DocumentValue) -> bool {
         Self::migrate_legacy_value(record, Some(&self.primary_key))
     }
 
-    pub(super) fn migrate_legacy_value(value: &mut Value, object_key: Option<&str>) -> bool {
+    pub(super) fn migrate_legacy_value(value: &mut DocumentValue, object_key: Option<&str>) -> bool {
         match value {
-            Value::Object(map) => {
+            DocumentValue::Object(map) => {
                 let mut changed = false;
                 for (key, child_value) in map.iter_mut() {
                     changed |= Self::migrate_legacy_value(child_value, Some(key.as_str()));
                 }
                 changed
             }
-            Value::Array(values) => values
+            DocumentValue::Array(values) => values
                 .iter_mut()
                 .any(|item| Self::migrate_legacy_value(item, None)),
-            Value::String(string_value) => {
+            DocumentValue::String(string_value) => {
                 let migrated_value = if object_key == Some("_id") {
                     Self::clean_legacy_identifier(string_value)
                 } else if let Some((drawer_name, record_key)) =

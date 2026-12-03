@@ -78,7 +78,7 @@ The primary record container. A drawer is closest to a document collection, but 
 
 ### Record
 
-A JSON-like document stored inside a drawer. Record identifiers may be addressed directly or through fully qualified pointers.
+A typed document (`DocumentValue`) stored inside a drawer, supporting null, booleans, signed and unsigned 64-bit integers, finite doubles, strings, native binary payloads with BSON binary subtypes, arrays, and nested objects. Record identifiers may be addressed directly or through fully qualified pointers.
 
 ---
 
@@ -103,6 +103,15 @@ Wardrobe uses the same operation vocabulary across embedded execution and remote
 - `WardrobeClient` builds remote requests using its transport models
 - `wardrobe-server` deserializes commands and hands them to its engine-backed executor
 - the `wardrobe` CLI issues the same command families regardless of whether the target is embedded or remote
+
+### Document Model and Interchange Boundaries
+
+`wardrobe-embedded` uses a single canonical typed document representation, `DocumentValue` (`DocumentMap = BTreeMap<String, DocumentValue>`), throughout command execution, query filtering, hierarchical hydration, WAL persistence, and storage encoding. It reuses `bson::Binary` and `bson::spec::BinarySubtype` for native binary payloads while preserving unsigned 64-bit integers (`u64`) alongside signed 64-bit integers (`i64`).
+
+- **BSON interchange**: `Command::from_bson_slice` / `from_bson_document` deserialize all canonical operation families directly from BSON into `Command` and `DocumentValue`, and `CommandResult::to_bson_vec` / `to_bson_document` serialize results directly to BSON without any intermediate JSON or Base64 conversion.
+- **JSON interchange**: JSON commands and results deserialize into and serialize from the same `DocumentValue` model. Native binary values use standard BSON Extended JSON v2 (`{"$binary": {"base64": "<base64>", "subType": "<2-hex-digits>"}}`), keeping binary values strictly distinct from ordinary integer arrays, strings, empty arrays/objects, and null.
+- **Numeric compatibility**: Full `u64` values are preserved internally, in WRDB version-2 records, and in JSON. At standard BSON boundaries, `UInt64` values `<= i64::MAX` encode losslessly as BSON `Int64`, while values `> i64::MAX` return an explicit `InvalidInput` error rather than truncating, overflowing, or converting to floating point.
+- **Hierarchical, filter, and index semantics**: Native binary values are scalar document values (including inside nested objects and arrays) and are never decomposed into independent drawers or treated as relationships. Filters support typed binary equality (`$eq`, `$ne`, `$in`, comparing bytes and subtype) without defining arbitrary ordering for `$gt`/`$gte`/`$lt`/`$lte` or `order_by`. Secondary indexes skip binary values so large binary blobs are never indexed automatically.
 
 ### Access Mode Contract
 
@@ -159,7 +168,7 @@ Primary artifacts:
 - Logical and transaction WAL files
 - Server access-control registry: `_wardrobe_access_control.json`
 
-New data records use version-2 WRDB frames with a native positional value stream and presence bitmap keyed by the drawer field-name map. Version-1 BSON-backed WRDB records remain readable, and compaction rewrites live records using the native format.
+New data records use version-2 WRDB frames with a native positional value stream and presence bitmap keyed by the drawer field-name map. Native binary values use value tag `0x0B` encoded as `[0x0B][subtype: u8][varint byte length][raw contiguous bytes]`, preserving subtype metadata without Base64 or per-byte integer expansion. Because WRDB version 2 uses a self-describing tagged value stream, existing WRDB version-1 BSON-backed records, existing WRDB version-2 records, and existing field maps remain readable without mandatory migration, while older version-2 readers explicitly reject tag `0x0B` with `InvalidData` instead of silently misinterpreting binary payloads. Transaction and logical WAL entries carrying binary values use native binary framing (`\x00WDTX\x01` and `\x00WDCB\x01`) while keeping non-binary WAL entries compatible with existing JSON-encoded logs. Compaction rewrites live records using the current native format. Individual WRDB frames are bounded by the 32-bit frame length header (`u32::MAX` bytes), and standard BSON interchange documents are bounded by the signed 32-bit BSON document size limit (`i32::MAX` bytes).
 
 Indexes use compact WIDX native binary frames. Readers continue to accept older BSON-backed index entries, while compaction and current writes use the native representation. Materialized secondary indexes use ordered B+ tree-style structures for equality and numeric or string range candidate lookup. Reverse relationship mappings are maintained inside drawer index storage rather than in a separate sidecar file.
 

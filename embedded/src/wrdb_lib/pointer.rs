@@ -1,6 +1,6 @@
 use std::io::{Error, ErrorKind, Result};
 
-use serde_json::Value;
+use super::core::storage_format::DocumentValue;
 
 use super::storage::StorageLocator;
 
@@ -195,16 +195,16 @@ mod tests {
 
     #[test]
     fn inline_pointer_drawers_stop_at_relationship_object_identity() {
-        let value = serde_json::json!({
+        let value = DocumentValue::from(serde_json::json!({
             "_id": "@item:sword",
             "enchantment": {"_id": "@spell:fire"}
-        });
+        }));
 
         assert_eq!(inline_pointer_drawer_names(&value), vec!["item"]);
     }
 }
 
-pub(crate) fn inline_pointer_drawer_names(value: &Value) -> Vec<String> {
+pub(crate) fn inline_pointer_drawer_names(value: &DocumentValue) -> Vec<String> {
     let mut drawer_names = Vec::new();
     collect_inline_pointer_drawer_names(value, &mut drawer_names);
     drawer_names.sort();
@@ -212,17 +212,17 @@ pub(crate) fn inline_pointer_drawer_names(value: &Value) -> Vec<String> {
     drawer_names
 }
 
-pub(crate) fn collect_pointer_strings(value: &Value, pointers: &mut Vec<String>) {
+pub(crate) fn collect_pointer_strings(value: &DocumentValue, pointers: &mut Vec<String>) {
     match value {
-        Value::String(pointer) if is_pointer(pointer) => {
+        DocumentValue::String(pointer) if is_pointer(pointer) => {
             pointers.push(pointer.to_string());
         }
-        Value::Array(values) => {
+        DocumentValue::Array(values) => {
             for value in values {
                 collect_pointer_strings(value, pointers);
             }
         }
-        Value::Object(map) => {
+        DocumentValue::Object(map) => {
             for value in map.values() {
                 collect_pointer_strings(value, pointers);
             }
@@ -231,22 +231,22 @@ pub(crate) fn collect_pointer_strings(value: &Value, pointers: &mut Vec<String>)
     }
 }
 
-fn collect_inline_pointer_drawer_names(value: &Value, drawer_names: &mut Vec<String>) {
+fn collect_inline_pointer_drawer_names(value: &DocumentValue, drawer_names: &mut Vec<String>) {
     match value {
-        Value::String(pointer) => {
+        DocumentValue::String(pointer) => {
             if let Some((drawer_name, _)) = try_parse_pointer(pointer) {
                 drawer_names.push(drawer_name);
             }
         }
-        Value::Array(values) => {
+        DocumentValue::Array(values) => {
             for value in values {
                 collect_inline_pointer_drawer_names(value, drawer_names);
             }
         }
-        Value::Object(map) => {
+        DocumentValue::Object(map) => {
             if let Some((drawer_name, _)) = map
                 .get("_id")
-                .and_then(Value::as_str)
+                .and_then(DocumentValue::as_str)
                 .and_then(try_parse_pointer)
             {
                 drawer_names.push(drawer_name);

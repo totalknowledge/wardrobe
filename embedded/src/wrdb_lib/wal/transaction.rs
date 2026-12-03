@@ -1,19 +1,20 @@
 use super::*;
 
 pub(super) const WAL_CHECKPOINT_FILE_NAME: &str = ".wal.meta";
+const NATIVE_TX_WAL_PREFIX: &[u8] = b"\x00WDTX\x01";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(super) enum TransactionWalOperation {
     Upsert {
         drawer_name: String,
-        payload: Value,
+        payload: DocumentValue,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         drawer_namespace: Option<String>,
     },
     BulkUpsert {
         drawer_name: String,
-        records: Vec<Value>,
+        records: Vec<DocumentValue>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         drawer_namespace: Option<String>,
     },
@@ -24,10 +25,172 @@ pub(super) enum TransactionWalOperation {
     },
     DeleteByFilter {
         drawer_name: String,
-        filter: Value,
+        filter: DocumentValue,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         drawer_namespace: Option<String>,
     },
+}
+
+impl TransactionWalOperation {
+    fn contains_binary(&self) -> bool {
+        match self {
+            Self::Upsert { payload, .. } => payload.contains_binary(),
+            Self::BulkUpsert { records, .. } => records.iter().any(DocumentValue::contains_binary),
+            Self::DeleteByFilter { filter, .. } => filter.contains_binary(),
+            Self::DeleteById { .. } => false,
+        }
+    }
+
+    fn to_document_value(&self) -> DocumentValue {
+        let mut map = DocumentMap::new();
+        match self {
+            Self::Upsert {
+                drawer_name,
+                payload,
+                drawer_namespace,
+            } => {
+                map.insert("type".to_string(), DocumentValue::from("upsert"));
+                map.insert("drawer_name".to_string(), DocumentValue::from(drawer_name.clone()));
+                map.insert("payload".to_string(), payload.clone());
+                if let Some(ns) = drawer_namespace {
+                    map.insert("drawer_namespace".to_string(), DocumentValue::from(ns.clone()));
+                }
+            }
+            Self::BulkUpsert {
+                drawer_name,
+                records,
+                drawer_namespace,
+            } => {
+                map.insert("type".to_string(), DocumentValue::from("bulk_upsert"));
+                map.insert("drawer_name".to_string(), DocumentValue::from(drawer_name.clone()));
+                map.insert("records".to_string(), DocumentValue::Array(records.clone()));
+                if let Some(ns) = drawer_namespace {
+                    map.insert("drawer_namespace".to_string(), DocumentValue::from(ns.clone()));
+                }
+            }
+            Self::DeleteById {
+                pointer,
+                drawer_namespace,
+            } => {
+                map.insert("type".to_string(), DocumentValue::from("delete_by_id"));
+                map.insert("pointer".to_string(), DocumentValue::from(pointer.clone()));
+                if let Some(ns) = drawer_namespace {
+                    map.insert("drawer_namespace".to_string(), DocumentValue::from(ns.clone()));
+                }
+            }
+            Self::DeleteByFilter {
+                drawer_name,
+                filter,
+                drawer_namespace,
+            } => {
+                map.insert("type".to_string(), DocumentValue::from("delete_by_filter"));
+                map.insert("drawer_name".to_string(), DocumentValue::from(drawer_name.clone()));
+                map.insert("filter".to_string(), filter.clone());
+                if let Some(ns) = drawer_namespace {
+                    map.insert("drawer_namespace".to_string(), DocumentValue::from(ns.clone()));
+                }
+            }
+        }
+        DocumentValue::Object(map)
+    }
+
+    fn from_document_value(value: DocumentValue) -> Result<Self> {
+        let DocumentValue::Object(mut map) = value else {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "WAL operation must be an object",
+            ));
+        };
+        let op_type = map
+            .remove("type")
+            .and_then(|v| v.as_str().map(str::to_string))
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "WAL operation missing 'type'"))?;
+        let drawer_namespace = match map.remove("drawer_namespace") {
+            Some(DocumentValue::String(ns)) => Some(ns),
+            Some(DocumentValue::Null) | None => None,
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "WAL drawer_namespace must be a string",
+                ));
+            }
+        };
+        match op_type.as_str() {
+            "upsert" => {
+                let drawer_name = map
+                    .remove("drawer_name")
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .ok_or_else(|| {
+                        Error::new(ErrorKind::InvalidData, "WAL upsert missing drawer_name")
+                    })?;
+                let payload = map.remove("payload").ok_or_else(|| {
+                    Error::new(ErrorKind::InvalidData, "WAL upsert missing payload")
+                })?;
+                Ok(Self::Upsert {
+                    drawer_name,
+                    payload,
+                    drawer_namespace,
+                })
+            }
+            "bulk_upsert" => {
+                let drawer_name = map
+                    .remove("drawer_name")
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::InvalidData,
+                            "WAL bulk_upsert missing drawer_name",
+                        )
+                    })?;
+                let Some(DocumentValue::Array(records)) = map.remove("records") else {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "WAL bulk_upsert missing records array",
+                    ));
+                };
+                Ok(Self::BulkUpsert {
+                    drawer_name,
+                    records,
+                    drawer_namespace,
+                })
+            }
+            "delete_by_id" => {
+                let pointer = map
+                    .remove("pointer")
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .ok_or_else(|| {
+                        Error::new(ErrorKind::InvalidData, "WAL delete_by_id missing pointer")
+                    })?;
+                Ok(Self::DeleteById {
+                    pointer,
+                    drawer_namespace,
+                })
+            }
+            "delete_by_filter" => {
+                let drawer_name = map
+                    .remove("drawer_name")
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::InvalidData,
+                            "WAL delete_by_filter missing drawer_name",
+                        )
+                    })?;
+                let filter = map.remove("filter").ok_or_else(|| {
+                    Error::new(ErrorKind::InvalidData, "WAL delete_by_filter missing filter")
+                })?;
+                Ok(Self::DeleteByFilter {
+                    drawer_name,
+                    filter,
+                    drawer_namespace,
+                })
+            }
+            other => Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("Unsupported WAL operation type '{other}'"),
+            )),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -45,6 +208,86 @@ pub(super) enum TransactionWalRecord {
     Abort {
         tx_id: String,
     },
+}
+
+impl TransactionWalRecord {
+    pub(super) fn to_wal_payload(&self) -> Result<Vec<u8>> {
+        if let Self::Begin {
+            tx_id,
+            operation,
+            ts,
+        } = self
+            && operation.contains_binary()
+        {
+            let mut map = DocumentMap::new();
+            map.insert("event".to_string(), DocumentValue::from("begin"));
+            map.insert("tx_id".to_string(), DocumentValue::from(tx_id.clone()));
+            map.insert("operation".to_string(), operation.to_document_value());
+            map.insert("ts".to_string(), DocumentValue::UInt64(*ts));
+            let mut encoded = Vec::with_capacity(NATIVE_TX_WAL_PREFIX.len() + 64);
+            encoded.extend_from_slice(NATIVE_TX_WAL_PREFIX);
+            serialize_native_value(&DocumentValue::Object(map), &mut encoded)?;
+            return Ok(encoded);
+        }
+        serde_json::to_vec(self).map_err(|error| Error::new(ErrorKind::InvalidData, error))
+    }
+
+    pub(super) fn from_wal_payload(payload: &[u8]) -> Result<Self> {
+        if let Some(encoded) = payload.strip_prefix(NATIVE_TX_WAL_PREFIX) {
+            let mut offset = 0;
+            let value = deserialize_native_value(encoded, &mut offset)?;
+            if offset != encoded.len() {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "Native WAL transaction payload contains trailing bytes",
+                ));
+            }
+            let DocumentValue::Object(mut map) = value else {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "Native WAL transaction record must be an object",
+                ));
+            };
+            let event = map
+                .remove("event")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .ok_or_else(|| {
+                    Error::new(ErrorKind::InvalidData, "Native WAL record missing 'event'")
+                })?;
+            let tx_id = map
+                .remove("tx_id")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .ok_or_else(|| {
+                    Error::new(ErrorKind::InvalidData, "Native WAL record missing 'tx_id'")
+                })?;
+            return match event.as_str() {
+                "begin" => {
+                    let operation_val = map.remove("operation").ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::InvalidData,
+                            "Native WAL begin record missing 'operation'",
+                        )
+                    })?;
+                    let ts = map
+                        .remove("ts")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or_default();
+                    Ok(Self::Begin {
+                        tx_id,
+                        operation: TransactionWalOperation::from_document_value(operation_val)?,
+                        ts,
+                    })
+                }
+                "commit" => Ok(Self::Commit { tx_id }),
+                "abort" => Ok(Self::Abort { tx_id }),
+                other => Err(Error::new(
+                    ErrorKind::InvalidData,
+                    format!("Unknown native WAL event '{other}'"),
+                )),
+            };
+        }
+        serde_json::from_slice(payload).map_err(|error| Error::new(ErrorKind::InvalidData, error))
+    }
 }
 
 pub(crate) struct TransactionCoordinator<'a> {
@@ -104,7 +347,7 @@ impl<'a> TransactionCoordinator<'a> {
 pub(crate) fn run_upsert_transaction<T, F>(
     database_core: &RwLock<Database>,
     drawer_name: &str,
-    payload: &Value,
+    payload: &DocumentValue,
     context: ExecutionContext<'_>,
     apply: F,
 ) -> Result<T>
@@ -122,7 +365,7 @@ where
 pub(crate) fn run_bulk_upsert_transaction<T, F>(
     database_core: &RwLock<Database>,
     drawer_name: &str,
-    records: &[Value],
+    records: &[DocumentValue],
     context: ExecutionContext<'_>,
     apply: F,
 ) -> Result<T>
@@ -156,7 +399,7 @@ where
 pub(crate) fn run_delete_by_filter_transaction<T, F>(
     database_core: &RwLock<Database>,
     drawer_name: &str,
-    filter: &Value,
+    filter: &DocumentValue,
     context: ExecutionContext<'_>,
     apply: F,
 ) -> Result<T>
@@ -187,7 +430,7 @@ fn append_transaction_record(
     record: &TransactionWalRecord,
 ) -> Result<WalEntry> {
     let journal = journal_for_database(database_core)?;
-    let serialized = serde_json::to_vec(record)?;
+    let serialized = record.to_wal_payload()?;
     let entry = journal.append(transaction_record_kind(record), "transaction", &serialized)?;
     let bytes_written = entry.to_bytes()?.len() as u64;
     {

@@ -1,7 +1,7 @@
 use crate::wrdb_lib::core::reader::DatabaseReader;
 use crate::wrdb_lib::core::recycler::Recycler;
 use crate::wrdb_lib::core::storage_format::{
-    BsonBinaryFormat, NativeBinaryIndexFormat, StorageFormat,
+    BsonBinaryFormat, DocumentMap, DocumentValue, NativeBinaryIndexFormat, StorageFormat,
 };
 use crate::wrdb_lib::core::writer::DatabaseWriter;
 use crate::wrdb_lib::query;
@@ -193,7 +193,7 @@ impl DataBlockIndexEntry {
 struct DeleteCandidate {
     key: String,
     offset: u64,
-    record: Value,
+    record: DocumentValue,
 }
 
 #[cfg(test)]
@@ -304,6 +304,7 @@ mod tests {
                     let record_opt = if BsonBinaryFormat::is_binary_frame(line) {
                         BsonBinaryFormat::deserialize_record(line)
                             .expect("index record should deserialize")
+                            .map(|value| value.to_json_value().expect("index record json"))
                     } else if NativeBinaryIndexFormat::is_binary_frame(line) {
                         NativeBinaryIndexFormat::deserialize_index_entry(
                             line,
@@ -320,7 +321,7 @@ mod tests {
         records
     }
 
-    fn live_data_records(drawer: &mut Drawer) -> Vec<Value> {
+    fn live_data_records(drawer: &mut Drawer) -> Vec<DocumentValue> {
         drawer.commit().expect("drawer should commit before read");
 
         let reader =
@@ -722,8 +723,8 @@ mod tests {
             "index file should not leak logical field names"
         );
 
-        let mut filter = Map::new();
-        filter.insert("name".to_string(), json!("Dune"));
+        let mut filter = DocumentMap::new();
+        filter.insert("name".to_string(), DocumentValue::from("Dune"));
         let offsets = drawer
             .indexed_candidate_offsets(&filter)
             .expect("logical filter should use encoded index")
@@ -735,7 +736,9 @@ mod tests {
             .expect("logical filter should match decoded records");
         assert_eq!(
             records,
-            vec![json!({"_id": "book-1", "name": "Dune", "genre": "sci-fi"})]
+            vec![DocumentValue::from(
+                json!({"_id": "book-1", "name": "Dune", "genre": "sci-fi"})
+            )]
         );
 
         let _ = std::fs::remove_dir_all(path);
@@ -749,7 +752,7 @@ mod tests {
         let index_path = path.join("gem_index.drw");
         let meta_path = path.join("gem_meta.drw");
 
-        let legacy_record = json!({"_id": "ruby", "name": "Ruby"});
+        let legacy_record = DocumentValue::from(json!({"_id": "ruby", "name": "Ruby"}));
         let serialized_record =
             BsonBinaryFormat::serialize_record(&legacy_record).expect("legacy record serializes");
         let mut data_writer = DatabaseWriter::open_drawer(&data_path).expect("data writer opens");
@@ -760,7 +763,8 @@ mod tests {
         let primary_index_entry =
             Drawer::index_entry_value("_id", "ruby", Value::from(data_offset), Some(legacy_block));
         let serialized_index =
-            BsonBinaryFormat::serialize_record(&primary_index_entry).expect("index serializes");
+            BsonBinaryFormat::serialize_record(&DocumentValue::from(primary_index_entry))
+                .expect("index serializes");
         let mut index_writer =
             DatabaseWriter::open_drawer(&index_path).expect("index writer opens");
         index_writer
@@ -807,22 +811,22 @@ mod tests {
         assert!(
             raw_records
                 .iter()
-                .any(|record| record.get(&name_token).and_then(Value::as_str) == Some("Ruby"))
+                .any(|record| record.get(&name_token).and_then(DocumentValue::as_str) == Some("Ruby"))
         );
         assert!(
             raw_records
                 .iter()
-                .any(|record| record.get(&color_token).and_then(Value::as_str) == Some("Blue"))
+                .any(|record| record.get(&color_token).and_then(DocumentValue::as_str) == Some("Blue"))
         );
 
         let reopened = Drawer::open(&path, "gem", "_id", Vec::new()).expect("reopen succeeds");
         let decoded = reopened.find_all_records().expect("records decode");
-        assert!(decoded.contains(&json!({"_id": "ruby", "name": "Ruby"})));
-        assert!(decoded.contains(&json!({
+        assert!(decoded.contains(&DocumentValue::from(json!({"_id": "ruby", "name": "Ruby"}))));
+        assert!(decoded.contains(&DocumentValue::from(json!({
             "_id": "sapphire",
             "name": "Sapphire",
             "color": "Blue"
-        })));
+        }))));
 
         let _ = std::fs::remove_dir_all(path);
     }
@@ -868,13 +872,13 @@ mod tests {
             .secondary_memory_index
             .get_mut("purge_bucket")
             .expect("purge index should exist")
-            .get_mut(&Drawer::secondary_index_key(&json!(0)).expect("index key"))
+            .get_mut(&Drawer::secondary_index_key(&DocumentValue::from(0)).expect("index key"))
             .expect("purge bucket should exist")
             .push(duplicate_offset);
 
         drawer.reset_test_metrics();
-        let mut filter = Map::new();
-        filter.insert("purge_bucket".to_string(), json!(0));
+        let mut filter = DocumentMap::new();
+        filter.insert("purge_bucket".to_string(), DocumentValue::from(0));
 
         let deleted = drawer
             .delete_by_filter_set_based(&filter, None)
@@ -914,14 +918,16 @@ mod tests {
             .get("serial")
             .expect("serial index should remain materialized");
         for serial in ["serial-0", "serial-1", "serial-2"] {
-            let serial_key = Drawer::secondary_index_key(&json!(serial)).expect("index key");
+            let serial_key =
+                Drawer::secondary_index_key(&DocumentValue::from(serial)).expect("index key");
             assert!(
                 !serial_index.contains_key(&serial_key),
                 "empty secondary index bucket should be removed"
             );
         }
         for serial in ["serial-3", "serial-4"] {
-            let serial_key = Drawer::secondary_index_key(&json!(serial)).expect("index key");
+            let serial_key =
+                Drawer::secondary_index_key(&DocumentValue::from(serial)).expect("index key");
             assert!(serial_index.contains_key(&serial_key));
         }
         assert!(
@@ -972,14 +978,17 @@ mod tests {
             .expect("quantity index should be materialized");
         assert_eq!(
             quantity_index
-                .get(&Drawer::secondary_index_key(&json!(7)).expect("index key"))
+                .get(&Drawer::secondary_index_key(&DocumentValue::from(7)).expect("index key"))
                 .map(Vec::len),
             Some(2)
         );
 
         drawer.reset_test_metrics();
-        let mut filter = Map::new();
-        filter.insert("quantity".to_string(), json!({ "$gte": 2, "$lte": 10 }));
+        let mut filter = DocumentMap::new();
+        filter.insert(
+            "quantity".to_string(),
+            DocumentValue::from(json!({ "$gte": 2, "$lte": 10 })),
+        );
         let mut matched_ids = drawer
             .records_matching_filter_candidates(&filter, None)
             .expect("range lookup should succeed")
@@ -991,10 +1000,10 @@ mod tests {
         assert_eq!(matched_ids, vec!["book-10", "book-2", "book-7a", "book-7b"]);
         assert_eq!(drawer.test_metrics.find_all_records_with_migration_calls, 0);
 
-        let mut branch_filter = Map::new();
+        let mut branch_filter = DocumentMap::new();
         branch_filter.insert(
             "branch".to_string(),
-            json!({ "$gte": "central", "$lte": "north" }),
+            DocumentValue::from(json!({ "$gte": "central", "$lte": "north" })),
         );
         let mut branch_matched_ids = drawer
             .records_matching_filter_candidates(&branch_filter, None)
@@ -1148,48 +1157,56 @@ mod tests {
         assert!(!Drawer::is_required_constraint("unique"));
 
         assert_eq!(
-            Drawer::secondary_index_key(&Value::String("Fire".to_string())),
+            Drawer::secondary_index_key(&DocumentValue::String("Fire".to_string())),
             Some("3:Fire".to_string())
         );
         assert_eq!(
-            Drawer::secondary_index_key(&Value::from(7)),
+            Drawer::secondary_index_key(&DocumentValue::from(7)),
             Some("2:c01c000000000000".to_string())
         );
         assert_eq!(
-            Drawer::secondary_index_key(&Value::Bool(true)),
+            Drawer::secondary_index_key(&DocumentValue::Bool(true)),
             Some("1:1".to_string())
         );
         assert_eq!(
-            Drawer::secondary_index_key(&Value::Null),
+            Drawer::secondary_index_key(&DocumentValue::Null),
             Some("0:".to_string())
         );
         assert_eq!(
-            Drawer::equality_filter_index_key(&Value::String("Water".to_string())),
+            Drawer::equality_filter_index_key(&DocumentValue::String("Water".to_string())),
             Some("3:Water".to_string())
         );
         assert_eq!(
-            Drawer::equality_filter_index_key(&Value::String("Wa%".to_string())),
+            Drawer::equality_filter_index_key(&DocumentValue::String("Wa%".to_string())),
             None
         );
         assert_eq!(
-            Drawer::equality_filter_index_key(&Value::Bool(false)),
+            Drawer::equality_filter_index_key(&DocumentValue::Bool(false)),
             Some("1:0".to_string())
         );
 
-        assert!(Drawer::value_matches_type(&json!([]), "array"));
-        assert!(Drawer::value_matches_type(&json!(true), "boolean"));
-        assert!(Drawer::value_matches_type(&json!(7), "integer"));
-        assert!(Drawer::value_matches_type(&Value::Null, "null"));
-        assert!(Drawer::value_matches_type(&json!(7.5), "number"));
-        assert!(Drawer::value_matches_type(&json!({}), "object"));
-        assert!(Drawer::value_matches_type(&json!("x"), "string"));
-        assert!(!Drawer::value_matches_type(&json!("x"), "integer"));
+        assert!(Drawer::value_matches_type(&DocumentValue::from(json!([])), "array"));
+        assert!(Drawer::value_matches_type(&DocumentValue::from(json!(true)), "boolean"));
+        assert!(Drawer::value_matches_type(&DocumentValue::from(json!(7)), "integer"));
+        assert!(Drawer::value_matches_type(&DocumentValue::Null, "null"));
+        assert!(Drawer::value_matches_type(&DocumentValue::from(json!(7.5)), "number"));
+        assert!(Drawer::value_matches_type(&DocumentValue::from(json!({})), "object"));
+        assert!(Drawer::value_matches_type(&DocumentValue::from(json!("x")), "string"));
+        assert!(!Drawer::value_matches_type(&DocumentValue::from(json!("x")), "integer"));
 
-        assert!(Drawer::validate_type_rule(&json!("x"), &json!("string"), "$").is_ok());
-        assert!(Drawer::validate_type_rule(&json!("x"), &json!("integer"), "$").is_err());
-        assert!(Drawer::validate_type_rule(&json!(1), &json!(["string", "integer"]), "$").is_ok());
+        assert!(Drawer::validate_type_rule(&DocumentValue::from("x"), &json!("string"), "$").is_ok());
+        assert!(Drawer::validate_type_rule(&DocumentValue::from("x"), &json!("integer"), "$").is_err());
         assert!(
-            Drawer::validate_type_rule(&json!(true), &json!(["string", "integer"]), "$").is_err()
+            Drawer::validate_type_rule(&DocumentValue::from(1), &json!(["string", "integer"]), "$")
+                .is_ok()
+        );
+        assert!(
+            Drawer::validate_type_rule(
+                &DocumentValue::from(true),
+                &json!(["string", "integer"]),
+                "$",
+            )
+            .is_err()
         );
 
         let schema = json!({
@@ -1204,26 +1221,15 @@ mod tests {
         });
         assert!(
             Drawer::validate_value_against_schema(
-                &json!({"name": "Ava", "age": 42, "element": "Fire"}),
+                &DocumentValue::from(json!({"name": "Ava", "age": 42, "element": "Fire"})),
                 &schema,
                 "$",
             )
             .is_ok()
         );
-        assert!(Drawer::validate_value_against_schema(&json!({"age": 42}), &schema, "$").is_err());
-        assert!(
-            Drawer::validate_value_against_schema(&json!({"name": "A"}), &schema, "$").is_err()
-        );
-        assert!(
-            Drawer::validate_value_against_schema(&json!({"name": "Avery"}), &schema, "$").is_err()
-        );
-        assert!(
-            Drawer::validate_value_against_schema(&json!({"name": "Ava", "age": -1}), &schema, "$")
-                .is_err()
-        );
         assert!(
             Drawer::validate_value_against_schema(
-                &json!({"name": "Ava", "element": "Air"}),
+                &DocumentValue::from(json!({"age": 42})),
                 &schema,
                 "$",
             )
@@ -1231,7 +1237,39 @@ mod tests {
         );
         assert!(
             Drawer::validate_value_against_schema(
-                &json!({"name": "Ava", "extra": true}),
+                &DocumentValue::from(json!({"name": "A"})),
+                &schema,
+                "$",
+            )
+            .is_err()
+        );
+        assert!(
+            Drawer::validate_value_against_schema(
+                &DocumentValue::from(json!({"name": "Avery"})),
+                &schema,
+                "$",
+            )
+            .is_err()
+        );
+        assert!(
+            Drawer::validate_value_against_schema(
+                &DocumentValue::from(json!({"name": "Ava", "age": -1})),
+                &schema,
+                "$",
+            )
+            .is_err()
+        );
+        assert!(
+            Drawer::validate_value_against_schema(
+                &DocumentValue::from(json!({"name": "Ava", "element": "Air"})),
+                &schema,
+                "$",
+            )
+            .is_err()
+        );
+        assert!(
+            Drawer::validate_value_against_schema(
+                &DocumentValue::from(json!({"name": "Ava", "extra": true})),
                 &schema,
                 "$",
             )
@@ -1256,37 +1294,53 @@ mod tests {
         assert!(!Drawer::pointer_matches_target_drawer("teamowner", "owner"));
 
         assert!(
-            Drawer::validate_reference_field("owner", &json!("@team_owner:lnk_1"), &owner_rule)
-                .is_none()
-        );
-        assert!(
-            Drawer::validate_reference_field("owner", &json!(42), &owner_rule)
-                .expect("non-string should fail")
-                .contains("pointer string")
-        );
-        assert!(
-            Drawer::validate_reference_field("owner", &json!("@team_role:1"), &owner_rule)
-                .expect("wrong target should fail")
-                .contains("expected target drawer")
-        );
-
-        assert!(
-            Drawer::validate_many_to_many_field(
-                "links",
-                &json!(["@team_owner:1", "@owner:2"]),
+            Drawer::validate_reference_field(
+                "owner",
+                &DocumentValue::from("@team_owner:lnk_1"),
                 &owner_rule,
             )
             .is_none()
         );
         assert!(
-            Drawer::validate_many_to_many_field("links", &json!("@owner:1"), &owner_rule)
-                .expect("non-array should fail")
-                .contains("must be an array")
+            Drawer::validate_reference_field("owner", &DocumentValue::from(42), &owner_rule)
+                .expect("non-string should fail")
+                .contains("pointer string")
         );
         assert!(
-            Drawer::validate_many_to_many_field("links", &json!([42]), &owner_rule)
-                .expect("non-string array item should fail")
-                .contains("only pointer strings")
+            Drawer::validate_reference_field(
+                "owner",
+                &DocumentValue::from("@team_role:1"),
+                &owner_rule,
+            )
+            .expect("wrong target should fail")
+            .contains("expected target drawer")
+        );
+
+        assert!(
+            Drawer::validate_many_to_many_field(
+                "links",
+                &DocumentValue::from(json!(["@team_owner:1", "@owner:2"])),
+                &owner_rule,
+            )
+            .is_none()
+        );
+        assert!(
+            Drawer::validate_many_to_many_field(
+                "links",
+                &DocumentValue::from("@owner:1"),
+                &owner_rule,
+            )
+            .expect("non-array should fail")
+            .contains("must be an array")
+        );
+        assert!(
+            Drawer::validate_many_to_many_field(
+                "links",
+                &DocumentValue::from(json!([42])),
+                &owner_rule,
+            )
+            .expect("non-string array item should fail")
+            .contains("only pointer strings")
         );
 
         assert!(Drawer::delete_rule_is_cascade(&json!("Cascade")));
@@ -1309,7 +1363,7 @@ mod tests {
             "@gem:fire"
         );
 
-        let mut record = json!({
+        let mut record = DocumentValue::from(json!({
             "_id": "@gem:lnk_fire",
             "owner": "@owner:lnk_alice",
             "nested": {
@@ -1317,7 +1371,7 @@ mod tests {
                 "_id": "lnk_inner"
             },
             "links": ["@owner:lnk_cara", "unchanged"]
-        });
+        }));
         assert!(Drawer::migrate_legacy_value(&mut record, None));
         assert_eq!(record["_id"], "fire");
         assert_eq!(record["owner"], "@owner:alice");
@@ -1325,7 +1379,7 @@ mod tests {
         assert_eq!(record["nested"]["_id"], "inner");
         assert_eq!(record["links"][0], "@owner:cara");
         assert!(!Drawer::migrate_legacy_value(
-            &mut json!({"stable": true}),
+            &mut DocumentValue::from(json!({"stable": true})),
             None
         ));
     }

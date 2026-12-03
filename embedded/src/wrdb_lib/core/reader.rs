@@ -1,5 +1,4 @@
-use super::storage_format::{BsonBinaryFormat, NativeBinaryIndexFormat};
-use serde_json::Value;
+use super::storage_format::{BsonBinaryFormat, DocumentValue, NativeBinaryIndexFormat};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -30,7 +29,7 @@ impl DatabaseReader {
         &self,
         byte_offset: u64,
         field_name_map: Option<&std::collections::BTreeMap<String, String>>,
-    ) -> std::io::Result<Option<Value>> {
+    ) -> std::io::Result<Option<DocumentValue>> {
         if let Some(record_bytes) = self.read_raw_bytes_at_offset(byte_offset)? {
             return BsonBinaryFormat::deserialize_record_with_map(&record_bytes, field_name_map);
         }
@@ -42,7 +41,7 @@ impl DatabaseReader {
         &self,
         offsets: I,
         field_name_map: Option<&std::collections::BTreeMap<String, String>>,
-    ) -> std::io::Result<Vec<Value>>
+    ) -> std::io::Result<Vec<DocumentValue>>
     where
         I: IntoIterator<Item = u64>,
     {

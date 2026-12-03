@@ -43,7 +43,7 @@ impl Drawer {
 
     pub(super) fn validate_relationship_constraints(
         &self,
-        record: &Value,
+        record: &DocumentValue,
         primary_key_value: &str,
     ) -> std::io::Result<Option<String>> {
         let relationship_constraints = self.relationship_constraints.clone();
@@ -131,7 +131,7 @@ impl Drawer {
 
     pub(super) fn validate_reference_field(
         field_name: &str,
-        value: &Value,
+        value: &DocumentValue,
         rule: &Value,
     ) -> Option<String> {
         let Some(pointer) = value.as_str() else {
@@ -146,7 +146,7 @@ impl Drawer {
 
     pub(super) fn validate_many_to_many_field(
         field_name: &str,
-        value: &Value,
+        value: &DocumentValue,
         rule: &Value,
     ) -> Option<String> {
         let Some(values) = value.as_array() else {
@@ -224,7 +224,7 @@ impl Drawer {
                 .is_some_and(|prefix| prefix.ends_with('_'))
     }
 
-    pub(super) fn validate_schema(&self, record: &Value) -> Result<(), String> {
+    pub(super) fn validate_schema(&self, record: &DocumentValue) -> Result<(), String> {
         let Some(schema) = self.schema.as_ref() else {
             return Ok(());
         };
@@ -240,7 +240,7 @@ impl Drawer {
     }
 
     pub(super) fn validate_value_against_schema(
-        value: &Value,
+        value: &DocumentValue,
         schema: &Value,
         path: &str,
     ) -> Result<(), String> {
@@ -305,7 +305,7 @@ impl Drawer {
     }
 
     pub(super) fn validate_type_rule(
-        value: &Value,
+        value: &DocumentValue,
         type_rule: &Value,
         path: &str,
     ) -> Result<(), String> {
@@ -336,7 +336,7 @@ impl Drawer {
     }
 
     pub(super) fn validate_required_fields(
-        value: &Value,
+        value: &DocumentValue,
         required_fields: &Value,
         path: &str,
     ) -> Result<(), String> {
@@ -353,7 +353,7 @@ impl Drawer {
             };
 
             let resolved = query::resolve_field_path(value, field_name);
-            if resolved.is_none() || resolved == Some(&Value::Null) {
+            if resolved.is_none() || resolved == Some(&DocumentValue::Null) {
                 return Err(format!("{path}.{field_name} is required by schema"));
             }
         }
@@ -362,7 +362,7 @@ impl Drawer {
     }
 
     pub(super) fn validate_string_bounds(
-        value: &Value,
+        value: &DocumentValue,
         schema: &serde_json::Map<String, Value>,
         path: &str,
     ) -> Result<(), String> {
@@ -386,7 +386,7 @@ impl Drawer {
     }
 
     pub(super) fn validate_numeric_bounds(
-        value: &Value,
+        value: &DocumentValue,
         schema: &serde_json::Map<String, Value>,
         path: &str,
     ) -> Result<(), String> {
@@ -409,9 +409,10 @@ impl Drawer {
         Ok(())
     }
 
-    pub(super) fn value_matches_type(value: &Value, type_name: &str) -> bool {
+    pub(super) fn value_matches_type(value: &DocumentValue, type_name: &str) -> bool {
         match type_name {
             "array" => value.is_array(),
+            "binary" => value.is_binary(),
             "boolean" => value.is_boolean(),
             "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
             "null" => value.is_null(),

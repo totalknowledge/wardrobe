@@ -1,5 +1,4 @@
-use super::StorageFormat;
-use serde_json::Value;
+use super::{DocumentValue, StorageFormat};
 use std::io::{Error, ErrorKind};
 
 pub(super) const BSON_FRAME_MAGIC: [u8; 4] = *b"WRDB";
@@ -118,10 +117,11 @@ impl BsonBinaryFormat {
 }
 
 impl StorageFormat for BsonBinaryFormat {
-    fn serialize_record(value: &Value) -> std::io::Result<Vec<u8>> {
-        let document = bson::to_document(value)
-            .map_err(|err| Error::new(ErrorKind::InvalidInput, err.to_string()))?;
-        let bson_payload = bson::to_vec(&document)
+    fn serialize_record(value: &DocumentValue) -> std::io::Result<Vec<u8>> {
+        let document = value.to_bson_document()?;
+        let mut bson_payload = Vec::new();
+        document
+            .to_writer(&mut bson_payload)
             .map_err(|err| Error::new(ErrorKind::InvalidData, err.to_string()))?;
         let frame_len = BSON_FRAME_HEADER_LEN
             .checked_add(bson_payload.len())
@@ -144,7 +144,7 @@ impl StorageFormat for BsonBinaryFormat {
         Ok(encoded)
     }
 
-    fn deserialize_record(bytes: &[u8]) -> std::io::Result<Option<Value>> {
+    fn deserialize_record(bytes: &[u8]) -> std::io::Result<Option<DocumentValue>> {
         Self::deserialize_record_with_map(bytes, None)
     }
 
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn bson_frame_roundtrip_serialize_and_deserialize() {
-        let val = json!({"a": 1});
+        let val = DocumentValue::from(json!({"a": 1}));
         let encoded = BsonBinaryFormat::serialize_record(&val).expect("serialize");
         assert!(BsonBinaryFormat::is_binary_frame(&encoded));
         let decoded = BsonBinaryFormat::deserialize_record(&encoded).expect("deserialize");
@@ -193,8 +193,9 @@ mod tests {
 
     #[test]
     fn parse_frame_invalid_version_is_error() {
-        let mut frame = BsonBinaryFormat::serialize_record(&json!({"x":1})).expect("serialize");
-        frame[4] = 0xff; // bad version
+        let mut frame = BsonBinaryFormat::serialize_record(&DocumentValue::from(json!({"x":1})))
+            .expect("serialize");
+        frame[4] = 0xff;
         let res = BsonBinaryFormat::parse_frame(&frame);
         assert!(res.is_err());
     }

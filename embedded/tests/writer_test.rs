@@ -1,6 +1,8 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
-use wardrobe_embedded::{BsonBinaryFormat, DatabaseReader, DatabaseWriter, Recycler, StorageFormat};
+use wardrobe_embedded::{
+    BsonBinaryFormat, DatabaseReader, DatabaseWriter, DocumentValue, Recycler, StorageFormat,
+};
 
 fn temp_file_path(test_name: &str) -> std::path::PathBuf {
     let nanos = SystemTime::now()
@@ -17,7 +19,7 @@ fn append_overwrite_and_tombstone_work() {
     let file_path = temp_file_path("writer_append_overwrite_tombstone");
     let mut writer = DatabaseWriter::open_drawer(&file_path).expect("writer should open");
     let first_payload =
-        BsonBinaryFormat::serialize_record(&serde_json::json!({"a": 1})).expect("serialize");
+        BsonBinaryFormat::serialize_record(&DocumentValue::from(serde_json::json!({"a": 1}))).expect("serialize");
     let slot_size = Recycler::new().calculate_aligned_size(first_payload.len());
 
     let first_offset = writer
@@ -26,7 +28,7 @@ fn append_overwrite_and_tombstone_work() {
     assert_eq!(first_offset, 0);
 
     let replacement_payload =
-        BsonBinaryFormat::serialize_record(&serde_json::json!({"a": 2})).expect("serialize");
+        BsonBinaryFormat::serialize_record(&DocumentValue::from(serde_json::json!({"a": 2}))).expect("serialize");
     writer
         .overwrite_at_offset(first_offset, &replacement_payload, 8)
         .expect("overwrite should succeed");
@@ -52,7 +54,7 @@ fn append_aligned_index_writes_data_and_reports_length() {
 
     let mut writer = writer;
     let index_payload =
-        BsonBinaryFormat::serialize_record(&serde_json::json!({"f": "_id", "k": "@x", "o": 0}))
+        BsonBinaryFormat::serialize_record(&DocumentValue::from(serde_json::json!({"f": "_id", "k": "@x", "o": 0})))
             .expect("serialize");
     let offset = writer
         .append_aligned_index(&index_payload, 16)
@@ -89,7 +91,7 @@ fn append_record_pads_to_exact_alignment_with_large_padding_span() {
     let file_path = temp_file_path("writer_append_exact_alignment");
     let mut writer = DatabaseWriter::open_drawer(&file_path).expect("writer should open");
     let payload =
-        BsonBinaryFormat::serialize_record(&serde_json::json!({"a": 1})).expect("serialize");
+        BsonBinaryFormat::serialize_record(&DocumentValue::from(serde_json::json!({"a": 1}))).expect("serialize");
 
     writer
         .append_record(&payload, 1024)
@@ -114,7 +116,7 @@ fn tombstone_padding_preserves_exact_alignment_with_large_padding_span() {
     let file_path = temp_file_path("writer_tombstone_exact_alignment");
     let mut writer = DatabaseWriter::open_drawer(&file_path).expect("writer should open");
     let payload =
-        BsonBinaryFormat::serialize_record(&serde_json::json!({"a": 1})).expect("serialize");
+        BsonBinaryFormat::serialize_record(&DocumentValue::from(serde_json::json!({"a": 1}))).expect("serialize");
 
     let offset = writer
         .append_record(&payload, 1024)

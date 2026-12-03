@@ -35,11 +35,11 @@ impl Drawer {
     }
 
     pub(super) fn reserve_legacy_compact_field_names_in_value(
-        value: &Value,
+        value: &DocumentValue,
         field_name_map: &mut BTreeMap<String, String>,
     ) {
         match value {
-            Value::Object(map) => {
+            DocumentValue::Object(map) => {
                 for (field_name, field_value) in map {
                     if Self::is_initial_compact_field_token(field_name)
                         && field_name != RESERVED_ID_FIELD_TOKEN
@@ -51,7 +51,7 @@ impl Drawer {
                     Self::reserve_legacy_compact_field_names_in_value(field_value, field_name_map);
                 }
             }
-            Value::Array(values) => {
+            DocumentValue::Array(values) => {
                 for value in values {
                     Self::reserve_legacy_compact_field_names_in_value(value, field_name_map);
                 }
@@ -112,9 +112,9 @@ impl Drawer {
         true
     }
 
-    pub(super) fn ensure_field_tokens_for_value(&mut self, value: &Value) -> bool {
+    pub(super) fn ensure_field_tokens_for_value(&mut self, value: &DocumentValue) -> bool {
         match value {
-            Value::Object(map) => {
+            DocumentValue::Object(map) => {
                 let mut changed = false;
                 for (field_name, field_value) in map {
                     changed |= self.ensure_field_token(field_name);
@@ -122,7 +122,7 @@ impl Drawer {
                 }
                 changed
             }
-            Value::Array(values) => values.iter().fold(false, |changed, value| {
+            DocumentValue::Array(values) => values.iter().fold(false, |changed, value| {
                 self.ensure_field_tokens_for_value(value) || changed
             }),
             _ => false,
@@ -131,7 +131,7 @@ impl Drawer {
 
     pub(super) fn ensure_field_tokens_for_record_write(
         &mut self,
-        record: &Value,
+        record: &DocumentValue,
     ) -> std::io::Result<()> {
         Self::ensure_reserved_id_field_mapping(&mut self.field_name_map);
         if self.ensure_field_tokens_for_value(record) {
@@ -179,16 +179,16 @@ impl Drawer {
         String::from_utf8(token).expect("field token alphabet must be valid utf-8")
     }
 
-    pub(super) fn encode_record_for_storage(&self, record: &Value) -> Value {
+    pub(super) fn encode_record_for_storage(&self, record: &DocumentValue) -> DocumentValue {
         Self::encode_value_for_storage(record, &self.field_name_map)
     }
 
     pub(super) fn encode_value_for_storage(
-        value: &Value,
+        value: &DocumentValue,
         field_name_map: &BTreeMap<String, String>,
-    ) -> Value {
+    ) -> DocumentValue {
         match value {
-            Value::Object(map) => {
+            DocumentValue::Object(map) => {
                 let encoded = map
                     .iter()
                     .map(|(field_name, field_value)| {
@@ -203,10 +203,10 @@ impl Drawer {
                             Self::encode_value_for_storage(field_value, field_name_map),
                         )
                     })
-                    .collect::<Map<String, Value>>();
-                Value::Object(encoded)
+                    .collect::<DocumentMap>();
+                DocumentValue::Object(encoded)
             }
-            Value::Array(values) => Value::Array(
+            DocumentValue::Array(values) => DocumentValue::Array(
                 values
                     .iter()
                     .map(|value| Self::encode_value_for_storage(value, field_name_map))
@@ -216,16 +216,16 @@ impl Drawer {
         }
     }
 
-    pub(super) fn decode_record_from_storage(&self, record: Value) -> Value {
+    pub(super) fn decode_record_from_storage(&self, record: DocumentValue) -> DocumentValue {
         Self::decode_value_from_storage(record, &self.field_name_map)
     }
 
     pub(super) fn decode_value_from_storage(
-        value: Value,
+        value: DocumentValue,
         field_name_map: &BTreeMap<String, String>,
-    ) -> Value {
+    ) -> DocumentValue {
         match value {
-            Value::Object(map) => {
+            DocumentValue::Object(map) => {
                 let decoded = map
                     .into_iter()
                     .map(|(stored_field_name, field_value)| {
@@ -234,10 +234,10 @@ impl Drawer {
                             Self::decode_value_from_storage(field_value, field_name_map),
                         )
                     })
-                    .collect::<Map<String, Value>>();
-                Value::Object(decoded)
+                    .collect::<DocumentMap>();
+                DocumentValue::Object(decoded)
             }
-            Value::Array(values) => Value::Array(
+            DocumentValue::Array(values) => DocumentValue::Array(
                 values
                     .into_iter()
                     .map(|value| Self::decode_value_from_storage(value, field_name_map))
@@ -273,7 +273,7 @@ impl Drawer {
         }
 
         Ok(
-            Self::secondary_index_key(&Value::String(stored_key.to_string()))
+            Self::secondary_index_key(&DocumentValue::String(stored_key.to_string()))
                 .unwrap_or_else(|| stored_key.to_string()),
         )
     }
@@ -435,6 +435,8 @@ impl Drawer {
             } else {
                 let index_entry_opt = if BsonBinaryFormat::is_binary_frame(line_content) {
                     BsonBinaryFormat::deserialize_record(line_content)?
+                        .map(|record| record.to_json_value())
+                        .transpose()?
                 } else if NativeBinaryIndexFormat::is_binary_frame(line_content) {
                     NativeBinaryIndexFormat::deserialize_index_entry(line_content, &field_name_map)?
                 } else {
@@ -620,7 +622,7 @@ impl Drawer {
             let record = self.decode_record_from_storage(record);
             let id = record
                 .get(&self.primary_key)
-                .and_then(Value::as_str)
+                .and_then(DocumentValue::as_str)
                 .ok_or_else(&invalid_index)?;
             if self.primary_memory_index.get(id) != Some(&offset) {
                 return Err(invalid_index());

@@ -1,14 +1,17 @@
 use super::*;
 
 impl Drawer {
-    pub fn upsert_record(&mut self, record: Value) -> std::io::Result<Result<(), String>> {
-        self.upsert_record_internal(record)
+    pub fn upsert_record(
+        &mut self,
+        record: impl Into<DocumentValue>,
+    ) -> std::io::Result<Result<(), String>> {
+        self.upsert_record_internal(record.into())
             .map(|result| result.map(|_| ()))
     }
 
     pub fn upsert_records_atomic(
         &mut self,
-        records: Vec<Value>,
+        records: Vec<DocumentValue>,
     ) -> std::io::Result<Result<(), String>> {
         if let Err(validation_error) = self.validate_bulk_upsert_records(&records)? {
             return Ok(Err(validation_error));
@@ -28,7 +31,7 @@ impl Drawer {
 
     pub(super) fn upsert_record_internal(
         &mut self,
-        mut record: Value,
+        mut record: DocumentValue,
     ) -> std::io::Result<Result<bool, String>> {
         let primary_key_value = match record.get(&self.primary_key).and_then(|v| v.as_str()) {
             Some(val) => val.to_string(),
@@ -53,18 +56,21 @@ impl Drawer {
                 let now = current_iso8601_timestamp();
                 if is_new_record || old_record.is_none() {
                     map.entry("created_at".to_string())
-                        .or_insert_with(|| Value::String(now.clone()));
+                        .or_insert_with(|| DocumentValue::String(now.clone()));
                     map.entry("updated_at".to_string())
-                        .or_insert_with(|| Value::String(now));
+                        .or_insert_with(|| DocumentValue::String(now));
                 } else {
                     if !map.contains_key("created_at") {
                         if let Some(created_at) = old_record.as_ref().and_then(|r| r.get("created_at")) {
                             map.insert("created_at".to_string(), created_at.clone());
                         } else {
-                            map.insert("created_at".to_string(), Value::String(now.clone()));
+                            map.insert(
+                                "created_at".to_string(),
+                                DocumentValue::String(now.clone()),
+                            );
                         }
                     }
-                    map.insert("updated_at".to_string(), Value::String(now));
+                    map.insert("updated_at".to_string(), DocumentValue::String(now));
                 }
             }
         }
@@ -94,7 +100,7 @@ impl Drawer {
                             return Ok(Err(format!(
                                 "Unique constraint violation: Field '{}' with value '{}' already exists",
                                 unique_field,
-                                unique_value.unwrap_or(&Value::Null)
+                                unique_value.unwrap_or(&DocumentValue::Null)
                             )));
                         }
                     }
@@ -166,9 +172,9 @@ impl Drawer {
     pub(super) fn update_secondary_index_for_record_change(
         &mut self,
         indexed_field: &str,
-        old_record: Option<&Value>,
+        old_record: Option<&DocumentValue>,
         old_data_offset: Option<u64>,
-        new_record: Option<&Value>,
+        new_record: Option<&DocumentValue>,
         new_data_offset: u64,
     ) -> std::io::Result<()> {
         if !self.secondary_memory_index.contains_key(indexed_field) {
@@ -232,7 +238,7 @@ impl Drawer {
 
     pub(super) fn validate_bulk_upsert_records(
         &self,
-        records: &[Value],
+        records: &[DocumentValue],
     ) -> std::io::Result<Result<(), String>> {
         let mut batch_unique_values = HashMap::new();
 
@@ -270,7 +276,7 @@ impl Drawer {
                             return Ok(Err(format!(
                                 "Unique constraint violation: Field '{}' with value '{}' already exists",
                                 unique_field,
-                                unique_value.unwrap_or(&Value::Null)
+                                unique_value.unwrap_or(&DocumentValue::Null)
                             )));
                         }
                     }

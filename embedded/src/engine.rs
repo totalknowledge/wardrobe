@@ -3,6 +3,7 @@ use crate::wrdb_lib::application_logging::{
 };
 use crate::wrdb_lib::catalog::{backup, diagnostics};
 use crate::wrdb_lib::config::WardrobeConfig;
+use crate::wrdb_lib::core::storage_format::DocumentValue;
 use crate::wrdb_lib::database::Database;
 use crate::wrdb_lib::drawer::VacuumReport;
 use crate::wrdb_lib::registry::CatalogRegistry;
@@ -66,7 +67,7 @@ pub(crate) enum PointerTarget {
 #[derive(Debug, Default)]
 pub(crate) struct OperationSelection {
     pub(crate) drawer_name: Option<String>,
-    pub(crate) query: Option<Value>,
+    pub(crate) query: Option<DocumentValue>,
     pub(crate) pointers: Vec<PointerTarget>,
 }
 
@@ -123,8 +124,8 @@ impl OperationSelection {
         Ok(())
     }
 
-    fn merge_query(&mut self, query: Value) -> Result<()> {
-        if query == Value::Null {
+    fn merge_query(&mut self, query: DocumentValue) -> Result<()> {
+        if query == DocumentValue::Null {
             return Ok(());
         }
         if self.query.is_some() {
@@ -167,7 +168,7 @@ impl OperationSelection {
 pub(crate) struct UpsertContext {
     pub(crate) drawer_name: Option<String>,
     pub(crate) pointer: Option<String>,
-    pub(crate) query: Option<Value>,
+    pub(crate) query: Option<DocumentValue>,
 }
 
 impl UpsertContext {
@@ -220,7 +221,10 @@ pub(crate) fn resolve_read_shape(
     }
 }
 
-pub(crate) fn record_pointer(record: &Value, fallback_drawer_name: Option<&str>) -> Option<String> {
+pub(crate) fn record_pointer(
+    record: &DocumentValue,
+    fallback_drawer_name: Option<&str>,
+) -> Option<String> {
     let record_id = record.get("_id")?.as_str()?;
     if let Ok((drawer_name, record_key)) = crate::wrdb_lib::pointer::parse_pointer(record_id) {
         return Some(crate::wrdb_lib::pointer::format_pointer(
@@ -232,24 +236,26 @@ pub(crate) fn record_pointer(record: &Value, fallback_drawer_name: Option<&str>)
         .map(|drawer_name| crate::wrdb_lib::pointer::format_pointer(drawer_name, record_id))
 }
 
-fn structural_inventory_records(inventories: Vec<StorageInventory>) -> Result<Vec<Value>> {
+fn structural_inventory_records(inventories: Vec<StorageInventory>) -> Result<Vec<DocumentValue>> {
     inventories
         .into_iter()
         .map(|inventory| {
-            serde_json::to_value(inventory).map_err(|error| {
-                Error::new(
-                    ErrorKind::InvalidData,
-                    format!("failed to serialize storage inventory: {error}"),
-                )
-            })
+            serde_json::to_value(inventory)
+                .map(DocumentValue::from)
+                .map_err(|error| {
+                    Error::new(
+                        ErrorKind::InvalidData,
+                        format!("failed to serialize storage inventory: {error}"),
+                    )
+                })
         })
         .collect()
 }
 
-fn structural_name_records(names: Vec<String>) -> Vec<Value> {
+fn structural_name_records(names: Vec<String>) -> Vec<DocumentValue> {
     names
         .into_iter()
-        .map(|name| serde_json::json!({ "name": name }))
+        .map(|name| DocumentValue::from(serde_json::json!({ "name": name })))
         .collect()
 }
 
@@ -308,10 +314,10 @@ fn merge_drawer_name(target: &mut Option<String>, drawer_name: impl Into<String>
 }
 
 pub(crate) fn upsert_record_target(
-    mut payload: Value,
+    mut payload: DocumentValue,
     context: &UpsertContext,
-) -> Result<(String, Value)> {
-    let Value::Object(ref mut fields) = payload else {
+) -> Result<(String, DocumentValue)> {
+    let DocumentValue::Object(ref mut fields) = payload else {
         return Err(Error::new(
             ErrorKind::InvalidInput,
             "upsert payload entries must be JSON objects",
@@ -325,10 +331,10 @@ pub(crate) fn upsert_record_target(
         merge_drawer_name(&mut drawer_name, pointer_drawer)?;
         fields
             .entry("_id".to_string())
-            .or_insert(Value::String(pointer_key));
+            .or_insert(DocumentValue::String(pointer_key));
     }
 
-    if let Some(Value::String(record_id)) = fields.get("_id").cloned() {
+    if let Some(DocumentValue::String(record_id)) = fields.get("_id").cloned() {
         if record_id.starts_with('@') && !record_id.contains(':') {
             merge_drawer_name(&mut drawer_name, record_id.trim_start_matches('@'))?;
             fields.remove("_id");
@@ -351,16 +357,16 @@ pub(crate) fn upsert_record_target(
 }
 
 pub(crate) fn merge_payload_into_record(
-    existing_record: &mut Value,
-    payload: &Value,
+    existing_record: &mut DocumentValue,
+    payload: &DocumentValue,
 ) -> Result<()> {
-    let Value::Object(existing_fields) = existing_record else {
+    let DocumentValue::Object(existing_fields) = existing_record else {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "matched upsert record was not a JSON object",
         ));
     };
-    let Value::Object(payload_fields) = payload else {
+    let DocumentValue::Object(payload_fields) = payload else {
         return Err(Error::new(
             ErrorKind::InvalidInput,
             "query upsert payload must be a JSON object",
@@ -655,7 +661,7 @@ impl WardrobeEngine {
 
     pub fn upsert<P, F, O>(&self, payload: P, filter: F, options: O) -> Result<UpsertResult>
     where
-        P: Into<Value>,
+        P: Into<DocumentValue>,
         F: Into<OperationFilter>,
         O: Into<OperationOptions>,
     {
@@ -861,7 +867,7 @@ impl WardrobeEngine {
 
     fn upsert_normalized_payload(
         &self,
-        payload: Value,
+        payload: DocumentValue,
         context: UpsertContext,
         options: &OperationOptions,
     ) -> Result<Vec<String>> {
@@ -870,7 +876,7 @@ impl WardrobeEngine {
         }
 
         match payload {
-            Value::Array(records) => {
+            DocumentValue::Array(records) => {
                 if context.pointer.is_none() && context.query.is_none() {
                     if let Some(drawer_name) = context.drawer_name() {
                         return Self::bulk_upsert_in_database(
@@ -882,7 +888,7 @@ impl WardrobeEngine {
                         );
                     }
                 }
-                let mut grouped_records: HashMap<String, Vec<Value>> = HashMap::new();
+                let mut grouped_records: HashMap<String, Vec<DocumentValue>> = HashMap::new();
                 for record in records {
                     let (drawer_name, record) = upsert_record_target(record, &context)?;
                     grouped_records.entry(drawer_name).or_default().push(record);
@@ -914,7 +920,7 @@ impl WardrobeEngine {
 
     fn upsert_by_query_context(
         &self,
-        payload: Value,
+        payload: DocumentValue,
         context: UpsertContext,
         options: &OperationOptions,
     ) -> Result<Vec<String>> {
@@ -1053,7 +1059,7 @@ impl WardrobeEngine {
     pub(crate) fn read_structural_records(
         &self,
         selection: &OperationSelection,
-    ) -> Result<Option<Vec<Value>>> {
+    ) -> Result<Option<Vec<DocumentValue>>> {
         if !selection.pointers.is_empty() || selection.query.is_some() {
             return Ok(None);
         }
@@ -1631,7 +1637,7 @@ mod tests {
         .expect("selection should merge");
 
         assert_eq!(selection.required_drawer("read").unwrap(), "gem");
-        assert_eq!(selection.query, Some(json!({"power": 42})));
+        assert_eq!(selection.query, Some(DocumentValue::from(json!({"power": 42}))));
         assert_eq!(
             selection.resolved_pointers().unwrap(),
             vec!["@gem:ruby".to_string()]
@@ -1647,8 +1653,8 @@ mod tests {
         );
 
         let empty_query =
-            OperationSelection::from_filter(OperationFilter::Query(json!({}))).unwrap();
-        assert_eq!(empty_query.query, Some(json!({})));
+            OperationSelection::from_filter(OperationFilter::Query(json!({}).into())).unwrap();
+        assert_eq!(empty_query.query, Some(DocumentValue::from(json!({}))));
         let empty_query =
             OperationSelection::from_filter(OperationFilter::query(json!({}))).unwrap();
         assert!(empty_query.query.is_none());
@@ -1694,7 +1700,7 @@ mod tests {
         ]))
         .expect("context should build");
         assert_eq!(context.drawer_name(), Some("gem"));
-        assert_eq!(context.query, Some(json!({"power": 42})));
+        assert_eq!(context.query, Some(DocumentValue::from(json!({"power": 42}))));
 
         assert!(
             UpsertContext::from_filter(OperationFilter::many(vec![
@@ -1706,8 +1712,9 @@ mod tests {
 
         let pointer_context =
             UpsertContext::from_filter(OperationFilter::pointer("@gem:ruby")).unwrap();
-        let (drawer, payload) = upsert_record_target(json!({"power": 42}), &pointer_context)
-            .expect("pointer target should inject id");
+        let (drawer, payload) =
+            upsert_record_target(json!({"power": 42}).into(), &pointer_context)
+                .expect("pointer target should inject id");
         assert_eq!(drawer, "gem");
         assert_eq!(payload["_id"], "ruby");
 
@@ -1717,22 +1724,23 @@ mod tests {
             pointer: None,
             query: None,
         };
-        let (drawer, payload) = upsert_record_target(json!({"_id": "@tool"}), &no_filter_context)
-            .expect("drawer-only id should provide drawer");
+        let (drawer, payload) =
+            upsert_record_target(json!({"_id": "@tool"}).into(), &no_filter_context)
+                .expect("drawer-only id should provide drawer");
         assert_eq!(drawer, "tool");
         assert!(payload.get("_id").is_none());
-        assert!(upsert_record_target(json!({"_id": "@tool"}), &drawer_context).is_err());
+        assert!(upsert_record_target(json!({"_id": "@tool"}).into(), &drawer_context).is_err());
 
         let (drawer, payload) =
-            upsert_record_target(json!({"_id": "@tool:hammer"}), &no_filter_context)
+            upsert_record_target(json!({"_id": "@tool:hammer"}).into(), &no_filter_context)
                 .expect("full pointer id should provide drawer");
         assert_eq!(drawer, "tool");
         assert_eq!(payload["_id"], "@tool:hammer");
 
-        assert!(upsert_record_target(json!(["not", "object"]), &drawer_context).is_err());
+        assert!(upsert_record_target(json!(["not", "object"]).into(), &drawer_context).is_err());
         assert!(
             upsert_record_target(
-                json!({"_id": "@tool:hammer"}),
+                json!({"_id": "@tool:hammer"}).into(),
                 &UpsertContext {
                     drawer_name: Some("gem".to_string()),
                     pointer: None,
@@ -1743,7 +1751,7 @@ mod tests {
         );
         assert!(
             upsert_record_target(
-                json!({"power": 42}),
+                json!({"power": 42}).into(),
                 &UpsertContext {
                     drawer_name: None,
                     pointer: None,
@@ -1794,21 +1802,36 @@ mod tests {
         ));
 
         assert_eq!(
-            record_pointer(&json!({"_id": "@gem:lnk_ruby"}), None),
+            record_pointer(&DocumentValue::from(json!({"_id": "@gem:lnk_ruby"})), None),
             Some("@gem:ruby".to_string())
         );
         assert_eq!(
-            record_pointer(&json!({"_id": "ruby"}), Some("gem")),
+            record_pointer(&DocumentValue::from(json!({"_id": "ruby"})), Some("gem")),
             Some("@gem:ruby".to_string())
         );
-        assert_eq!(record_pointer(&json!({"name": "ruby"}), Some("gem")), None);
-        assert_eq!(record_pointer(&json!({"_id": 7}), Some("gem")), None);
+        assert_eq!(
+            record_pointer(&DocumentValue::from(json!({"name": "ruby"})), Some("gem")),
+            None
+        );
+        assert_eq!(
+            record_pointer(&DocumentValue::from(json!({"_id": 7})), Some("gem")),
+            None
+        );
 
-        let mut existing = json!({"_id": "ruby", "power": 1, "keep": true});
-        merge_payload_into_record(&mut existing, &json!({"_id": "ignored", "power": 99}))
-            .expect("merge should succeed");
+        let mut existing = DocumentValue::from(json!({"_id": "ruby", "power": 1, "keep": true}));
+        merge_payload_into_record(
+            &mut existing,
+            &DocumentValue::from(json!({"_id": "ignored", "power": 99})),
+        )
+        .expect("merge should succeed");
         assert_eq!(existing, json!({"_id": "ruby", "power": 99, "keep": true}));
-        assert!(merge_payload_into_record(&mut json!(null), &json!({})).is_err());
-        assert!(merge_payload_into_record(&mut existing, &json!(null)).is_err());
+        assert!(
+            merge_payload_into_record(
+                &mut DocumentValue::Null,
+                &DocumentValue::from(json!({})),
+            )
+            .is_err()
+        );
+        assert!(merge_payload_into_record(&mut existing, &DocumentValue::Null).is_err());
     }
 }
