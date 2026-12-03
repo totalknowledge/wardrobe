@@ -1,6 +1,8 @@
 import json
 import socket
+import ssl
 import struct
+from pathlib import Path
 
 PROTOCOL_MAGIC = b"WD"
 OPCODE_COMMAND = 0x01
@@ -9,34 +11,92 @@ OPCODE_ERROR = 0x03
 DEFAULT_NETWORK_PORT = 24842
 
 
-def open_socket(connection_string, timeout=None):
-    if connection_string.startswith("wardrobe+unix://"):
-        socket_path = connection_string[len("wardrobe+unix://") :]
-        return open_unix_socket(socket_path, timeout)
+def connection_target(connection_string):
+    target = connection_string.strip()
+    if not target:
+        raise ValueError("Wardrobe connection string cannot be empty")
 
-    if connection_string.startswith("wardrobe://unix/"):
-        socket_path = connection_string[len("wardrobe://unix/") :]
-        return open_unix_socket(socket_path, timeout)
+    for prefix in ("wardrobe://local/", "wardrobe+file://", "file://"):
+        if target.startswith(prefix):
+            if len(target) == len(prefix):
+                raise ValueError("Local Wardrobe connection URI requires a file-system path")
+            return "local", target
 
-    if connection_string.startswith("wardrobe://"):
-        authority = connection_string[len("wardrobe://") :].rstrip("/")
-        if not authority:
-            raise ValueError("Network Wardrobe connection URI requires a host")
-        if "/" in authority:
-            raise ValueError("Network Wardrobe connection URI should not contain a path")
-        if ":" in authority:
-            host, port = authority.rsplit(":", 1)
-            return socket.create_connection((host, int(port)), timeout=timeout)
-        return socket.create_connection((authority, DEFAULT_NETWORK_PORT), timeout=timeout)
+    for prefix in ("wardrobe+unix://", "wardrobe://unix/"):
+        if target.startswith(prefix):
+            path = target[len(prefix) :]
+            if not path:
+                raise ValueError("Unix socket Wardrobe connection URI requires a socket path")
+            return "unix", path
 
-    raise ValueError(f"Unsupported network connection string: {connection_string}")
+    if target.startswith("wardrobe://"):
+        authority = target[len("wardrobe://") :].strip("/")
+        host, separator, port = authority.rpartition(":")
+        if not separator:
+            host, port = authority, str(DEFAULT_NETWORK_PORT)
+        if not host or "/" in authority or not port.isascii() or not port.isdecimal():
+            raise ValueError(f"Invalid Wardrobe network target: {target}")
+        port_number = int(port)
+        if port_number > 65535:
+            raise ValueError(f"Invalid Wardrobe network port: {port}")
+        return "tcp", (host.removeprefix("[").removesuffix("]"), port_number)
+
+    if "://" in target:
+        raise ValueError(f"Unsupported Wardrobe connection scheme: {target}")
+    return "local", target
+
+
+def read_profile(profile):
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        import tomli as tomllib
+
+    profile = Path(profile)
+    with profile.open("rb") as file:
+        config = tomllib.load(file)
+    return {
+        "ca_cert": profile.parent / config["ca_cert"],
+        "client_cert": profile.parent / config["client_cert"],
+        "client_key": profile.parent / config["client_key"],
+        "server_name": config["server_name"],
+    }
+
+
+def open_socket(connection_string, timeout=None, *, tls=None):
+    kind, target = connection_target(connection_string)
+    return connect(kind, target, timeout, tls)
+
+
+def connect(kind, target, timeout, tls):
+    if tls is not None and kind != "tcp":
+        raise ValueError("Certificate profiles apply only to TCP Wardrobe connections")
+    if kind == "unix":
+        return open_unix_socket(target, timeout)
+    if kind != "tcp":
+        raise ValueError(f"Unsupported network connection string: {target}")
+    if tls is None:
+        return socket.create_connection(target, timeout=timeout)
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cafile=tls["ca_cert"])
+    context.load_cert_chain(tls["client_cert"], tls["client_key"])
+    sock = socket.create_connection(target, timeout=timeout)
+    try:
+        return context.wrap_socket(sock, server_hostname=tls.get("server_name", target[0]))
+    except BaseException:
+        sock.close()
+        raise
 
 
 def open_unix_socket(socket_path, timeout):
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    if timeout is not None:
+    try:
         sock.settimeout(timeout)
-    sock.connect(socket_path)
+        sock.connect(socket_path)
+    except BaseException:
+        sock.close()
+        raise
     return sock
 
 
@@ -67,10 +127,15 @@ def read_exact(sock, length):
 
 
 def execute(sock, command):
-    write_frame(sock, OPCODE_COMMAND, json.dumps(command, separators=(",", ":")))
-    opcode, payload = read_frame(sock)
-    if opcode == OPCODE_RESULT:
-        return json.loads(payload)
-    if opcode == OPCODE_ERROR:
-        raise RuntimeError(payload)
-    raise ValueError(f"Wardrobe server returned unexpected opcode: {opcode}")
+    request = json.dumps(command, separators=(",", ":"))
+    try:
+        write_frame(sock, OPCODE_COMMAND, request)
+        opcode, payload = read_frame(sock)
+        if opcode == OPCODE_RESULT:
+            return json.loads(payload)
+        if opcode == OPCODE_ERROR:
+            raise RuntimeError(payload)
+        raise ValueError(f"Wardrobe server returned unexpected opcode: {opcode}")
+    except (OSError, ValueError):
+        sock.close()
+        raise

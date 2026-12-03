@@ -12,8 +12,37 @@ pub struct WardrobeClient {
 
 impl WardrobeClient {
     pub fn open(connection_string: impl AsRef<str>) -> Result<Self> {
-        let target = ConnectionTarget::parse(connection_string.as_ref())?;
-        let driver = ClientDriver::open(&target)?;
+        Self::open_with_mode(connection_string, AccessMode::default())
+    }
+
+    pub fn open_with_mode(
+        connection_string: impl AsRef<str>,
+        access_mode: AccessMode,
+    ) -> Result<Self> {
+        Self::open_target(
+            ConnectionTarget::parse(connection_string.as_ref())?,
+            access_mode,
+            None,
+        )
+    }
+
+    pub fn open_target(
+        target: ConnectionTarget,
+        access_mode: AccessMode,
+        tls: Option<(&ClientTlsConfig, &str)>,
+    ) -> Result<Self> {
+        if access_mode == AccessMode::ReadOnly {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "remote ReadOnly access is not supported",
+            ));
+        }
+        let driver = match tls {
+            Some((config, server_name)) => {
+                ClientDriver::open_with_server_name(&target, Some(config), Some(server_name))?
+            }
+            None => ClientDriver::open(&target)?,
+        };
         Ok(Self { target, driver })
     }
 
@@ -27,12 +56,26 @@ impl WardrobeClient {
         connection_string: impl AsRef<str>,
         profile: impl AsRef<Path>,
     ) -> Result<Self> {
-        Self::open_with_tls(connection_string, ClientTlsConfig::from_profile(profile)?)
+        let target = ConnectionTarget::parse(connection_string.as_ref())?;
+        let (tls, server_name) = ClientTlsConfig::load_profile(profile.as_ref())?;
+        let driver =
+            ClientDriver::open_with_server_name(&target, Some(&tls), server_name.as_deref())?;
+        Ok(Self { target, driver })
     }
 
     pub fn connection_target(&self) -> &ConnectionTarget {
         &self.target
     }
+
+    pub fn access_mode(&self) -> AccessMode {
+        AccessMode::ReadWrite
+    }
+
+    pub fn execute_command(&self, command: Value) -> Result<Value> {
+        self.driver.execute_transport(command)
+    }
+
+    pub fn close(self) {}
 
     pub fn driver_kind(&self) -> DriverKind {
         self.target.driver_kind()

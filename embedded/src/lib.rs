@@ -1,5 +1,8 @@
 #![deny(unsafe_code)]
 
+use std::io::{Error, ErrorKind, Result};
+use std::path::Path;
+
 pub use crate as wardrobe_embedded;
 pub use wardrobe_client::{
     AccessMode, AccessModeError, CommandAccess, ConnectionTarget, DEFAULT_NETWORK_PORT, DriverKind,
@@ -49,3 +52,94 @@ pub use wrdb_lib::wal::{
     DurabilityPolicy, RecoveryRequiredError, WAL_FILE_NAME, WalEntry, WalJournal, WalOperation,
     WalVerification,
 };
+
+pub struct WardrobeClient {
+    backend: ClientBackend,
+}
+
+enum ClientBackend {
+    Local(Box<WardrobeEngine>),
+    Remote(Box<wardrobe_client::WardrobeClient>),
+}
+
+impl WardrobeClient {
+    pub fn open(target: impl AsRef<str>) -> Result<Self> {
+        Self::open_with_mode(target, AccessMode::default())
+    }
+
+    pub fn open_with_mode(target: impl AsRef<str>, access_mode: AccessMode) -> Result<Self> {
+        Self::open_with_options(target, access_mode, None)
+    }
+
+    pub fn open_with_tls(target: impl AsRef<str>, tls: ClientTlsConfig) -> Result<Self> {
+        Self::open_with_options(target, AccessMode::default(), Some(tls))
+    }
+
+    pub fn open_with_profile(target: impl AsRef<str>, profile: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with_tls(target, ClientTlsConfig::from_profile(profile)?)
+    }
+
+    pub fn open_with_options(
+        target: impl AsRef<str>,
+        access_mode: AccessMode,
+        tls: Option<ClientTlsConfig>,
+    ) -> Result<Self> {
+        let backend = match ConnectionTarget::parse(target.as_ref())? {
+            ConnectionTarget::EmbeddedPath(path) => {
+                if tls.is_some() {
+                    return Err(Error::new(
+                        ErrorKind::InvalidInput,
+                        "certificate profiles apply only to TCP Wardrobe connections",
+                    ));
+                }
+                ClientBackend::Local(Box::new(
+                    WardrobeEngine::builder()
+                        .directory(path)
+                        .access_mode(access_mode)
+                        .open()?,
+                ))
+            }
+            target => {
+                let remote = match tls {
+                    Some(tls) => {
+                        let config = wardrobe_client::ClientTlsConfig::new(
+                            tls.ca_cert,
+                            tls.client_cert,
+                            tls.client_key,
+                        );
+                        wardrobe_client::WardrobeClient::open_target(
+                            target,
+                            access_mode,
+                            Some((&config, &tls.server_name)),
+                        )?
+                    }
+                    None => {
+                        wardrobe_client::WardrobeClient::open_target(target, access_mode, None)?
+                    }
+                };
+                ClientBackend::Remote(Box::new(remote))
+            }
+        };
+        Ok(Self { backend })
+    }
+
+    pub fn access_mode(&self) -> AccessMode {
+        match &self.backend {
+            ClientBackend::Local(engine) => engine.access_mode(),
+            ClientBackend::Remote(client) => client.access_mode(),
+        }
+    }
+
+    pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
+        match &self.backend {
+            ClientBackend::Local(engine) => engine.execute_command(command),
+            ClientBackend::Remote(client) => {
+                let result = client.execute_command(serde_json::to_value(command)?)?;
+                serde_json::from_value(result)
+                    .map_err(|error| Error::new(ErrorKind::InvalidData, error))
+            }
+        }
+    }
+
+    pub fn close(self) {}
+}

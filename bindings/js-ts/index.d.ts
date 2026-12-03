@@ -25,7 +25,7 @@ export type WardrobeOperation =
   | 'delete'
   | 'inspect'
   | 'count'
-  | 'clean'
+  | 'compact'
   | 'create'
   | 'alter'
   | 'drop'

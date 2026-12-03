@@ -2,61 +2,27 @@
 
 Current binding version: `0.26.725`.
 
-Wardrobe provides separate network and embedded packages where the host ecosystem benefits from keeping native storage artifacts out of server-only applications.
+Wardrobe clients open a local storage root or a remote connection based on the connection target. One open client can execute multiple commands and retain its engine or socket until close.
 
-| Ecosystem | Network/server package | Embedded package |
+| Ecosystem | Client entry point | Local storage dependency |
 |---|---|---|
-| JavaScript/TypeScript | `@wardrobe/client` | `@wardrobe/embedded` |
-| Python | `wardrobe-client` | `wardrobe-embedded` |
-| C ABI | `wardrobe-c` | `wardrobe-c` |
+| Rust | `wardrobe_embedded::WardrobeClient` | Included in the crate |
+| JavaScript/TypeScript | `WardrobeClient` from `@wardrobe/client` | Install `@wardrobe/embedded` |
+| Python | `wardrobe_client.WardrobeClient` | Install `wardrobe-embedded` |
+| C | `wardrobe_cabi_open` from `wardrobe-c` | Included in the library |
 
-Rust applications use `WardrobeClient` from `wardrobe-client` for TCP or Unix-socket connections and `WardrobeEngine` from `wardrobe-embedded` for direct filesystem access.
+Rust server-only applications can still use the standalone `wardrobe-client` crate. The JavaScript and Python clients load the native binding when opening a local target. Their remote TCP, mutual TLS, and Unix socket paths use the host language's socket APIs.
 
-## Network Driver Mode
+Local clients accept direct paths, `wardrobe://local/path/to/data`, `wardrobe+file://path/to/data`, or `file://path/to/data`. Remote clients accept `wardrobe://host:port` with default port 24842 and `wardrobe+unix:///path/to/socket` where supported. Access defaults to `ReadWrite`. Local `ReadOnly` applies throughout the client's lifetime. Remote `ReadOnly` is currently unsupported and the client rejects it at open.
 
-Network mode is selected by TCP or Unix socket connection strings:
-
-```text
-wardrobe://localhost:24842
-wardrobe://localhost
-wardrobe+unix:///tmp/wardrobe.sock
-```
-
-Network packages:
-
-- Use the host language's ordinary socket APIs.
-- Avoid loading embedded native storage artifacts.
-- Expose the canonical command surface.
-- Serialize requests through Wardrobe `ProtocolFrame` envelopes carrying `Command` and `CommandResult` payloads.
-
-The Rust `ConnectionTarget` API classifies filesystem, TCP, and Unix-socket targets. `wardrobe-client` rejects filesystem targets instead of loading or duplicating the native embedded engine.
-
-## Embedded Driver Mode
-
-Embedded mode is selected by direct paths and file-oriented URIs:
-
-```text
-./data
-wardrobe://local/path/to/data
-wardrobe+file://path/to/data
-file://path/to/data
-```
-
-Embedded mode loads the native storage engine artifact and executes directly in the caller's process.
-
-Embedded packages carry platform-specific native artifacts built from `wardrobe-embedded`, such as Node-API libraries and Python extensions. They execute commands in the caller's process and do not start or connect to a local Wardrobe server.
-
-Embedded mode is a good fit for:
-
-- Desktop apps.
-- Local automation.
-- Long-running services that need no external database daemon.
-- Electron and Tauri applications.
-- Test suites that need disposable local storage.
+- [Rust lifecycle](../API.md#client-lifecycle)
+- [C declarations and ownership](c/README.md)
+- [Python lifecycle](python/wardrobe-client/README.md)
+- [JavaScript and TypeScript lifecycle](js-ts/client/README.md)
 
 ## Shared Contract
 
-All bindings use the shared serialized `Command` and `CommandResult` model. Rust uses `AlterRequest::relationship`, JavaScript and TypeScript use `relationshipRequest`, Python uses `relationship_request`, and C uses `wardrobe_cabi_relationship_command` to construct the same relationship declaration. Database, schema, and drawer status requests return raw arrays directly; result payloads are not wrapped in `Databases`, `Schemas`, or `Drawers` objects.
+All bindings use the shared serialized `Command` and `CommandResult` model. Rust uses `AlterRequest::relationship`, JavaScript and TypeScript use `relationshipRequest`, Python uses `relationship_request`, and C uses `wardrobe_cabi_relationship_command` to construct the same relationship declaration. Database, schema, and drawer status requests return their arrays directly. JavaScript and TypeScript convenience methods unwrap read results. Python convenience methods preserve the read payload variant. The serialized command interface returns the canonical result envelope in each binding.
 
 Objects and array elements without `_id` remain inline values in the parent record. An `_id`-only object is a strict reference; an object with `_id` and additional fields cascade-upserts its target. Each mixed-array element is classified independently, and non-hydrated reads preserve stored reference pointers.
 
@@ -64,12 +30,7 @@ Objects and array elements without `_id` remain inline values in the parent reco
 
 The C ABI binding lives under `bindings/c` and exposes a narrow native surface for C and C-compatible consumers.
 
-The binding keeps the same high-level deployment split as the rest of the binding strategy:
-
-- embedded/local targets through direct filesystem paths
-- network targets through Wardrobe URI connection strings
-
-The C ABI remains a single native package. Its current exports cover version reporting, database status counts, relationship command construction, serialized command execution, path duplication, and string release.
+The persistent handle accepts local and remote targets through the same open, execute, and close functions. Legacy stateless exports remain available.
 
 ## JavaScript/TypeScript Binding
 
@@ -77,9 +38,9 @@ The JavaScript/TypeScript publish-readiness package lives under `bindings/js-ts`
 
 These packages are prepared for validation, not publication. Use `npm publish --dry-run` from each package root to inspect package contents without uploading to npm.
 
-The binding exposes separate packages for server and embedded access:
+The binding provides a client package and a native local dependency:
 
-- server package: `@wardrobe/client`
+- client package: `@wardrobe/client`
 - embedded package: `@wardrobe/embedded`
 - Rust validation crate: `wardrobe-js-ts`
 - package roots: `bindings/js-ts/client` and `bindings/js-ts/embedded`

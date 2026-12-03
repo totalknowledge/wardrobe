@@ -8,6 +8,7 @@ version = "0.26.725"
 description = "Native embedded Python bindings for Wardrobe."
 readme = "README.md"
 requires-python = ">=3.10"
+dependencies = ["wardrobe-client==0.26.725"]
 license = "MIT"
 authors = [{ name = "Wardrobe Maintainers" }]
 keywords = ["wardrobe", "database", "embedded", "bindings"]

@@ -2,7 +2,7 @@
 
 MIT-licensed native Python bindings for embedded Wardrobe storage. Current version: `0.26.725`; Python 3.10 or newer is required.
 
-This package builds a Python extension with PyO3 and calls `wardrobe-embedded` directly. It does not use the C ABI.
+This package provides the PyO3 storage binding for local targets opened with `wardrobe_client.WardrobeClient`. The existing `WardrobeEmbedded.open(target, access_mode=...)` entry point also supports persistent local access and context managers.
 
 ## Usage
 
@@ -36,6 +36,10 @@ engine.upsert(
 engine.upsert({"_id": "book-01", "title": "The Lantern Index"}, "book")
 records = engine.read("book")
 databases = root.status("Databases")
+engine.close()
+root.close()
 ```
 
 Database, schema, and drawer status requests return lists directly.
+
+See the [Python client lifecycle](../wardrobe-client/README.md) for context managers and certificate-authenticated connections.

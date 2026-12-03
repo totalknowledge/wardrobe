@@ -1,6 +1,6 @@
 # @wardrobe/client
 
-MIT-licensed JavaScript and TypeScript client for Wardrobe servers over TCP or Unix sockets. Current version: `0.26.725`; Node.js 24 or newer is required.
+MIT-licensed JavaScript and TypeScript client for Wardrobe local storage and remote TCP or Unix socket connections. Current version: `0.26.725`; Node.js 24 or newer is required.
 
 ```js
 const { WardrobeClient, relationshipRequest } = require('@wardrobe/client');
@@ -32,4 +32,27 @@ Use `WardrobeClient.openWithProfile` for managed or external mutual-TLS TCP conn
 
 Database, schema, and drawer status requests return arrays directly.
 
-This package contains no embedded storage engine. Use `@wardrobe/embedded` when the process should own local Wardrobe files directly.
+Install `@wardrobe/embedded` alongside this package for local access. Server-only applications can install this package on its own.
+
+```js
+async function inventory(target, options) {
+  const client = await WardrobeClient.open(target, options);
+  try {
+    const [databases, storage] = await Promise.all([
+      client.status('Databases'),
+      client.status('Storage')
+    ]);
+    console.log({ databases, storage });
+  } finally {
+    await client.close();
+  }
+}
+
+await inventory('./wardrobe');
+await inventory('file://./wardrobe', { accessMode: 'read_only' });
+await inventory('wardrobe://127.0.0.1:24842', { profile: './profiles/admin/profile.toml' });
+```
+
+`open` and command failures reject their promises. Handle errors with `try/catch` or a rejection handler. A client runs commands in submission order. Close releases the connection or engine after queued commands finish and rejects subsequent commands.
+
+The default access mode is `read_write`. Remote `read_only` opens are rejected. `compact(request)` uses the canonical operation name. The existing `clean(request)` method remains available for callers that already use it.

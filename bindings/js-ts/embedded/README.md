@@ -28,8 +28,11 @@ await wardrobe.upsert({ _id: 'book-01', title: 'The Lantern Index' }, 'book');
 const records = await wardrobe.read('book');
 const databases = await root.status('Databases');
 console.log({ databases, records });
+await client.close();
 ```
 
 Database, schema, and drawer status requests return arrays directly.
 
-The embedded package loads the local Node-API library and does not connect to a local Wardrobe server.
+A local client opens the storage files in the caller's process through the Node-API library.
+
+The package installs `@wardrobe/client` and retains the `WardrobeClient` export used by existing local applications. The [client lifecycle examples](../client/README.md) cover local access modes, close, and remote connections.

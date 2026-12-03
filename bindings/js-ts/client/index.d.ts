@@ -1,3 +1,24 @@
+export type WardrobeConnectionTarget =
+  | {
+      readonly kind: 'embedded';
+      readonly path: string;
+      readonly requiresEmbeddedEngine: true;
+      readonly usesSocketTransport: false;
+    }
+  | {
+      readonly kind: 'network';
+      readonly host: string;
+      readonly port: number;
+      readonly requiresEmbeddedEngine: false;
+      readonly usesSocketTransport: true;
+    }
+  | {
+      readonly kind: 'unix-socket';
+      readonly path: string;
+      readonly requiresEmbeddedEngine: false;
+      readonly usesSocketTransport: true;
+    };
+
 export interface OperationOptions {
   multi?: boolean;
   atomic?: boolean;
@@ -31,11 +52,22 @@ export interface PaginatedReadResult {
   pagination: PaginationMetadata;
 }
 
+export type AccessMode = 'read_only' | 'read_write';
+
+export type ClientOptions = { accessMode?: AccessMode } & (
+  | { tls?: ClientTlsConfig; profile?: never }
+  | { profile?: string; tls?: never }
+);
+
 export interface ClientTlsConfig {
   caCert: string;
   clientCert: string;
   clientKey: string;
   serverName: string;
+}
+
+export interface CompactRequest {
+  Drawer: { drawer_name: string; mode: 'Vacuum' | 'Migrate' };
 }
 
 export type OperationFilter =
@@ -77,6 +109,8 @@ export interface RelationshipRequest {
   };
 }
 
+export declare const DEFAULT_NETWORK_PORT: 24842;
+export declare function classifyConnectionTarget(connectionString: string): WardrobeConnectionTarget;
 export declare const PACKAGE_NAME: '@wardrobe/client';
 export declare const PACKAGE_VERSION: '0.26.725';
 export declare function relationshipRequest(
@@ -86,7 +120,7 @@ export declare function relationshipRequest(
 ): RelationshipRequest;
 
 export class WardrobeClient {
-  static open(connectionString: string): Promise<WardrobeClient>;
+  static open(connectionString: string, options?: ClientOptions): Promise<WardrobeClient>;
   static openWithProfile(
     connectionString: string,
     profilePath: string
@@ -96,11 +130,13 @@ export class WardrobeClient {
     tls: ClientTlsConfig
   ): Promise<WardrobeClient>;
   close(): Promise<void>;
+  execute(command: object): Promise<unknown>;
   upsert(payload: any, filter?: OperationFilter, options?: OperationOptions): Promise<any>;
   read(filter?: OperationFilter, options?: OperationOptions): Promise<any>;
   delete(filter?: OperationFilter, options?: OperationOptions): Promise<any>;
   inspect(filter?: OperationFilter, options?: OperationOptions): Promise<any>;
   count(filter?: OperationFilter, options?: OperationOptions): Promise<number>;
+  compact(request: CompactRequest): Promise<unknown>;
   clean(request?: any): Promise<any>;
   create(request: any): Promise<any>;
   alter(request: any): Promise<any>;

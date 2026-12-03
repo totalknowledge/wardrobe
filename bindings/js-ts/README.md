@@ -28,19 +28,10 @@ npm publish --dry-run ./bindings/js-ts/embedded
 
 The dry run verifies npm package contents without uploading anything to the registry.
 
-## Current Surface
+## Client Lifecycle
 
-Both packages expose `WardrobeClient` with `upsert`, `read`, `delete`, `inspect`, `count`, `clean`, `create`, `alter`, `drop`, `backup`, `restore`, `grant`, `revoke`, and `status`, plus `relationshipRequest` for constructing the canonical relationship declaration. `@wardrobe/client` connects to a running server, while `@wardrobe/embedded` opens local storage through the native binding without starting a server.
+Use `WardrobeClient.open(target, options)` from `@wardrobe/client` for local and remote access. Install `@wardrobe/embedded` for local targets. That package also retains its existing `WardrobeClient` export. Node and TypeScript share the [lifecycle and command API](client/README.md).
 
-Nested objects and array elements without `_id` are stored inline. An `_id`-only object is a strict reference, while an object with `_id` and additional fields cascade-upserts its target. Mixed arrays classify each element independently; use `{ hydrate: false }` in read options to retain stored pointer strings.
+Database, schema, and drawer status calls return `StorageInventory[]`, `string[]`, and `StorageInventory[]` directly. Pass `{ hydrate: false }` in read options to retain stored pointer strings.
 
-Database, schema, and drawer status calls return `StorageInventory[]`, `string[]`, and `StorageInventory[]` directly. The TypeScript declarations include overloads for those request shapes.
-
-Connection targets follow the Rust routing syntax, split by package:
-
-- `@wardrobe/embedded`: `./data`, `wardrobe://local/path/to/data`, `wardrobe+file://path/to/data`, or `file://path/to/data`
-- `@wardrobe/client`: `wardrobe://localhost:24842`, `wardrobe://localhost`, or `wardrobe+unix:///tmp/wardrobe.sock`
-
-The `client` and `embedded` directories are independently installable npm package roots.
-
-Repository samples use a `file:` dependency on `bindings/js-ts/embedded`, so `npm install` installs the built local binding directly rather than resolving a registry package.
+To link the two local packages for repository samples, run `npm install --prefix bindings/js-ts --no-package-lock` from the repository root before running the sample setup. Build the native addon with `cargo build --release -p wardrobe-js-ts`.

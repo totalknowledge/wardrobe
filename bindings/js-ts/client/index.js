@@ -5,6 +5,7 @@ const tls = require('node:tls');
 
 const PACKAGE_NAME = '@wardrobe/client';
 const PACKAGE_VERSION = '0.26.725';
+const DEFAULT_NETWORK_PORT = 24842;
 
 function relationshipRequest(drawerName, fieldName, targetDrawer) {
   return {
@@ -34,8 +35,6 @@ function writeFrame(socket, opcode, payloadStr) {
 
 function sendCommand(socket, command) {
   const payloadStr = JSON.stringify(command);
-  writeFrame(socket, 0x01, payloadStr);
-
   return new Promise((resolve, reject) => {
     let buffer = Buffer.alloc(0);
 
@@ -47,6 +46,7 @@ function sendCommand(socket, command) {
         const magic2 = buffer[1];
         if (magic1 !== 0x57 || magic2 !== 0x44) {
           cleanup();
+          socket.destroy();
           reject(new Error('Invalid Wardrobe protocol magic bytes'));
           return;
         }
@@ -64,11 +64,13 @@ function sendCommand(socket, command) {
               const res = JSON.parse(responseStr);
               resolve(res);
             } catch (err) {
+              socket.destroy();
               reject(new Error(`Failed to deserialize Wardrobe command result: ${err.message}`));
             }
           } else if (opcode === 0x03) { // Error
             reject(new Error(responseStr));
           } else {
+            socket.destroy();
             reject(new Error(`Wardrobe server returned unexpected opcode: ${opcode}`));
           }
         }
@@ -94,19 +96,154 @@ function sendCommand(socket, command) {
     socket.on('data', onData);
     socket.on('error', onError);
     socket.on('close', onClose);
+    try {
+      writeFrame(socket, 0x01, payloadStr);
+    } catch (error) {
+      cleanup();
+      socket.destroy();
+      reject(error);
+    }
   });
 }
 
-function networkTarget(connectionString) {
-  let authority = connectionString.slice('wardrobe://'.length).replace(/\/+$/, '');
-  let host = authority;
-  let port = 24842;
-  if (authority.includes(':')) {
-    const parts = authority.split(':');
-    host = parts[0];
-    port = parseInt(parts[1], 10);
+function classifyConnectionTarget(connectionString) {
+  if (typeof connectionString !== 'string') {
+    throw new TypeError('Wardrobe connection string must be a string');
   }
-  return { host, port };
+
+  const target = connectionString.trim();
+  if (target.length === 0) {
+    throw new TypeError('Wardrobe connection string cannot be empty');
+  }
+
+  if (target.startsWith('wardrobe://local/')) {
+    return embeddedTarget(target.slice('wardrobe://local/'.length));
+  }
+
+  if (target.startsWith('wardrobe+file://')) {
+    return embeddedTarget(target.slice('wardrobe+file://'.length));
+  }
+
+  if (target.startsWith('file://')) {
+    return embeddedTarget(target.slice('file://'.length));
+  }
+
+  if (target.startsWith('wardrobe+unix://')) {
+    return unixSocketTarget(target.slice('wardrobe+unix://'.length));
+  }
+
+  if (target.startsWith('wardrobe://unix/')) {
+    return unixSocketTarget(target.slice('wardrobe://unix/'.length));
+  }
+
+  if (target.startsWith('wardrobe://')) {
+    return networkTarget(target.slice('wardrobe://'.length));
+  }
+
+  if (target.includes('://')) {
+    throw new TypeError(`Unsupported Wardrobe connection scheme: ${target}`);
+  }
+
+  return embeddedTarget(target);
+}
+
+function embeddedTarget(path) {
+  const normalizedPath = normalizeUriPath(path);
+  if (normalizedPath.length === 0) {
+    throw new TypeError('Embedded Wardrobe connection URI requires a file-system path');
+  }
+
+  return Object.freeze({
+    kind: 'embedded',
+    path: normalizedPath,
+    requiresEmbeddedEngine: true,
+    usesSocketTransport: false
+  });
+}
+
+function unixSocketTarget(path) {
+  const normalizedPath = normalizeUriPath(path);
+  if (normalizedPath.length === 0) {
+    throw new TypeError('Unix socket Wardrobe connection URI requires a socket path');
+  }
+
+  return Object.freeze({
+    kind: 'unix-socket',
+    path: normalizedPath,
+    requiresEmbeddedEngine: false,
+    usesSocketTransport: true
+  });
+}
+
+function networkTarget(authority) {
+  const trimmedAuthority = authority.replace(/^\/+|\/+$/g, '');
+  if (trimmedAuthority.length === 0) {
+    throw new TypeError('Network Wardrobe connection URI requires a host');
+  }
+
+  if (trimmedAuthority.includes('/')) {
+    throw new TypeError('Network Wardrobe connection URI should not contain a path');
+  }
+
+  const separatorIndex = trimmedAuthority.lastIndexOf(':');
+  if (separatorIndex === -1) {
+    return networkResult(trimmedAuthority, DEFAULT_NETWORK_PORT);
+  }
+
+  const host = trimmedAuthority.slice(0, separatorIndex);
+  const portText = trimmedAuthority.slice(separatorIndex + 1);
+  if (host.length === 0) {
+    throw new TypeError('Network Wardrobe connection URI requires a host before the port');
+  }
+
+  const port = Number(portText);
+  if (!/^\d+$/.test(portText) || port > 65535) {
+    throw new TypeError(`Invalid Wardrobe network port '${portText}'`);
+  }
+
+  return networkResult(host, port);
+}
+
+function networkResult(host, port) {
+  return Object.freeze({
+    kind: 'network',
+    host,
+    port,
+    requiresEmbeddedEngine: false,
+    usesSocketTransport: true
+  });
+}
+
+function normalizeUriPath(path) {
+  const trimmedPath = path.replace(/^\/+/, '');
+  if (/^[A-Za-z]:/.test(trimmedPath)) {
+    return trimmedPath;
+  }
+
+  return path.startsWith('/') ? `/${trimmedPath}` : trimmedPath;
+}
+
+function waitForConnection(socket, event) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      socket.off(event, onConnect);
+      socket.off('error', onError);
+      socket.off('close', onClose);
+    };
+    const onError = (error) => {
+      cleanup();
+      socket.destroy();
+      reject(error);
+    };
+    const onClose = () => onError(new Error('Wardrobe connection closed during initialization'));
+    const onConnect = () => {
+      cleanup();
+      resolve();
+    };
+    socket.once('error', onError);
+    socket.once('close', onClose);
+    socket.once(event, onConnect);
+  });
 }
 
 function readProfileValue(profile, name) {
@@ -135,83 +272,104 @@ function readClientProfile(profilePath) {
 }
 
 class WardrobeClient {
-  constructor(socket) {
-    this.socket = socket;
+  constructor(backend, local = false) {
+    this.backend = backend;
+    this.local = local;
     this.commandQueue = Promise.resolve();
+    this.closePromise = undefined;
+    if (!local) {
+      backend.on('error', () => {});
+    }
   }
 
-  static async open(connectionString) {
-    return new Promise((resolve, reject) => {
-      let socket;
-      if (connectionString.startsWith('wardrobe+unix://')) {
-        const socketPath = connectionString.slice('wardrobe+unix://'.length);
-        socket = net.createConnection({ path: socketPath });
-      } else if (connectionString.startsWith('wardrobe://unix/')) {
-        const socketPath = connectionString.slice('wardrobe://unix/'.length);
-        socket = net.createConnection({ path: socketPath });
-      } else if (connectionString.startsWith('wardrobe://')) {
-        const { host, port } = networkTarget(connectionString);
-        socket = net.createConnection({ host, port });
-      } else {
-        reject(new Error(`Unsupported network connection string: ${connectionString}`));
-        return;
-      }
-
-      socket.on('connect', () => {
-        resolve(new WardrobeClient(socket));
-      });
-
-      socket.on('error', (err) => {
-        reject(err);
-      });
+  static async open(connectionString, { accessMode = 'read_write', tls: config, profile } = {}) {
+    if (accessMode !== 'read_write' && accessMode !== 'read_only') {
+      throw new TypeError('Invalid Wardrobe access mode. Expected read_only or read_write');
+    }
+    const target = classifyConnectionTarget(connectionString);
+    if (!target.requiresEmbeddedEngine && accessMode === 'read_only') {
+      throw new Error('Remote ReadOnly access is not supported');
+    }
+    if (config !== undefined && profile !== undefined) {
+      throw new TypeError('Specify one Wardrobe TLS configuration or certificate profile');
+    }
+    if ((config !== undefined || profile !== undefined) && target.kind !== 'network') {
+      throw new TypeError('Certificate profiles apply only to TCP Wardrobe connections');
+    }
+    if (target.requiresEmbeddedEngine) {
+      const native = this.openLocal(connectionString.trim(), accessMode);
+      return new this(native, true);
+    }
+    if (profile !== undefined) {
+      config = readClientProfile(profile);
+    }
+    const address = target.kind === 'network'
+      ? { host: target.host.replace(/^\[|\]$/g, ''), port: target.port }
+      : { path: target.path };
+    if (config === undefined) {
+      const socket = net.createConnection(address);
+      const client = new this(socket);
+      await waitForConnection(socket, 'connect');
+      return client;
+    }
+    const socket = tls.connect({
+      ...address,
+      servername: config.serverName,
+      ca: fs.readFileSync(config.caCert),
+      cert: fs.readFileSync(config.clientCert),
+      key: fs.readFileSync(config.clientKey),
+      rejectUnauthorized: true
     });
+    const client = new this(socket);
+    await waitForConnection(socket, 'secureConnect');
+    return client;
   }
 
-  static async openWithProfile(connectionString, profilePath) {
-    return WardrobeClient.openWithTls(
-      connectionString,
-      readClientProfile(profilePath)
-    );
+  static openLocal(target, accessMode) {
+    return require('@wardrobe/embedded').WardrobeClient.openLocal(target, accessMode);
+  }
+
+  static async openWithProfile(connectionString, profile) {
+    return this.open(connectionString, { profile });
   }
 
   static async openWithTls(connectionString, tlsConfig) {
-    if (!connectionString.startsWith('wardrobe://')
-      || connectionString.startsWith('wardrobe://unix/')) {
-      throw new Error('Certificate profiles apply only to TCP Wardrobe connections');
-    }
-
-    const { host, port } = networkTarget(connectionString);
-    return new Promise((resolve, reject) => {
-      const socket = tls.connect({
-        host,
-        port,
-        servername: tlsConfig.serverName,
-        ca: fs.readFileSync(tlsConfig.caCert),
-        cert: fs.readFileSync(tlsConfig.clientCert),
-        key: fs.readFileSync(tlsConfig.clientKey),
-        rejectUnauthorized: true
-      });
-
-      socket.on('secureConnect', () => {
-        resolve(new WardrobeClient(socket));
-      });
-
-      socket.on('error', (err) => {
-        reject(err);
-      });
-    });
+    return this.open(connectionString, { tls: tlsConfig });
   }
 
   async close() {
-    if (this.socket) {
-      this.socket.end();
+    if (this.closePromise) {
+      return this.closePromise;
     }
+    const backend = this.backend;
+    this.backend = null;
+    this.closePromise = this.commandQueue.then(() => {
+      if (this.local) {
+        backend.close();
+      } else if (!backend.closed) {
+        return new Promise((resolve) => {
+          backend.once('close', resolve);
+          backend.destroy();
+        });
+      }
+    });
+    return this.closePromise;
   }
 
   async execute(command) {
-    const execution = this.commandQueue.then(() =>
-      sendCommand(this.socket, command)
-    );
+    const backend = this.backend;
+    if (!backend) {
+      throw new Error('Wardrobe client is closed');
+    }
+    const execution = this.commandQueue.then(() => {
+      if (this.local) {
+        return JSON.parse(backend.execute(JSON.stringify(command)));
+      }
+      if (backend.destroyed) {
+        throw backend.errored || new Error('Wardrobe connection is closed');
+      }
+      return sendCommand(backend, command);
+    });
     this.commandQueue = execution.then(
       () => undefined,
       () => undefined
@@ -227,7 +385,7 @@ class WardrobeClient {
         options: normalizeOptions(options)
       }
     });
-    return res.upsert;
+    return commandResult(res, 'upsert');
   }
 
   async read(filter, options) {
@@ -237,7 +395,7 @@ class WardrobeClient {
         options: normalizeOptions(options)
       }
     });
-    return unwrapReadResult(res.read);
+    return unwrapReadResult(commandResult(res, 'read'));
   }
 
   async delete(filter, options) {
@@ -247,7 +405,7 @@ class WardrobeClient {
         options: normalizeOptions(options)
       }
     });
-    return res.delete;
+    return commandResult(res, 'delete');
   }
 
   async inspect(filter, options) {
@@ -257,7 +415,7 @@ class WardrobeClient {
         options: normalizeOptions(options)
       }
     });
-    return res.inspect;
+    return commandResult(res, 'inspect');
   }
 
   async count(filter, options) {
@@ -267,71 +425,80 @@ class WardrobeClient {
         options: normalizeOptions(options)
       }
     });
-    return res.count;
+    return commandResult(res, 'count');
+  }
+
+  async compact(request) {
+    const res = await this.execute({ compact: request });
+    return commandResult(res, 'compact');
   }
 
   async clean(request) {
-    const res = await this.execute({
-      compact: request || null
-    });
-    return res.compact;
+    return this.compact(request || null);
   }
 
   async create(request) {
     const res = await this.execute({
       create: request
     });
-    return res.create;
+    return commandResult(res, 'create');
   }
 
   async alter(request) {
     const res = await this.execute({
       alter: request
     });
-    return res.alter;
+    return commandResult(res, 'alter');
   }
 
   async drop(request) {
     const res = await this.execute({
       drop: request
     });
-    return res.drop;
+    return commandResult(res, 'drop');
   }
 
   async backup(sourcePath) {
     const res = await this.execute({
       backup: { source_path: sourcePath }
     });
-    return res.backup;
+    return commandResult(res, 'backup');
   }
 
   async restore(destinationPath, archive) {
     const res = await this.execute({
       restore: { destination_path: destinationPath, archive }
     });
-    return res.restore;
+    return commandResult(res, 'restore');
   }
 
   async grant(request) {
     const res = await this.execute({
       grant: request
     });
-    return res.grant;
+    return commandResult(res, 'grant');
   }
 
   async revoke(request) {
     const res = await this.execute({
       revoke: request
     });
-    return res.revoke;
+    return commandResult(res, 'revoke');
   }
 
   async status(request) {
     const res = await this.execute({
       status: request || "Storage"
     });
-    return res.status;
+    return commandResult(res, 'status');
   }
+}
+
+function commandResult(result, operation) {
+  if (!result || !Object.hasOwn(result, operation)) {
+    throw new Error(`Expected Wardrobe command result '${operation}'`);
+  }
+  return result[operation];
 }
 
 function unwrapReadResult(readResult) {
@@ -405,6 +572,8 @@ function normalizeOptions(options) {
     create_if_missing: options.createIfMissing !== undefined ? options.createIfMissing : null,
     return_shape: options.returnShape !== undefined ? normalizeReturnShape(options.returnShape) : null,
     hydrate: options.hydrate !== undefined ? options.hydrate : null,
+    exclude_hydration: options.excludeHydration ?? options.exclude_hydration,
+    projection: options.projection ?? options.select ?? options.fields,
     limit: options.limit !== undefined ? options.limit : null,
     offset: options.offset !== undefined ? options.offset : null,
     order_by: options.orderBy !== undefined ? options.orderBy : null,
@@ -438,4 +607,4 @@ function normalizeOrderDirection(orderDirection) {
   return directions[orderDirection.toLowerCase()] || orderDirection;
 }
 
-module.exports = { PACKAGE_NAME, PACKAGE_VERSION, WardrobeClient, relationshipRequest };
+module.exports = { DEFAULT_NETWORK_PORT, PACKAGE_NAME, PACKAGE_VERSION, WardrobeClient, classifyConnectionTarget, relationshipRequest };

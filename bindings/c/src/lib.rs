@@ -1,12 +1,21 @@
 use std::ffi::{CStr, CString};
+use std::io::{Error, Result};
 use std::os::raw::{c_char, c_int};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
-use wardrobe_embedded::{AlterRequest, Command, StatusRequest, WardrobeClient, WardrobeEngine};
+use wardrobe_embedded::{
+    AccessMode, AlterRequest, ClientTlsConfig, Command, CommandResult, ConnectionTarget,
+    StatusRequest, WardrobeClient,
+};
 
 #[repr(C)]
 pub struct WardrobeCStatus {
     pub ok: c_int,
     pub database_count: usize,
+}
+
+pub struct WardrobeCClient {
+    client: WardrobeClient,
 }
 
 #[unsafe(no_mangle)]
@@ -15,166 +24,201 @@ pub extern "C" fn wardrobe_cabi_version() -> *const c_char {
     VERSION.as_ptr().cast()
 }
 
+/// # Safety
+/// A non-null pointer must be an outstanding string returned by this library.
 #[unsafe(no_mangle)]
-pub extern "C" fn wardrobe_cabi_free_string(value: *mut c_char) {
-    if value.is_null() {
-        return;
-    }
-    unsafe {
-        let _ = CString::from_raw(value);
-    }
+pub unsafe extern "C" fn wardrobe_cabi_free_string(value: *mut c_char) {
+    let _ = catch_unwind(|| {
+        if !value.is_null() {
+            drop(unsafe { CString::from_raw(value) });
+        }
+    });
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn wardrobe_cabi_duplicate_path(value: *const c_char) -> *mut c_char {
+unsafe fn input<'a>(value: *const c_char) -> Result<&'a str> {
     if value.is_null() {
-        return ptr::null_mut();
+        return Err(Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "missing C string",
+        ));
     }
+    unsafe { CStr::from_ptr(value) }
+        .to_str()
+        .map_err(|error| Error::new(std::io::ErrorKind::InvalidInput, error))
+}
 
-    let value = match unsafe { CStr::from_ptr(value) }.to_str() {
+fn parse_command(command_json: &str) -> Result<Command> {
+    serde_json::from_str(command_json).map_err(|error| {
+        Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("Failed to deserialize command JSON: {error}"),
+        )
+    })
+}
+
+fn owned_string(value: String) -> *mut c_char {
+    CString::new(value).map_or(ptr::null_mut(), CString::into_raw)
+}
+
+fn error_json(error: impl ToString) -> *mut c_char {
+    owned_string(serde_json::json!({"error": error.to_string()}).to_string())
+}
+
+fn json_result(operation: impl FnOnce() -> Result<CommandResult>) -> *mut c_char {
+    match catch_unwind(AssertUnwindSafe(|| {
+        match operation().and_then(|result| serde_json::to_string(&result).map_err(Error::other)) {
+            Ok(json) => owned_string(json),
+            Err(error) => error_json(error),
+        }
+    })) {
         Ok(value) => value,
-        Err(_) => return ptr::null_mut(),
-    };
-
-    match CString::new(value) {
-        Ok(s) => s.into_raw(),
-        Err(_) => ptr::null_mut(),
+        Err(_) => error_json("Wardrobe client panicked"),
     }
 }
 
+/// # Safety
+/// String pointers must reference readable NUL-terminated strings when non-null.
+/// A non-null error output must point to writable storage for a string pointer.
 #[unsafe(no_mangle)]
-pub extern "C" fn wardrobe_cabi_relationship_command(
+pub unsafe extern "C" fn wardrobe_cabi_open(
+    target: *const c_char,
+    access_mode: c_int,
+    profile: *const c_char,
+    out_error: *mut *mut c_char,
+) -> *mut WardrobeCClient {
+    if !out_error.is_null() {
+        unsafe { out_error.write(ptr::null_mut()) };
+    }
+    let open = catch_unwind(|| -> Result<WardrobeClient> {
+        let target = unsafe { input(target) }?;
+        let mode = match access_mode {
+            0 => AccessMode::ReadWrite,
+            1 => AccessMode::ReadOnly,
+            _ => {
+                return Err(Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "invalid Wardrobe access mode",
+                ));
+            }
+        };
+        if profile.is_null()
+            || (mode == AccessMode::ReadOnly
+                && ConnectionTarget::parse(target)?.uses_socket_transport())
+        {
+            return WardrobeClient::open_with_mode(target, mode);
+        }
+        let tls = ClientTlsConfig::from_profile(unsafe { input(profile) }?)?;
+        WardrobeClient::open_with_options(target, mode, Some(tls))
+    });
+
+    let error = match open {
+        Ok(Ok(client)) => return Box::into_raw(Box::new(WardrobeCClient { client })),
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => String::from("Wardrobe client panicked"),
+    };
+    if !out_error.is_null() {
+        unsafe { out_error.write(error_json(error)) };
+    }
+    ptr::null_mut()
+}
+
+/// # Safety
+/// A non-null handle must be live and exclusively available for this call.
+/// A non-null command must point to a readable NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_cabi_execute(
+    handle: *mut WardrobeCClient,
+    command_json: *const c_char,
+) -> *mut c_char {
+    json_result(|| {
+        let handle = unsafe { handle.as_ref() }.ok_or_else(|| {
+            Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "missing Wardrobe client handle",
+            )
+        })?;
+        let command = parse_command(unsafe { input(command_json) }?)?;
+        handle.client.execute_command(command)
+    })
+}
+
+/// # Safety
+/// A non-null handle must be live and exclusively available for this call.
+/// Close consumes it. Callers must discard all copies of the pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_cabi_close(handle: *mut WardrobeCClient) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !handle.is_null() {
+            drop(unsafe { Box::from_raw(handle) });
+        }
+    }));
+}
+
+/// # Safety
+/// A non-null pointer must reference a readable NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_cabi_duplicate_path(value: *const c_char) -> *mut c_char {
+    catch_unwind(|| unsafe { input(value) }.map_or(ptr::null_mut(), |s| owned_string(s.to_owned())))
+        .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// Non-null arguments must reference readable NUL-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_cabi_relationship_command(
     drawer_name: *const c_char,
     field_name: *const c_char,
     target_drawer: *const c_char,
 ) -> *mut c_char {
-    if drawer_name.is_null() || field_name.is_null() || target_drawer.is_null() {
-        return ptr::null_mut();
-    }
-
-    let drawer_name = match unsafe { CStr::from_ptr(drawer_name) }.to_str() {
-        Ok(value) => value,
-        Err(_) => return ptr::null_mut(),
-    };
-    let field_name = match unsafe { CStr::from_ptr(field_name) }.to_str() {
-        Ok(value) => value,
-        Err(_) => return ptr::null_mut(),
-    };
-    let target_drawer = match unsafe { CStr::from_ptr(target_drawer) }.to_str() {
-        Ok(value) => value,
-        Err(_) => return ptr::null_mut(),
-    };
-    let command = Command::Alter(AlterRequest::relationship(
-        drawer_name,
-        field_name,
-        target_drawer,
-    ));
-    let command_json = match serde_json::to_string(&command) {
-        Ok(value) => value,
-        Err(_) => return ptr::null_mut(),
-    };
-
-    match CString::new(command_json) {
-        Ok(value) => value.into_raw(),
-        Err(_) => ptr::null_mut(),
-    }
+    catch_unwind(|| -> Result<*mut c_char> {
+        let command = Command::Alter(AlterRequest::relationship(
+            unsafe { input(drawer_name) }?,
+            unsafe { input(field_name) }?,
+            unsafe { input(target_drawer) }?,
+        ));
+        Ok(owned_string(serde_json::to_string(&command)?))
+    })
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or(ptr::null_mut())
 }
 
+/// # Safety
+/// A non-null target must reference a readable NUL-terminated string.
 #[unsafe(no_mangle)]
-pub extern "C" fn wardrobe_cabi_status_databases(target: *const c_char) -> WardrobeCStatus {
-    if target.is_null() {
-        return WardrobeCStatus {
-            ok: 0,
-            database_count: 0,
-        };
-    }
-
-    let target = match unsafe { CStr::from_ptr(target) }.to_str() {
-        Ok(value) => value,
-        Err(_) => {
-            return WardrobeCStatus {
-                ok: 0,
-                database_count: 0,
-            };
-        }
-    };
-
-    let result = if target.starts_with("wardrobe://") || target.contains("://") {
-        WardrobeClient::open(target).and_then(|client| client.status(StatusRequest::databases()))
-    } else {
-        WardrobeEngine::open(target).and_then(|engine| engine.status(StatusRequest::databases()))
-    };
-
-    match result {
-        Ok(databases) => WardrobeCStatus {
+pub unsafe extern "C" fn wardrobe_cabi_status_databases(target: *const c_char) -> WardrobeCStatus {
+    let result = catch_unwind(|| {
+        WardrobeClient::open(unsafe { input(target) }?)?
+            .execute_command(Command::Status(StatusRequest::databases().into_request()))
+    });
+    if let Ok(Ok(CommandResult::Status(serde_json::Value::Array(databases)))) = result {
+        WardrobeCStatus {
             ok: 1,
             database_count: databases.len(),
-        },
-        _ => WardrobeCStatus {
+        }
+    } else {
+        WardrobeCStatus {
             ok: 0,
             database_count: 0,
-        },
+        }
     }
 }
 
+/// # Safety
+/// Non-null arguments must reference readable NUL-terminated strings.
 #[unsafe(no_mangle)]
-pub extern "C" fn wardrobe_cabi_execute_command(
+pub unsafe extern "C" fn wardrobe_cabi_execute_command(
     target: *const c_char,
     command_json: *const c_char,
 ) -> *mut c_char {
-    if target.is_null() || command_json.is_null() {
+    let (Ok(target), Ok(command_json)) = (unsafe { input(target) }, unsafe { input(command_json) })
+    else {
         return ptr::null_mut();
-    }
-
-    let target_str = match unsafe { CStr::from_ptr(target) }.to_str() {
-        Ok(s) => s,
-        Err(_) => return ptr::null_mut(),
     };
-
-    let command_str = match unsafe { CStr::from_ptr(command_json) }.to_str() {
-        Ok(s) => s,
-        Err(_) => return ptr::null_mut(),
-    };
-
-    let command: Command = match serde_json::from_str(command_str) {
-        Ok(cmd) => cmd,
-        Err(e) => {
-            let err_msg = format!(
-                "{{\"error\":\"Failed to deserialize command JSON: {}\"}}",
-                e
-            );
-            return CString::new(err_msg).unwrap().into_raw();
-        }
-    };
-
-    let engine = match WardrobeEngine::open(target_str) {
-        Ok(eng) => eng,
-        Err(e) => {
-            let err_msg = format!("{{\"error\":\"Failed to open engine: {}\"}}", e);
-            return CString::new(err_msg).unwrap().into_raw();
-        }
-    };
-
-    let result = match engine.execute_command(command) {
-        Ok(res) => res,
-        Err(e) => {
-            let err_msg = format!("{{\"error\":\"Execution failed: {}\"}}", e);
-            return CString::new(err_msg).unwrap().into_raw();
-        }
-    };
-
-    let result_json = match serde_json::to_string(&result) {
-        Ok(json) => json,
-        Err(e) => {
-            let err_msg = format!(
-                "{{\"error\":\"Failed to serialize command result: {}\"}}",
-                e
-            );
-            return CString::new(err_msg).unwrap().into_raw();
-        }
-    };
-
-    CString::new(result_json).unwrap().into_raw()
+    json_result(|| {
+        let command = parse_command(command_json)?;
+        WardrobeClient::open(target)?.execute_command(command)
+    })
 }
 
 #[cfg(test)]
@@ -191,134 +235,173 @@ mod tests {
     }
 
     #[test]
+    fn client_handle_reuses_engine_and_owns_results_independently() {
+        let root = temporary_storage_path("persistent");
+        let target = CString::new(root.to_str().unwrap()).unwrap();
+        let mut error = ptr::null_mut();
+        unsafe {
+            let handle = wardrobe_cabi_open(target.as_ptr(), 0, ptr::null(), &mut error);
+            assert!(!handle.is_null());
+            assert!(error.is_null());
+            let blocked = wardrobe_cabi_open(target.as_ptr(), 0, ptr::null(), &mut error);
+            assert!(blocked.is_null());
+            assert!(!error.is_null());
+            wardrobe_cabi_free_string(error);
+
+            let invalid = wardrobe_cabi_execute(handle, c"{invalid".as_ptr());
+            let json: serde_json::Value =
+                serde_json::from_slice(CStr::from_ptr(invalid).to_bytes()).unwrap();
+            assert!(
+                json["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Failed to deserialize")
+            );
+            wardrobe_cabi_free_string(invalid);
+
+            let status = c"{\"status\":\"Databases\"}";
+            let first = wardrobe_cabi_execute(handle, status.as_ptr());
+            let second = wardrobe_cabi_execute(handle, status.as_ptr());
+            wardrobe_cabi_close(handle);
+            for result in [first, second] {
+                assert_eq!(CStr::from_ptr(result).to_bytes(), br#"{"status":[]}"#);
+                wardrobe_cabi_free_string(result);
+            }
+            let reader = wardrobe_cabi_open(target.as_ptr(), 1, ptr::null(), &mut error);
+            assert!(!reader.is_null());
+            assert!(error.is_null());
+            wardrobe_cabi_close(reader);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn relationship_command_matches_the_canonical_command_contract() {
-        let drawer_name = CString::new("w/b/character").expect("drawer");
-        let field_name = CString::new("item_map").expect("field");
-        let target_drawer = CString::new("w/b/item").expect("target");
+        unsafe {
+            let drawer_name = CString::new("w/b/character").expect("drawer");
+            let field_name = CString::new("item_map").expect("field");
+            let target_drawer = CString::new("w/b/item").expect("target");
 
-        let command_json = wardrobe_cabi_relationship_command(
-            drawer_name.as_ptr(),
-            field_name.as_ptr(),
-            target_drawer.as_ptr(),
-        );
+            let command_json = wardrobe_cabi_relationship_command(
+                drawer_name.as_ptr(),
+                field_name.as_ptr(),
+                target_drawer.as_ptr(),
+            );
 
-        assert!(!command_json.is_null());
-        let serialized = unsafe { CStr::from_ptr(command_json) }
-            .to_str()
-            .expect("utf-8");
-        let command: Command = serde_json::from_str(serialized).expect("command");
-        assert_eq!(
-            command,
-            Command::Alter(AlterRequest::relationship(
-                "w/b/character",
-                "item_map",
-                "w/b/item"
-            ))
-        );
-        wardrobe_cabi_free_string(command_json);
+            assert!(!command_json.is_null());
+            let serialized = CStr::from_ptr(command_json).to_str().expect("utf-8");
+            let command: Command = serde_json::from_str(serialized).expect("command");
+            assert_eq!(
+                command,
+                Command::Alter(AlterRequest::relationship(
+                    "w/b/character",
+                    "item_map",
+                    "w/b/item"
+                ))
+            );
+            wardrobe_cabi_free_string(command_json);
+        }
     }
 
     #[test]
     fn version_duplicate_and_null_inputs_follow_the_c_contract() {
-        let version = unsafe { CStr::from_ptr(wardrobe_cabi_version()) }
-            .to_str()
-            .expect("version");
-        assert_eq!(version, "wardrobe-cabi-0.26.725");
-        assert!(wardrobe_cabi_duplicate_path(ptr::null()).is_null());
-        wardrobe_cabi_free_string(ptr::null_mut());
+        unsafe {
+            let version = CStr::from_ptr(wardrobe_cabi_version())
+                .to_str()
+                .expect("version");
+            assert_eq!(version, "wardrobe-cabi-0.26.725");
+            assert!(wardrobe_cabi_duplicate_path(ptr::null()).is_null());
+            wardrobe_cabi_free_string(ptr::null_mut());
 
-        let path = CString::new("./wardrobe").expect("path");
-        let duplicate = wardrobe_cabi_duplicate_path(path.as_ptr());
-        assert!(!duplicate.is_null());
-        assert_eq!(
-            unsafe { CStr::from_ptr(duplicate) }.to_str().expect("utf-8"),
-            "./wardrobe"
-        );
-        wardrobe_cabi_free_string(duplicate);
+            let path = CString::new("./wardrobe").expect("path");
+            let duplicate = wardrobe_cabi_duplicate_path(path.as_ptr());
+            assert!(!duplicate.is_null());
+            assert_eq!(
+                CStr::from_ptr(duplicate).to_str().expect("utf-8"),
+                "./wardrobe"
+            );
+            wardrobe_cabi_free_string(duplicate);
 
-        let invalid_utf8 = [0xff_u8, 0];
-        assert!(wardrobe_cabi_duplicate_path(invalid_utf8.as_ptr().cast()).is_null());
-        assert_eq!(
-            wardrobe_cabi_status_databases(ptr::null()).ok,
-            0
-        );
-        assert!(
-            wardrobe_cabi_execute_command(ptr::null(), ptr::null()).is_null()
-        );
+            let invalid_utf8 = [0xff_u8, 0];
+            assert!(wardrobe_cabi_duplicate_path(invalid_utf8.as_ptr().cast()).is_null());
+            assert_eq!(wardrobe_cabi_status_databases(ptr::null()).ok, 0);
+            assert!(wardrobe_cabi_execute_command(ptr::null(), ptr::null()).is_null());
+        }
     }
 
     #[test]
     fn embedded_status_and_command_execution_return_c_owned_results() {
-        let storage_path = temporary_storage_path("execute");
-        let target = CString::new(storage_path.to_string_lossy().as_bytes()).expect("target");
+        unsafe {
+            let storage_path = temporary_storage_path("execute");
+            let target = CString::new(storage_path.to_string_lossy().as_bytes()).expect("target");
 
-        let status = wardrobe_cabi_status_databases(target.as_ptr());
-        assert_eq!(status.ok, 1);
-        assert_eq!(status.database_count, 0);
+            let status = wardrobe_cabi_status_databases(target.as_ptr());
+            assert_eq!(status.ok, 1);
+            assert_eq!(status.database_count, 0);
 
-        let invalid_command = CString::new("{invalid").expect("command");
-        let invalid_result =
-            wardrobe_cabi_execute_command(target.as_ptr(), invalid_command.as_ptr());
-        assert!(!invalid_result.is_null());
-        assert!(
-            unsafe { CStr::from_ptr(invalid_result) }
-                .to_str()
-                .expect("utf-8")
-                .contains("Failed to deserialize")
-        );
-        wardrobe_cabi_free_string(invalid_result);
+            let invalid_command = CString::new("{invalid").expect("command");
+            let invalid_result =
+                wardrobe_cabi_execute_command(target.as_ptr(), invalid_command.as_ptr());
+            assert!(!invalid_result.is_null());
+            assert!(
+                CStr::from_ptr(invalid_result)
+                    .to_str()
+                    .expect("utf-8")
+                    .contains("Failed to deserialize")
+            );
+            wardrobe_cabi_free_string(invalid_result);
 
-        let command = Command::Status(StatusRequest::databases().into_request());
-        let command_json =
-            CString::new(serde_json::to_string(&command).expect("serialize")).expect("command");
-        let result = wardrobe_cabi_execute_command(target.as_ptr(), command_json.as_ptr());
-        assert!(!result.is_null());
-        let parsed: serde_json::Value = serde_json::from_str(
-            unsafe { CStr::from_ptr(result) }
-                .to_str()
-                .expect("utf-8"),
-        )
-        .expect("result");
-        assert!(parsed["status"].is_array());
-        wardrobe_cabi_free_string(result);
+            let command = Command::Status(StatusRequest::databases().into_request());
+            let command_json =
+                CString::new(serde_json::to_string(&command).expect("serialize")).expect("command");
+            let result = wardrobe_cabi_execute_command(target.as_ptr(), command_json.as_ptr());
+            assert!(!result.is_null());
+            let parsed: serde_json::Value =
+                serde_json::from_str(CStr::from_ptr(result).to_str().expect("utf-8"))
+                    .expect("result");
+            assert!(parsed["status"].is_array());
+            wardrobe_cabi_free_string(result);
 
-        std::fs::remove_dir_all(storage_path).expect("storage cleanup");
+            std::fs::remove_dir_all(storage_path).expect("storage cleanup");
+        }
     }
 
     #[test]
     fn relationship_command_rejects_null_and_invalid_utf8_arguments() {
-        let drawer = CString::new("character").expect("drawer");
-        let field = CString::new("item_map").expect("field");
-        let target = CString::new("item").expect("target");
-        let invalid_utf8 = [0xff_u8, 0];
+        unsafe {
+            let drawer = CString::new("character").expect("drawer");
+            let field = CString::new("item_map").expect("field");
+            let target = CString::new("item").expect("target");
+            let invalid_utf8 = [0xff_u8, 0];
 
-        assert!(
-            wardrobe_cabi_relationship_command(ptr::null(), field.as_ptr(), target.as_ptr())
+            assert!(
+                wardrobe_cabi_relationship_command(ptr::null(), field.as_ptr(), target.as_ptr())
+                    .is_null()
+            );
+            assert!(
+                wardrobe_cabi_relationship_command(
+                    invalid_utf8.as_ptr().cast(),
+                    field.as_ptr(),
+                    target.as_ptr(),
+                )
                 .is_null()
-        );
-        assert!(
-            wardrobe_cabi_relationship_command(
-                invalid_utf8.as_ptr().cast(),
-                field.as_ptr(),
-                target.as_ptr(),
-            )
-            .is_null()
-        );
-        assert!(
-            wardrobe_cabi_relationship_command(
-                drawer.as_ptr(),
-                invalid_utf8.as_ptr().cast(),
-                target.as_ptr(),
-            )
-            .is_null()
-        );
-        assert!(
-            wardrobe_cabi_relationship_command(
-                drawer.as_ptr(),
-                field.as_ptr(),
-                invalid_utf8.as_ptr().cast(),
-            )
-            .is_null()
-        );
+            );
+            assert!(
+                wardrobe_cabi_relationship_command(
+                    drawer.as_ptr(),
+                    invalid_utf8.as_ptr().cast(),
+                    target.as_ptr(),
+                )
+                .is_null()
+            );
+            assert!(
+                wardrobe_cabi_relationship_command(
+                    drawer.as_ptr(),
+                    field.as_ptr(),
+                    invalid_utf8.as_ptr().cast(),
+                )
+                .is_null()
+            );
+        }
     }
 }

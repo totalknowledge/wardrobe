@@ -39,6 +39,7 @@ def load_embedded_binding():
             "bindings/python/wardrobe-embedded/Cargo.toml' from the project root."
         )
 
+    sys.path.insert(0, str(project_root / "bindings/python/wardrobe-client/src"))
     sys.path.insert(0, str(package_source))
     loader = ExtensionFileLoader("wardrobe_embedded._native", str(native_library))
     specification = spec_from_loader("wardrobe_embedded._native", loader)
@@ -99,31 +100,33 @@ def record(result):
 
 
 def main():
-    metadata_client = WardrobeEmbedded.open(database_directory)
-    metadata_client.create({"Database": {"database_name": database_name}})
-    metadata_client.create(
-        {
-            "Schema": {
-                "database_name": database_name,
-                "schema_name": bay_name,
-            }
-        }
-    )
-    for drawer_name in [publisher_drawer, person_drawer, book_drawer]:
+    with WardrobeEmbedded.open(database_directory) as metadata_client:
+        metadata_client.create({"Database": {"database_name": database_name}})
         metadata_client.create(
             {
-                "Drawer": {
+                "Schema": {
                     "database_name": database_name,
                     "schema_name": bay_name,
-                    "drawer_name": drawer_name,
                 }
             }
         )
+        for drawer_name in [publisher_drawer, person_drawer, book_drawer]:
+            metadata_client.create(
+                {
+                    "Drawer": {
+                        "database_name": database_name,
+                        "schema_name": bay_name,
+                        "drawer_name": drawer_name,
+                    }
+                }
+            )
+        with WardrobeEmbedded.open(
+            f"{database_directory}/{database_name}/{bay_name}"
+        ) as wardrobe:
+            run(metadata_client, wardrobe)
 
-    wardrobe = WardrobeEmbedded.open(
-        f"{database_directory}/{database_name}/{bay_name}"
-    )
 
+def run(metadata_client, wardrobe):
     print_separator("Phase 1: Metadata & Inventory Discovery")
     databases = metadata_client.status("Databases")
     bays = metadata_client.status(

@@ -17,8 +17,9 @@ use wardrobe_embedded::{
     DatabaseReader, DeleteResult, NativeBinaryIndexFormat, OperationFilter, OperationOptions,
     OrderDirection, PermissionRequest, QueryModifiers, ReadResult, RecoveryRequiredError,
     ReturnShape, StatusRequest, StorageCoordinate, StorageFormat, StorageInventory, StorageLocator,
-    StorageScope, UpsertResult, WAL_FILE_NAME, WalJournal, WalOperation, WardrobeConfig,
-    WardrobeEngine, application_logging_is_configured, shutdown_application_logging,
+    StorageScope, UpsertResult, WAL_FILE_NAME, WalJournal, WalOperation, WardrobeClient,
+    WardrobeConfig, WardrobeEngine, application_logging_is_configured,
+    shutdown_application_logging,
 };
 
 const INDEX_FIELD_KEY: &str = "f";
@@ -7642,4 +7643,119 @@ fn read_only_storage_lock_excludes_readers_writers_and_server() {
         .open()
         .unwrap();
     assert_eq!(writer.access_mode(), AccessMode::ReadWrite);
+}
+
+#[test]
+fn client_keeps_local_storage_open_until_close() {
+    let database = TempDatabase::new("persistent_client");
+    let other = TempDatabase::new("persistent_client_other");
+    let root = database.path.to_str().unwrap();
+    let uri = format!("file://{root}");
+    let writer = WardrobeClient::open(&uri).unwrap();
+    assert_eq!(writer.access_mode(), AccessMode::ReadWrite);
+    assert!(WardrobeClient::open(root).is_err());
+
+    writer
+        .execute_command(upsert_command(json!({"_id": "one", "isbn": "123"}), "book"))
+        .unwrap();
+    writer
+        .execute_command(Command::Alter(AlterRequest::schema_rule(
+            "book",
+            "add",
+            "index",
+            "isbn",
+            json!({}),
+        )))
+        .unwrap();
+    let query = count_command(OperationFilter::query_in("book", json!({"isbn": "123"})));
+    for _ in 0..2 {
+        assert_eq!(
+            writer.execute_command(query.clone()).unwrap(),
+            CommandResult::Count(1)
+        );
+        assert_eq!(
+            writer
+                .execute_command(Command::Status(
+                    StatusRequest::cached_drawer_count().into_request()
+                ))
+                .unwrap(),
+            CommandResult::Status(json!(1))
+        );
+    }
+
+    let independent = WardrobeClient::open(other.path.to_str().unwrap()).unwrap();
+    assert_eq!(
+        independent
+            .execute_command(Command::Status(
+                StatusRequest::drawer_names().into_request()
+            ))
+            .unwrap(),
+        CommandResult::Status(json!([]))
+    );
+    writer.close();
+
+    let reopened = WardrobeClient::open(root).unwrap();
+    assert_eq!(
+        reopened.execute_command(query.clone()).unwrap(),
+        CommandResult::Count(1)
+    );
+    reopened.close();
+
+    let contents = snapshot_storage(&database.path);
+    let reader = WardrobeClient::open_with_mode(&uri, AccessMode::ReadOnly).unwrap();
+    assert_eq!(reader.access_mode(), AccessMode::ReadOnly);
+    assert_eq!(
+        reader.execute_command(query).unwrap(),
+        CommandResult::Count(1)
+    );
+    assert_read_only_rejection(reader.execute_command(delete_command("book")), "delete");
+    assert!(WardrobeClient::open(root).is_err());
+    reader.close();
+    assert_eq!(snapshot_storage(&database.path), contents);
+}
+
+#[test]
+fn client_reuses_remote_connection_and_rejects_read_only() {
+    use std::io::Read;
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let uri = format!("wardrobe://{}", listener.local_addr().unwrap());
+    assert_eq!(
+        WardrobeClient::open_with_mode(&uri, AccessMode::ReadOnly)
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::Unsupported
+    );
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        for _ in 0..2 {
+            let frame = wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream).unwrap();
+            assert_eq!(frame.opcode, wardrobe_embedded::ProtocolOpcode::Command);
+            assert_eq!(
+                serde_json::from_slice::<Command>(&frame.payload).unwrap(),
+                count_command("book")
+            );
+            wardrobe_embedded::ProtocolFrame::new(
+                wardrobe_embedded::ProtocolOpcode::Result,
+                br#"{"count":1}"#.to_vec(),
+            )
+            .write_to_stream(&mut stream)
+            .unwrap();
+        }
+        assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+    });
+    let client = WardrobeClient::open(&uri).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            client.execute_command(count_command("book")).unwrap(),
+            CommandResult::Count(1)
+        );
+    }
+    client.close();
+    server.join().unwrap();
 }

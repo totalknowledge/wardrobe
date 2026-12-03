@@ -1,11 +1,11 @@
-use wardrobe_embedded::{Command, WardrobeEngine};
+use wardrobe_embedded::{AccessMode, Command, WardrobeClient};
 
 pub const NPM_PACKAGE_NAMES: &[&str] = &["@wardrobe/client", "@wardrobe/embedded"];
 pub const CRATE_NAME: &str = "wardrobe-js-ts";
 pub const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_NETWORK_PORT: u16 = 24842;
 pub const SUPPORTED_OPERATIONS: &[&str] = &[
-    "read", "upsert", "delete", "inspect", "count", "clean", "create", "alter", "drop", "backup",
+    "read", "upsert", "delete", "inspect", "count", "compact", "create", "alter", "drop", "backup",
     "restore", "grant", "revoke", "status",
 ];
 
@@ -143,23 +143,54 @@ fn network_mode(authority: &str) -> Result<BindingDriverMode, String> {
 }
 
 #[napi_derive::napi]
-pub fn execute_command(target: String, command_json: String) -> Result<String, napi::Error> {
-    let command: Command = serde_json::from_str(&command_json).map_err(|e| {
-        napi::Error::from_reason(format!("Failed to deserialize command JSON: {}", e))
-    })?;
+pub struct NativeClient {
+    client: Option<WardrobeClient>,
+}
 
-    let engine = WardrobeEngine::open(&target)
-        .map_err(|e| napi::Error::from_reason(format!("Failed to open engine: {}", e)))?;
+#[napi_derive::napi]
+impl NativeClient {
+    #[napi(factory)]
+    pub fn open(target: String, access_mode: String) -> napi::Result<Self> {
+        let mode = access_mode.parse::<AccessMode>().map_err(native_error)?;
+        let client = WardrobeClient::open_with_mode(target, mode).map_err(native_error)?;
+        Ok(Self {
+            client: Some(client),
+        })
+    }
 
-    let result = engine
-        .execute_command(command)
-        .map_err(|e| napi::Error::from_reason(format!("Execution failed: {}", e)))?;
+    #[napi]
+    pub fn execute(&self, command_json: String) -> napi::Result<String> {
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| napi::Error::from_reason("Wardrobe client is closed"))?;
+        execute(client, parse_command(&command_json)?)
+    }
 
-    let result_json = serde_json::to_string(&result).map_err(|e| {
-        napi::Error::from_reason(format!("Failed to serialize command result: {}", e))
-    })?;
+    #[napi]
+    pub fn close(&mut self) {
+        self.client = None;
+    }
+}
 
-    Ok(result_json)
+fn native_error(error: impl ToString) -> napi::Error {
+    napi::Error::from_reason(error.to_string())
+}
+
+fn parse_command(command_json: &str) -> napi::Result<Command> {
+    serde_json::from_str(command_json).map_err(native_error)
+}
+
+fn execute(client: &WardrobeClient, command: Command) -> napi::Result<String> {
+    let result = client.execute_command(command).map_err(native_error)?;
+    serde_json::to_string(&result).map_err(native_error)
+}
+
+#[napi_derive::napi]
+pub fn execute_command(target: String, command_json: String) -> napi::Result<String> {
+    let command = parse_command(&command_json)?;
+    let client = WardrobeClient::open(target).map_err(native_error)?;
+    execute(&client, command)
 }
 
 #[cfg(test)]
@@ -180,8 +211,8 @@ mod tests {
         assert_eq!(
             metadata.operations,
             &[
-                "read", "upsert", "delete", "inspect", "count", "clean", "create", "alter", "drop",
-                "backup", "restore", "grant", "revoke", "status",
+                "read", "upsert", "delete", "inspect", "count", "compact", "create", "alter",
+                "drop", "backup", "restore", "grant", "revoke", "status",
             ]
         );
     }

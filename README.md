@@ -13,7 +13,7 @@ Wardrobe is a BSON document database with native relationship support, designed 
 
 It combines the flexibility of BSON documents with built-in referential integrity, relationship traversal, automatic hydration, cascading operations, and document validation without requiring separate graph storage or complex object-relational mapping.
 
-Written in Rust, Wardrobe can run directly inside your application as an embedded database or as a standalone server. The separate embedded and client crates expose the same canonical operation vocabulary without duplicating the storage engine.
+Written in Rust, Wardrobe can run directly inside your application as an embedded database or as a standalone server. The client library selects local or server access from its connection target and uses the same canonical commands for both.
 
 Unlike many document databases that treat references as ordinary strings, Wardrobe understands relationships between documents. References can participate in integrity validation, automatic object hydration, virtual relationships, cascading updates and deletes, and efficient traversal while remaining simple fields inside your documents.
 
@@ -68,19 +68,11 @@ These describe the roles familiar from other database systems:
 - Catalog and WAL types: `CATALOG_FILE_NAME`, `CatalogEntry`, `CatalogRegistry`, `CatalogTenantRoute`, `WAL_FILE_NAME`, `WalEntry`, `WalJournal`, `WalOperation`
 - Application logging types: `ApplicationLoggingConfig`, `ApplicationLogLevel`, `ApplicationLogFormat`, `ApplicationLogDestination`, `ApplicationLogEvent`
 
-`wardrobe-client` exports `WardrobeClient`, `ConnectionTarget`, `DriverKind`, `DEFAULT_NETWORK_PORT`, `ProtocolFrame`, `ProtocolOpcode`, `PROTOCOL_MAGIC`, and the same public command and result model.
+`WardrobeClient` from `wardrobe-embedded` accepts local paths, file URIs, TCP, and Unix socket targets. Its `execute_command` method uses the canonical `Command` and `CommandResult` types for both access methods. The standalone `wardrobe-client` crate also exposes its existing network client for Rust applications that only need server access.
 
-The two main application entry points are:
+Open one client, reuse it for multiple operations, and close it when finished. Rust also releases resources on drop. Local opens accept `ReadOnly` or `ReadWrite` and default to `ReadWrite`. Remote opens require `ReadWrite`; requesting remote `ReadOnly` returns an unsupported-mode error. Certificate-authenticated TCP uses the configured client certificate profile.
 
-- `WardrobeEngine` for direct embedded access
-- `WardrobeClient` for TCP and Unix socket server connections
-
-`WardrobeClient` and `WardrobeEngine` expose the same Rust API, including method signatures, request and result types, and the canonical Wardrobe verbs:
-
-- Record operations: `upsert`, `read`, `count`, `delete`
-- Maintenance and inspection: `compact`, `inspect`, `status`
-- Lifecycle and recovery: `create`, `alter`, `drop`, `backup`, `restore`
-- Administrative management: `grant`, `revoke`, plus user creation/removal through `create` and `drop`
+See [Client lifecycle](API.md#client-lifecycle) for connection examples and [Language bindings](bindings/README.md) for C, Python, JavaScript, and TypeScript.
 
 `WardrobeEngine` also exposes low-level protocol execution with `execute`, `execute_in_scope`, `execute_for_tenant`, and `execute_command` for server integration.
 
@@ -207,7 +199,7 @@ Nested JSON objects and array elements without `_id` remain embedded in their pa
 
 | Ecosystem | Server-backed | Embedded |
 |---|---|---|
-| Rust | `WardrobeClient` from `wardrobe-client` | `WardrobeEngine` from `wardrobe-embedded` |
+| Rust | `WardrobeClient` from `wardrobe-client` | `WardrobeClient` from `wardrobe-embedded` for either access method |
 | JavaScript/TypeScript | `@wardrobe/client` | `@wardrobe/embedded` |
 | Python | `wardrobe-client` | `wardrobe-embedded` |
 | C ABI | `wardrobe-c` | `wardrobe-c` |

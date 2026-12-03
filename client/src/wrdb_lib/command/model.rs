@@ -21,6 +21,21 @@ impl AccessMode {
     }
 }
 
+impl std::str::FromStr for AccessMode {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value {
+            "read_only" => Ok(Self::ReadOnly),
+            "read_write" => Ok(Self::ReadWrite),
+            _ => Err(Error::new(
+                ErrorKind::InvalidInput,
+                "invalid Wardrobe access mode; expected read_only or read_write",
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandAccess {
     operation: &'static str,
@@ -429,7 +444,11 @@ impl ClientTlsConfig {
     }
 
     pub fn from_profile(profile_path: impl AsRef<Path>) -> Result<Self> {
-        let content = std::fs::read_to_string(profile_path.as_ref())?;
+        Self::load_profile(profile_path.as_ref()).map(|(config, _)| config)
+    }
+
+    pub(crate) fn load_profile(profile_path: &Path) -> Result<(Self, Option<String>)> {
+        let content = std::fs::read_to_string(profile_path)?;
         let parsed: Value = toml::from_str(&content).map_err(|err| {
             Error::new(
                 ErrorKind::InvalidData,
@@ -437,16 +456,23 @@ impl ClientTlsConfig {
             )
         })?;
 
-        let dir = profile_path.as_ref().parent().unwrap_or_else(|| Path::new("."));
+        let dir = profile_path.parent().unwrap_or_else(|| Path::new("."));
         let ca_cert = resolve_path(dir, parsed.get("ca_cert").and_then(Value::as_str))?;
         let client_cert = resolve_path(dir, parsed.get("client_cert").and_then(Value::as_str))?;
         let client_key = resolve_path(dir, parsed.get("client_key").and_then(Value::as_str))?;
 
-        Ok(Self {
-            ca_cert,
-            client_cert,
-            client_key,
-        })
+        let server_name = parsed
+            .get("server_name")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Ok((
+            Self {
+                ca_cert,
+                client_cert,
+                client_key,
+            },
+            server_name,
+        ))
     }
 }
 

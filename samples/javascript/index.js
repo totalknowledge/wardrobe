@@ -32,24 +32,33 @@ function records(result) {
 
 async function main() {
   const metadataClient = await WardrobeClient.open(databaseDirectory);
-  await metadataClient.create({ Database: { database_name: databaseName } });
-  await metadataClient.create({
-    Schema: { database_name: databaseName, schema_name: bayName }
-  });
-  for (const drawerName of [publisherDrawer, personDrawer, bookDrawer]) {
+  let wardrobe;
+  try {
+    await metadataClient.create({ Database: { database_name: databaseName } });
     await metadataClient.create({
-      Drawer: {
-        database_name: databaseName,
-        schema_name: bayName,
-        drawer_name: drawerName
-      }
+      Schema: { database_name: databaseName, schema_name: bayName }
     });
+    for (const drawerName of [publisherDrawer, personDrawer, bookDrawer]) {
+      await metadataClient.create({
+        Drawer: {
+          database_name: databaseName,
+          schema_name: bayName,
+          drawer_name: drawerName
+        }
+      });
+    }
+
+    wardrobe = await WardrobeClient.open(
+      `${databaseDirectory}/${databaseName}/${bayName}`
+    );
+    await run(metadataClient, wardrobe);
+  } finally {
+    await wardrobe?.close();
+    await metadataClient.close();
   }
+}
 
-  const wardrobe = await WardrobeClient.open(
-    `${databaseDirectory}/${databaseName}/${bayName}`
-  );
-
+async function run(metadataClient, wardrobe) {
   printSeparator('Phase 1: Metadata & Inventory Discovery');
   const databases = await metadataClient.status('Databases');
   const bays = await metadataClient.status({ Schemas: { database_name: databaseName } });

@@ -62,3 +62,7 @@ API documentation is available on [docs.rs](https://docs.rs/wardrobe-embedded).
 ## License
 
 MIT
+
+## Client lifecycle
+
+`WardrobeClient` opens a local engine or a remote connection from the target string and accepts canonical `Command` values through `execute_command`. See [Client lifecycle](../API.md#client-lifecycle) for local ReadOnly and ReadWrite opens, certificate profiles, and shutdown. Applications that need direct storage configuration can continue to use `WardrobeEngine::builder`.

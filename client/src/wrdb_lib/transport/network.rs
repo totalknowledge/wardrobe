@@ -22,10 +22,23 @@ enum NetworkStream {
 
 impl NetworkTransport {
     pub fn connect(host: String, port: u16, tls: Option<&ClientTlsConfig>) -> Result<Self> {
+        Self::connect_with_server_name(host, port, tls, None)
+    }
+
+    pub(crate) fn connect_with_server_name(
+        host: String,
+        port: u16,
+        tls: Option<&ClientTlsConfig>,
+        server_name: Option<&str>,
+    ) -> Result<Self> {
         let stream = TcpStream::connect((host.as_str(), port))?;
         stream.set_nodelay(true)?;
         let stream = match tls {
-            Some(tls) => NetworkStream::Tls(Box::new(connect_tls(stream, tls)?)),
+            Some(tls) => NetworkStream::Tls(Box::new(connect_tls(
+                stream,
+                tls,
+                server_name.unwrap_or("localhost"),
+            )?)),
             None => NetworkStream::Plain(stream),
         };
         Ok(Self {
@@ -102,8 +115,9 @@ impl Write for NetworkStream {
 }
 
 fn connect_tls(
-    stream: TcpStream,
+    mut stream: TcpStream,
     tls: &ClientTlsConfig,
+    server_name: &str,
 ) -> Result<StreamOwned<ClientConnection, TcpStream>> {
     let mut roots = RootCertStore::empty();
     for certificate in load_certificates(&tls.ca_cert)? {
@@ -129,14 +143,17 @@ fn connect_tls(
                 format!("Invalid client TLS identity: {error}"),
             )
         })?;
-    let server_name = ServerName::try_from("localhost").map_err(|error| {
+    let server_name = ServerName::try_from(server_name.to_owned()).map_err(|error| {
         Error::new(
             ErrorKind::InvalidInput,
-            format!("Invalid TLS server name 'localhost': {error}"),
+            format!("Invalid TLS server name: {error}"),
         )
     })?;
-    let connection =
-        ClientConnection::new(std::sync::Arc::new(config), server_name).map_err(tls_connection_error)?;
+    let mut connection = ClientConnection::new(std::sync::Arc::new(config), server_name)
+        .map_err(tls_connection_error)?;
+    while connection.is_handshaking() {
+        connection.complete_io(&mut stream)?;
+    }
     Ok(StreamOwned::new(connection, stream))
 }
 

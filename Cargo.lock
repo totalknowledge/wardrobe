@@ -6585,7 +6585,7 @@ name = "wardrobe-c"
 version = "0.26.725"
 dependencies = [
  "serde_json",
- "wardrobe-embedded 0.26.725 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wardrobe-embedded 0.26.725",
 ]
 
 [[package]]
@@ -6673,7 +6673,7 @@ dependencies = [
  "napi",
  "napi-derive",
  "serde_json",
- "wardrobe-embedded 0.26.725 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wardrobe-embedded 0.26.725",
 ]
 
 [[package]]

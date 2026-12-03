@@ -8,6 +8,7 @@
     "start": "cd ../.. && node samples/typescript/dist/index.js"
   },
   "dependencies": {
+    "@wardrobe/client": "file:../../bindings/js-ts/client",
     "@wardrobe/embedded": "file:../../bindings/js-ts/embedded"
   },
   "devDependencies": {

@@ -2,7 +2,7 @@
 
 This directory contains the Python binding packages for Wardrobe.
 
-Both packages are at version `0.26.725`, require Python 3.14 or newer, and use the MIT license.
+Both packages are at version `0.26.725`, require Python 3.10 or newer, and use the MIT license.
 
 These packages are binding scaffolds only. Do not publish them until a release story explicitly approves PyPI publication.
 
@@ -11,10 +11,7 @@ These packages are binding scaffolds only. Do not publish them until a release s
 - `wardrobe-client`: pure Python TCP and Unix socket client for server-backed Wardrobe connections.
 - `wardrobe-embedded`: native Python extension for embedded local Wardrobe storage using `wardrobe-embedded` directly.
 
-The package split is intentional for Python:
-
-- Use `wardrobe-client` when connecting to a running Wardrobe server.
-- Use `wardrobe-embedded` when local embedded storage is required.
+`WardrobeClient.open` selects access from the connection target. Install `wardrobe-embedded` for local access. Remote-only deployments can use the `wardrobe-client` package on its own. See [Python client lifecycle](wardrobe-client/README.md) for modes, shutdown, and certificate profiles.
 
 Both expose the same serialized command operations and `relationship_request` constructor. Database, schema, and drawer status calls return Python lists directly without result-side variant wrappers.
 

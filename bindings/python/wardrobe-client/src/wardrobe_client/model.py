@@ -4,7 +4,7 @@ SUPPORTED_OPERATIONS = (
     "delete",
     "inspect",
     "count",
-    "clean",
+    "compact",
     "create",
     "alter",
     "drop",
@@ -68,6 +68,8 @@ def normalize_options(options=None):
             options.get("return_shape", options.get("returnShape"))
         ),
         "hydrate": options.get("hydrate"),
+        "exclude_hydration": options.get("exclude_hydration", options.get("excludeHydration")),
+        "projection": options.get("projection", options.get("select", options.get("fields"))),
         "limit": options.get("limit"),
         "offset": options.get("offset"),
         "order_by": options.get("order_by", options.get("orderBy")),

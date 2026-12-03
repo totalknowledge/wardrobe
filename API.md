@@ -85,9 +85,49 @@ Read-only open requires an existing catalog and consistent data and index files.
 
 Both modes acquire the existing exclusive root lock. A second engine, including another reader, receives `WouldBlock` while the first has the root open. The root directory must allow creation and removal of the transient `.wardrobe-storage.lock` marker. Database files can be read-only at the filesystem level. Dropping a read-only engine releases its files, caches, and lock without database writeback. Filesystem-managed access times can change, and the transient lock can change the root directory's modification time.
 
-Access mode enforcement is available on the embedded engine. Operating-system permissions and existing scope restrictions still apply. The remote client and bindings have no access mode configuration in this story. Remote authorization stays with the server.
+Access mode enforcement is available on the local engine and through the client lifecycle. Operating-system permissions and existing scope restrictions still apply. Remote `ReadOnly` opens are rejected. Remote authorization stays with the server.
 
 New `Command` and `StatusRequest` variants need an explicit classification. Review all execution paths for persistent side effects before assigning `ReadOnly`. Unknown serialized command variants fail deserialization.
+
+## Client Lifecycle
+
+Open one `WardrobeClient` for each storage root or remote connection. A path or file URI opens a persistent local engine. A TCP or Unix socket URI opens a persistent server connection. Local clients retain the engine's lock, catalog, drawer cache, indexes, and WAL resources. Remote clients retain their connection and its authentication state.
+
+```rust
+use wardrobe_embedded::{AccessMode, Command, StatusRequest, WardrobeClient};
+
+fn inventory(client: &WardrobeClient) -> std::io::Result<()> {
+    for request in [
+        StatusRequest::databases().into_request(),
+        StatusRequest::storage().into_request(),
+    ] {
+        println!("{:?}", client.execute_command(Command::Status(request))?);
+    }
+    Ok(())
+}
+
+fn main() -> std::io::Result<()> {
+    let writer = WardrobeClient::open("./wardrobe")?;
+    inventory(&writer)?;
+    writer.close();
+
+    let reader = WardrobeClient::open_with_mode("file://./wardrobe", AccessMode::ReadOnly)?;
+    inventory(&reader)?;
+    reader.close();
+
+    let remote = WardrobeClient::open_with_profile(
+        "wardrobe://127.0.0.1:24842",
+        "./profiles/admin/profile.toml",
+    )?;
+    inventory(&remote)?;
+    remote.close();
+    Ok(())
+}
+```
+
+Use `WardrobeClient::open("wardrobe+unix:///tmp/wardrobe.sock")` for a Unix socket or `WardrobeClient::open("wardrobe://127.0.0.1:24842")` for explicitly unsecured loopback TCP. With a certificate profile, certificate paths are relative to the profile file and the profile's server name is used for verification. The server remains responsible for authenticating and authorizing each connection.
+
+`ReadWrite` is the default. A local `ReadOnly` client requires an initialized root. If the engine reports pending WAL recovery, open and close a local `ReadWrite` client to recover the root before opening it in `ReadOnly`. Rust's consuming `close` releases the same resources as dropping the client. Python supports context managers, and JavaScript and TypeScript provide an asynchronous `close`. [Binding examples](bindings/README.md)
 
 ## Shared Operation Shape
 

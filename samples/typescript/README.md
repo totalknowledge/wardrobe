@@ -9,6 +9,7 @@ From the repository root, run:
 
 ```sh
 cargo build --release -p wardrobe-js-ts
+npm install --prefix bindings/js-ts --no-package-lock
 npm install --prefix samples/typescript
 npm run build --prefix samples/typescript
 npm start --prefix samples/typescript

@@ -19,6 +19,9 @@
     "*.dylib",
     "*.so"
   ],
+  "dependencies": {
+    "@wardrobe/client": "0.26.725"
+  },
   "engines": {
     "node": ">=24"
   },

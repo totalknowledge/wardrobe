@@ -1,21 +1,55 @@
+import json
+from threading import Lock
+
 from .model import command_result, normalize_filter, normalize_options
-from .protocol import execute, open_socket
+from .protocol import connect, connection_target, execute, read_profile
 
 
 class WardrobeClient:
     def __init__(self, sock):
         self._sock = sock
+        self._engine = None
+        self._lock = Lock()
 
     @classmethod
-    def open(cls, connection_string, timeout=None):
-        return cls(open_socket(connection_string, timeout=timeout))
+    def open(cls, connection_string, timeout=None, *, access_mode="read_write", tls=None, profile=None):
+        if access_mode not in ("read_write", "read_only"):
+            raise ValueError("Invalid Wardrobe access mode. Expected read_only or read_write")
+        kind, target = connection_target(connection_string)
+        if kind != "local" and access_mode == "read_only":
+            raise ValueError("Remote ReadOnly access is not supported")
+        if tls is not None and profile is not None:
+            raise ValueError("Specify one Wardrobe TLS configuration or certificate profile")
+        if (tls is not None or profile is not None) and kind != "tcp":
+            raise ValueError("Certificate profiles apply only to TCP Wardrobe connections")
+
+        if kind == "local":
+            from wardrobe_embedded._native import WardrobeEmbeddedEngine
+
+            return cls._from_engine(WardrobeEmbeddedEngine.open(target, access_mode))
+
+        if profile is not None:
+            tls = read_profile(profile)
+        return cls(connect(kind, target, timeout, tls))
+
+    @classmethod
+    def _from_engine(cls, engine):
+        client = cls(None)
+        client._engine = engine
+        return client
 
     def close(self):
-        if self._sock is not None:
-            self._sock.close()
-            self._sock = None
+        with self._lock:
+            engine, self._engine = self._engine, None
+            sock, self._sock = self._sock, None
+            if engine is not None:
+                engine.close()
+            if sock is not None:
+                sock.close()
 
     def __enter__(self):
+        if self._engine is None and self._sock is None:
+            raise RuntimeError("Wardrobe client is closed")
         return self
 
     def __exit__(self, exc_type, exc, traceback):
@@ -23,9 +57,12 @@ class WardrobeClient:
         return False
 
     def execute(self, command):
-        if self._sock is None:
-            raise RuntimeError("Wardrobe client is closed")
-        return execute(self._sock, command)
+        with self._lock:
+            if self._engine is not None:
+                return json.loads(self._engine.execute_json(json.dumps(command, separators=(",", ":"))))
+            if self._sock is None or self._sock.fileno() == -1:
+                raise RuntimeError("Wardrobe client is closed")
+            return execute(self._sock, command)
 
     def upsert(self, payload, filter=None, options=None):
         result = self.execute(
@@ -73,8 +110,11 @@ class WardrobeClient:
         )
         return command_result(result, "count")
 
-    def clean(self, request=None):
+    def compact(self, request):
         return command_result(self.execute({"compact": request}), "compact")
+
+    def clean(self, request=None):
+        return self.compact(request)
 
     def create(self, request):
         return command_result(self.execute({"create": request}), "create")

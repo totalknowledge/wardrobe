@@ -15,9 +15,14 @@ impl ClientDriver {
         Self::open_with_tls(target, None)
     }
 
-    pub fn open_with_tls(
+    pub fn open_with_tls(target: &ConnectionTarget, tls: Option<&ClientTlsConfig>) -> Result<Self> {
+        Self::open_with_server_name(target, tls, None)
+    }
+
+    pub(crate) fn open_with_server_name(
         target: &ConnectionTarget,
         tls: Option<&ClientTlsConfig>,
+        server_name: Option<&str>,
     ) -> Result<Self> {
         match target {
             ConnectionTarget::EmbeddedPath(path) => Err(Error::new(
@@ -28,7 +33,7 @@ impl ClientDriver {
                 ),
             )),
             ConnectionTarget::Network { host, port } => Ok(Self::Network(
-                NetworkTransport::connect(host.clone(), *port, tls)?,
+                NetworkTransport::connect_with_server_name(host.clone(), *port, tls, server_name)?,
             )),
             ConnectionTarget::UnixSocket { path } => {
                 if tls.is_some() {
