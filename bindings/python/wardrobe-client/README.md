@@ -60,3 +60,26 @@ The context manager closes the client on exit. Call `client.close()` when openin
 Access defaults to `read_write`. Remote `read_only` opens raise `ValueError`. Use a profile for mutual TLS or pass `tls` with `ca_cert`, `client_cert`, `client_key`, and an optional `server_name`. Use plain TCP only for an explicitly unsecured loopback server. Unix sockets are available on supported platforms.
 
 `compact(request)` executes the canonical compaction command. The existing `clean(request)` method remains available.
+
+## Native Binary Values and BSON
+
+Local clients (`wardrobe-embedded`) accept native Python `bytes`, `bytearray`, and `memoryview` values directly inside document fields (including nested dicts and lists) and return `bytes` when reading binary fields, without JSON byte-array or Base64 conversion. Ordinary integer lists remain lists of integers.
+
+Call `client.execute_bson(command_bson)` with `bytes`, `bytearray`, or `memoryview` to execute a raw BSON command and receive a raw BSON `bytes` result (preserving all BSON binary subtypes). Remote TCP and Unix-socket transport currently supports JSON frames only and raises `NotImplementedError` for native binary payloads or `execute_bson`.
+
+```python
+from wardrobe_client import WardrobeClient
+
+with WardrobeClient.open("./wardrobe") as client:
+    client.upsert(
+        {
+            "_id": "@resource:mesh_01",
+            "name": "hero.glb",
+            "contents": b"\x00\xff\x80binary-payload",
+            "slice": memoryview(bytearray(b"\x01\x02\x03")),
+        },
+        "resource",
+    )
+    record = client.read("@resource:mesh_01")["Record"]
+    assert isinstance(record["contents"], bytes)
+```

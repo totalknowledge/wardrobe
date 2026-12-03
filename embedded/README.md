@@ -59,9 +59,11 @@ The embedded API exposes the canonical `read`, `upsert`, `delete`, `inspect`, `c
 
 ## Native Typed Values and BSON Interchange
 
-Documents flow through `WardrobeEngine` and WRDB version-2 storage as `DocumentValue` values, supporting native binary payloads (`Binary` / `BinarySubtype`) alongside JSON-compatible types and unsigned 64-bit integers.
+Documents flow through `WardrobeEngine`, `WardrobeClient`, and WRDB version-2 storage as `DocumentValue` values, supporting native binary payloads (`Binary` / `BinarySubtype`) alongside JSON-compatible types and unsigned 64-bit integers.
 
-- Deserialize BSON commands directly with `Command::from_bson_slice` / `Command::from_bson_document` and serialize results directly with `CommandResult::to_bson_vec` / `CommandResult::to_bson_document` without JSON conversion.
+- Execute raw BSON commands directly on a persistent local `WardrobeClient` or `WardrobeEngine` with `execute_bson(&[u8]) -> Result<Vec<u8>>` or `execute_bson_document(BsonDocument) -> Result<BsonDocument>`, or execute typed `Command` values with `execute_command`.
+- Deserialize and serialize BSON independently via `Command::from_bson_slice` / `Command::from_bson_document` and `CommandResult::to_bson_vec` / `CommandResult::to_bson_document` without JSON conversion.
+- Remote `WardrobeClient` connections currently use JSON protocol frames only; calling `execute_bson`, `execute_bson_document`, or `execute_command` with native binary values on a remote target returns `ErrorKind::Unsupported`.
 - JSON boundaries (`Command::from_json_slice`, `CommandResult::to_json_vec`, and `serde_json`) preserve native binary values using standard BSON Extended JSON v2 (`{"$binary": {"base64": "...", "subType": "00"}}`).
 - See [Storage Format Compatibility](../API.md#storage-format-compatibility) for WRDB version-2 binary encoding (`0x0B`), `u64` BSON boundary rules, and binary filtering/indexing limits.
 

@@ -1549,6 +1549,16 @@ impl WardrobeEngine {
         command.validate_access_mode(self.access_mode)?;
         boundary_execution::execute_command(self, command)
     }
+
+    pub fn execute_bson(&self, command_bson: &[u8]) -> Result<Vec<u8>> {
+        let command = Command::from_bson_slice(command_bson)?;
+        self.execute_command(command)?.to_bson_vec()
+    }
+
+    pub fn execute_bson_document(&self, command_document: bson::Document) -> Result<bson::Document> {
+        let command = Command::from_bson_document(command_document)?;
+        self.execute_command(command)?.to_bson_document()
+    }
 }
 
 impl Default for WardrobeEngineBuilder {

@@ -834,9 +834,98 @@ Passing a raw `StatusRequest` rather than a typed constructor returns `serde_jso
 
 ## Native Wardrobe Client
 
-The public `wardrobe-client.h` header defines the C ABI for the Wardrobe Client. Open a local `ReadWrite` or `ReadOnly` handle with `wardrobe_cabi_open`, execute canonical JSON commands on that handle with `wardrobe_cabi_execute`, and close it with `wardrobe_cabi_close`. Remote access to Wardrobe Server uses the same handle API and supports `ReadWrite`.
+The public `wardrobe-client.h` header defines the C ABI for the Wardrobe Client. Open a local `ReadWrite` or `ReadOnly` handle with `wardrobe_cabi_open`, execute canonical JSON commands with `wardrobe_cabi_execute` or canonical BSON commands with `wardrobe_cabi_execute_bson`, and close the handle with `wardrobe_cabi_close`. Remote access to Wardrobe Server uses the same handle API and supports `ReadWrite` JSON commands.
 
-Serialize calls on each handle and synchronize close with any thread that uses it. Open can report an owned JSON error through its optional output pointer. Execute returns an owned JSON result or an object with an `error` field. Both kinds of owned strings can outlive the handle and must be released with `wardrobe_cabi_free_string`. [Public header and pointer contract](bindings/c/include/wardrobe-client.h) · [Native distribution and linking](bindings/c/README.md)
+Serialize calls on each handle and synchronize close with any thread that uses it. Open can report an owned JSON error through its optional output pointer. `wardrobe_cabi_execute` returns an owned JSON result or an object with an `error` field; release it with `wardrobe_cabi_free_string`. `wardrobe_cabi_execute_bson` accepts an explicit command buffer pointer and byte length (preserving embedded zero bytes), writes a caller-owned BSON result buffer and byte length on success (returning `1`), or writes an owned JSON error string to `out_error` on failure (returning `0`). Release BSON result buffers with `wardrobe_cabi_free_bytes(result, result_length)` and error strings with `wardrobe_cabi_free_string`. Both owned results and error strings can outlive the handle. [Public header and pointer contract](bindings/c/include/wardrobe-client.h) · [Native distribution and linking](bindings/c/README.md)
+
+## Native Binary and BSON Client Examples
+
+Native binary values and BSON command execution are available on local persistent clients without converting binary payloads into JSON byte arrays or Base64 strings. Remote TCP and Unix-socket transport currently carries JSON frames only; remote BSON execution and remote commands containing native binary values return an explicit unsupported error rather than silently converting binary payloads into JSON.
+
+### C
+
+```c
+uint8_t *result = NULL;
+size_t result_length = 0;
+char *error = NULL;
+if (wardrobe_cabi_execute_bson(client, command_bson, command_length,
+                               &result, &result_length, &error)) {
+    /* Consume result[0..result_length] as a BSON CommandResult document. */
+    wardrobe_cabi_free_bytes(result, result_length);
+} else {
+    fprintf(stderr, "Wardrobe error: %s\n", error ? error : "unknown");
+    wardrobe_cabi_free_string(error);
+}
+```
+
+### Rust
+
+```rust
+use wardrobe_embedded::{
+    Binary, BinarySubtype, Command, DocumentMap, DocumentValue, OperationFilter,
+    OperationOptions, ReadResult, WardrobeClient,
+};
+
+let client = WardrobeClient::open("./wardrobe-data")?;
+let mut resource = DocumentMap::new();
+resource.insert("_id".into(), DocumentValue::String("@resource:shader".into()));
+resource.insert(
+    "contents".into(),
+    DocumentValue::binary_with_subtype(BinarySubtype::UserDefined(0x80), vec![0x00, 0xFF, 0x80]),
+);
+client.execute_command(Command::Upsert {
+    payload: DocumentValue::Object(resource),
+    filter: OperationFilter::drawer("resource"),
+    options: OperationOptions::default(),
+})?;
+let bson_result = client.execute_bson(&read_command_bson)?;
+```
+
+### Python
+
+```python
+from wardrobe_client import WardrobeClient
+
+with WardrobeClient.open("./wardrobe-data") as client:
+    client.upsert(
+        {"_id": "@resource:shader", "contents": b"\x00\xff\x80", "view": memoryview(b"\x01\x02")},
+        "resource",
+    )
+    record = client.read("@resource:shader")["Record"]
+    assert isinstance(record["contents"], bytes)
+    raw_bson_result = client.execute_bson(read_command_bson)
+```
+
+### JavaScript
+
+```javascript
+const { WardrobeClient } = require('@wardrobe/client');
+
+const client = await WardrobeClient.open('./wardrobe-data');
+await client.upsert(
+  { _id: '@resource:shader', contents: new Uint8Array([0x00, 0xff, 0x80]) },
+  'resource'
+);
+const record = await client.read('@resource:shader');
+const rawBsonResult = await client.executeBson(readCommandBson);
+await client.close();
+```
+
+### TypeScript
+
+```typescript
+import { WardrobeClient, type WardrobeDocument } from '@wardrobe/client';
+
+const client = await WardrobeClient.open('./wardrobe-data');
+const doc: WardrobeDocument = {
+  _id: '@resource:shader',
+  contents: new Uint8Array([0x00, 0xff, 0x80]),
+  raw: new ArrayBuffer(4)
+};
+await client.upsert(doc, 'resource');
+const bsonResult: Uint8Array = await client.executeBson(readCommandBson);
+await client.close();
+```
 
 ## Language Binding Status Contract
 

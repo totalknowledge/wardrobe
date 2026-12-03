@@ -39,6 +39,7 @@ pub use wrdb_lib::config::{
 };
 pub use wrdb_lib::core::reader::DatabaseReader;
 pub use wrdb_lib::core::recycler::Recycler;
+pub use bson::{Bson, Document as BsonDocument};
 pub use wrdb_lib::core::storage_format::{
     Binary, BinarySubtype, BsonBinaryFormat, DocumentMap, DocumentValue, NativeBinaryIndexFormat,
     StorageFormat,
@@ -135,10 +136,36 @@ impl WardrobeClient {
         match &self.backend {
             ClientBackend::Local(engine) => engine.execute_command(command),
             ClientBackend::Remote(client) => {
+                if command.contains_binary() {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "Remote Wardrobe transport does not support native binary payloads",
+                    ));
+                }
                 let result = client.execute_command(serde_json::to_value(command)?)?;
                 serde_json::from_value(result)
                     .map_err(|error| Error::new(ErrorKind::InvalidData, error))
             }
+        }
+    }
+
+    pub fn execute_bson(&self, command_bson: &[u8]) -> Result<Vec<u8>> {
+        match &self.backend {
+            ClientBackend::Local(engine) => engine.execute_bson(command_bson),
+            ClientBackend::Remote(_) => Err(Error::new(
+                ErrorKind::Unsupported,
+                "Remote Wardrobe transport does not support native BSON execution",
+            )),
+        }
+    }
+
+    pub fn execute_bson_document(&self, command_document: BsonDocument) -> Result<BsonDocument> {
+        match &self.backend {
+            ClientBackend::Local(engine) => engine.execute_bson_document(command_document),
+            ClientBackend::Remote(_) => Err(Error::new(
+                ErrorKind::Unsupported,
+                "Remote Wardrobe transport does not support native BSON execution",
+            )),
         }
     }
 

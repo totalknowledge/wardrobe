@@ -1,4 +1,4 @@
-use crate::wrdb_lib::core::storage_format::DocumentValue;
+use crate::wrdb_lib::core::storage_format::{DocumentMap, DocumentValue};
 use crate::wrdb_lib::drawer::VacuumReport;
 use crate::wrdb_lib::query::{OrderDirection, QueryModifiers};
 use crate::wrdb_lib::storage::{StorageCoordinate, StorageInventory, StorageLocator, StorageScope};
@@ -1823,6 +1823,405 @@ impl CommandResult {
             )),
         }
     }
+
+    pub fn to_document_value(&self) -> Result<DocumentValue> {
+        let mut root = DocumentMap::new();
+        match self {
+            Self::Upsert(result) => {
+                root.insert("upsert".to_string(), serialize_struct_to_document_value(result)?);
+            }
+            Self::Read(result) => {
+                root.insert("read".to_string(), result.to_document_value()?);
+            }
+            Self::Delete(result) => {
+                root.insert("delete".to_string(), serialize_struct_to_document_value(result)?);
+            }
+            Self::Inspect(result) => {
+                root.insert("inspect".to_string(), result.to_document_value()?);
+            }
+            Self::Count(count) => {
+                root.insert("count".to_string(), DocumentValue::UInt64(*count as u64));
+            }
+            Self::Compact(report) => {
+                root.insert("compact".to_string(), serialize_struct_to_document_value(report)?);
+            }
+            Self::Create(result) => {
+                root.insert("create".to_string(), serialize_struct_to_document_value(result)?);
+            }
+            Self::Alter(value) => {
+                root.insert("alter".to_string(), DocumentValue::from_json_value(value.clone())?);
+            }
+            Self::Drop(value) => {
+                root.insert("drop".to_string(), DocumentValue::from_json_value(value.clone())?);
+            }
+            Self::Backup(archive) => {
+                root.insert("backup".to_string(), serialize_struct_to_document_value(archive)?);
+            }
+            Self::Restore(report) => {
+                root.insert("restore".to_string(), serialize_struct_to_document_value(report)?);
+            }
+            Self::Grant(value) => {
+                root.insert("grant".to_string(), DocumentValue::from_json_value(value.clone())?);
+            }
+            Self::Revoke(value) => {
+                root.insert("revoke".to_string(), DocumentValue::from_json_value(value.clone())?);
+            }
+            Self::Status(value) => {
+                root.insert("status".to_string(), DocumentValue::from_json_value(value.clone())?);
+            }
+        }
+        Ok(DocumentValue::Object(root))
+    }
+}
+
+impl Command {
+    pub fn from_document_value(value: DocumentValue) -> Result<Self> {
+        let map = expect_doc_object("command", value)?;
+        let (variant, inner) = take_single_doc_entry(map, "command")?;
+        match variant.as_str() {
+            "upsert" => {
+                let mut fields = expect_doc_object("upsert", inner)?;
+                let payload = take_required_doc_field(&mut fields, "payload", "upsert")?;
+                let filter = OperationFilter::from_document_value(take_required_doc_field(
+                    &mut fields,
+                    "filter",
+                    "upsert",
+                )?)?;
+                let options = match fields.remove("options") {
+                    Some(options) => deserialize_struct_from_document_value(options)?,
+                    None => OperationOptions::default(),
+                };
+                reject_extra_doc_fields(&fields, "upsert")?;
+                Ok(Self::Upsert {
+                    payload,
+                    filter,
+                    options,
+                })
+            }
+            "read" => {
+                let (filter, options) = parse_doc_filter_and_options("read", inner)?;
+                Ok(Self::Read { filter, options })
+            }
+            "delete" => {
+                let (filter, options) = parse_doc_filter_and_options("delete", inner)?;
+                Ok(Self::Delete { filter, options })
+            }
+            "inspect" => {
+                let (filter, options) = parse_doc_filter_and_options("inspect", inner)?;
+                Ok(Self::Inspect { filter, options })
+            }
+            "count" => {
+                let (filter, options) = parse_doc_filter_and_options("count", inner)?;
+                Ok(Self::Count { filter, options })
+            }
+            "compact" => Ok(Self::Compact(deserialize_struct_from_document_value(inner)?)),
+            "create" => Ok(Self::Create(deserialize_struct_from_document_value(inner)?)),
+            "alter" => Ok(Self::Alter(deserialize_struct_from_document_value(inner)?)),
+            "drop" => Ok(Self::Drop(deserialize_struct_from_document_value(inner)?)),
+            "backup" => {
+                let mut fields = expect_doc_object("backup", inner)?;
+                let source_path = expect_doc_string(
+                    "source_path",
+                    take_required_doc_field(&mut fields, "source_path", "backup")?,
+                )?;
+                reject_extra_doc_fields(&fields, "backup")?;
+                Ok(Self::Backup { source_path })
+            }
+            "restore" => {
+                let mut fields = expect_doc_object("restore", inner)?;
+                let destination_path = expect_doc_string(
+                    "destination_path",
+                    take_required_doc_field(&mut fields, "destination_path", "restore")?,
+                )?;
+                let archive: BackupArchive = deserialize_struct_from_document_value(
+                    take_required_doc_field(&mut fields, "archive", "restore")?,
+                )?;
+                reject_extra_doc_fields(&fields, "restore")?;
+                Ok(Self::Restore {
+                    destination_path,
+                    archive,
+                })
+            }
+            "grant" => Ok(Self::Grant(deserialize_struct_from_document_value(inner)?)),
+            "revoke" => Ok(Self::Revoke(deserialize_struct_from_document_value(inner)?)),
+            "status" => Ok(Self::Status(deserialize_struct_from_document_value(inner)?)),
+            "execute_for_tenant" => {
+                let mut fields = expect_doc_object("execute_for_tenant", inner)?;
+                let tenant_id = expect_doc_string(
+                    "tenant_id",
+                    take_required_doc_field(&mut fields, "tenant_id", "execute_for_tenant")?,
+                )?;
+                let database_name = expect_doc_string(
+                    "database_name",
+                    take_required_doc_field(&mut fields, "database_name", "execute_for_tenant")?,
+                )?;
+                let schema_name = expect_doc_string(
+                    "schema_name",
+                    take_required_doc_field(&mut fields, "schema_name", "execute_for_tenant")?,
+                )?;
+                let command_value =
+                    take_required_doc_field(&mut fields, "command", "execute_for_tenant")?;
+                reject_extra_doc_fields(&fields, "execute_for_tenant")?;
+                Ok(Self::ExecuteForTenant {
+                    tenant_id,
+                    database_name,
+                    schema_name,
+                    command: Box::new(Self::from_document_value(command_value)?),
+                })
+            }
+            "execute" => {
+                let mut fields = expect_doc_object("execute", inner)?;
+                let coordinate: StorageCoordinate = deserialize_struct_from_document_value(
+                    take_required_doc_field(&mut fields, "coordinate", "execute")?,
+                )?;
+                let command_value = take_required_doc_field(&mut fields, "command", "execute")?;
+                reject_extra_doc_fields(&fields, "execute")?;
+                Ok(Self::Execute {
+                    coordinate,
+                    command: Box::new(Self::from_document_value(command_value)?),
+                })
+            }
+            "execute_in_scope" => {
+                let mut fields = expect_doc_object("execute_in_scope", inner)?;
+                let scope: StorageScope = deserialize_struct_from_document_value(
+                    take_required_doc_field(&mut fields, "scope", "execute_in_scope")?,
+                )?;
+                let command_value =
+                    take_required_doc_field(&mut fields, "command", "execute_in_scope")?;
+                reject_extra_doc_fields(&fields, "execute_in_scope")?;
+                Ok(Self::ExecuteInScope {
+                    scope,
+                    command: Box::new(Self::from_document_value(command_value)?),
+                })
+            }
+            other => Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("Unsupported command variant '{other}'"),
+            )),
+        }
+    }
+}
+
+impl OperationFilter {
+    pub(crate) fn from_document_value(value: DocumentValue) -> Result<Self> {
+        match value {
+            DocumentValue::String(variant) if variant == "None" => Ok(Self::None),
+            DocumentValue::Object(map) => {
+                let (variant, inner) = take_single_doc_entry(map, "operation filter")?;
+                match variant.as_str() {
+                    "Drawer" => Ok(Self::Drawer(expect_doc_string("Drawer", inner)?)),
+                    "Pointer" => Ok(Self::Pointer(expect_doc_string("Pointer", inner)?)),
+                    "Query" => Ok(Self::Query(inner)),
+                    "Many" => {
+                        let DocumentValue::Array(items) = inner else {
+                            return Err(Error::new(
+                                ErrorKind::InvalidInput,
+                                "OperationFilter::Many must be an array",
+                            ));
+                        };
+                        let mut filters = Vec::with_capacity(items.len());
+                        for item in items {
+                            filters.push(Self::from_document_value(item)?);
+                        }
+                        Ok(Self::Many(filters))
+                    }
+                    other => Err(Error::new(
+                        ErrorKind::InvalidInput,
+                        format!("Unsupported operation filter variant '{other}'"),
+                    )),
+                }
+            }
+            _ => Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Invalid operation filter representation",
+            )),
+        }
+    }
+}
+
+impl ReadResult {
+    pub(crate) fn to_document_value(&self) -> Result<DocumentValue> {
+        let mut root = DocumentMap::new();
+        match self {
+            Self::Records(records) => {
+                root.insert("Records".to_string(), DocumentValue::Array(records.clone()));
+            }
+            Self::Page(page) => {
+                let mut body = DocumentMap::new();
+                body.insert(
+                    "records".to_string(),
+                    DocumentValue::Array(page.records.clone()),
+                );
+                body.insert(
+                    "pagination".to_string(),
+                    serialize_struct_to_document_value(&page.pagination)?,
+                );
+                root.insert("Page".to_string(), DocumentValue::Object(body));
+            }
+            Self::Record(record) => {
+                root.insert(
+                    "Record".to_string(),
+                    record.clone().unwrap_or(DocumentValue::Null),
+                );
+            }
+            Self::Pointers(pointers) => {
+                root.insert(
+                    "Pointers".to_string(),
+                    DocumentValue::Array(
+                        pointers
+                            .iter()
+                            .cloned()
+                            .map(DocumentValue::String)
+                            .collect(),
+                    ),
+                );
+            }
+            Self::Exists(exists) => {
+                root.insert("Exists".to_string(), DocumentValue::Bool(*exists));
+            }
+        }
+        Ok(DocumentValue::Object(root))
+    }
+}
+
+impl InspectResult {
+    pub(crate) fn to_document_value(&self) -> Result<DocumentValue> {
+        let mut root = DocumentMap::new();
+        match self {
+            Self::Drawer(metrics) => {
+                root.insert(
+                    "Drawer".to_string(),
+                    serialize_struct_to_document_value(metrics)?,
+                );
+            }
+            Self::Record(record) => {
+                root.insert(
+                    "Record".to_string(),
+                    record.clone().unwrap_or(DocumentValue::Null),
+                );
+            }
+            Self::Query(records) => {
+                root.insert("Query".to_string(), DocumentValue::Array(records.clone()));
+            }
+            Self::Storage(diagnosis) => {
+                root.insert(
+                    "Storage".to_string(),
+                    serialize_struct_to_document_value(diagnosis)?,
+                );
+            }
+            Self::Path(report) => {
+                root.insert(
+                    "Path".to_string(),
+                    serialize_struct_to_document_value(report)?,
+                );
+            }
+        }
+        Ok(DocumentValue::Object(root))
+    }
+}
+
+fn take_single_doc_entry(map: DocumentMap, label: &str) -> Result<(String, DocumentValue)> {
+    let mut entries = map.into_iter();
+    let Some(first) = entries.next() else {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("{label} object must contain exactly one entry"),
+        ));
+    };
+    if entries.next().is_some() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("{label} object must contain exactly one entry"),
+        ));
+    }
+    Ok(first)
+}
+
+fn expect_doc_object(field: &str, value: DocumentValue) -> Result<DocumentMap> {
+    match value {
+        DocumentValue::Object(map) => Ok(map),
+        _ => Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("Field '{field}' must be an object"),
+        )),
+    }
+}
+
+fn expect_doc_string(field: &str, value: DocumentValue) -> Result<String> {
+    match value {
+        DocumentValue::String(string) => Ok(string),
+        _ => Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("Field '{field}' must be a string"),
+        )),
+    }
+}
+
+fn take_required_doc_field(
+    fields: &mut DocumentMap,
+    field: &str,
+    context: &str,
+) -> Result<DocumentValue> {
+    fields.remove(field).ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("Missing required field '{field}' in {context}"),
+        )
+    })
+}
+
+fn reject_extra_doc_fields(fields: &DocumentMap, context: &str) -> Result<()> {
+    if let Some(extra) = fields.keys().next() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!("Unexpected field '{extra}' in {context}"),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_doc_filter_and_options(
+    context: &str,
+    inner: DocumentValue,
+) -> Result<(OperationFilter, OperationOptions)> {
+    let mut fields = expect_doc_object(context, inner)?;
+    let filter = OperationFilter::from_document_value(take_required_doc_field(
+        &mut fields,
+        "filter",
+        context,
+    )?)?;
+    let options = match fields.remove("options") {
+        Some(options) => deserialize_struct_from_document_value(options)?,
+        None => OperationOptions::default(),
+    };
+    reject_extra_doc_fields(&fields, context)?;
+    Ok((filter, options))
+}
+
+fn serialize_struct_to_document_value<T>(value: &T) -> Result<DocumentValue>
+where
+    T: Serialize,
+{
+    let json = serde_json::to_value(value).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("Failed to serialize value: {error}"),
+        )
+    })?;
+    DocumentValue::from_json_value(json)
+}
+
+fn deserialize_struct_from_document_value<T>(value: DocumentValue) -> Result<T>
+where
+    T: DeserializeOwned,
+{
+    let json = value.to_json_value()?;
+    serde_json::from_value(json).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("Failed to deserialize value: {error}"),
+        )
+    })
 }
 
 fn decode_bson_document_slice(bytes: &[u8]) -> Result<Document> {

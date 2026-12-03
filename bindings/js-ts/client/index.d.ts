@@ -119,6 +119,21 @@ export declare function relationshipRequest(
   targetDrawer: string
 ): RelationshipRequest;
 
+export type WardrobeBinaryInput = Uint8Array | ArrayBuffer;
+
+export type WardrobeDocumentValue =
+  | null
+  | boolean
+  | number
+  | string
+  | WardrobeBinaryInput
+  | WardrobeDocumentValue[]
+  | { [key: string]: WardrobeDocumentValue };
+
+export interface WardrobeDocument {
+  [key: string]: WardrobeDocumentValue;
+}
+
 export class WardrobeClient {
   static open(connectionString: string, options?: ClientOptions): Promise<WardrobeClient>;
   static openWithProfile(
@@ -131,6 +146,7 @@ export class WardrobeClient {
   ): Promise<WardrobeClient>;
   close(): Promise<void>;
   execute(command: object): Promise<unknown>;
+  executeBson(commandBson: WardrobeBinaryInput): Promise<Uint8Array>;
   upsert(payload: any, filter?: OperationFilter, options?: OperationOptions): Promise<any>;
   read(filter?: OperationFilter, options?: OperationOptions): Promise<any>;
   delete(filter?: OperationFilter, options?: OperationOptions): Promise<any>;

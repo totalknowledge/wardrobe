@@ -1,4 +1,9 @@
-use wardrobe_embedded::{AccessMode, Command, WardrobeClient};
+use napi::bindgen_prelude::ValidateNapiValue;
+use napi::{
+    Env, JsArrayBuffer, JsBuffer, JsObject, JsTypedArray, JsTypedArrayValue, JsUnknown, NapiRaw,
+    TypedArrayType, ValueType,
+};
+use wardrobe_embedded::{AccessMode, Command, DocumentMap, DocumentValue, WardrobeClient};
 
 pub const NPM_PACKAGE_NAMES: &[&str] = &["@wardrobe/client", "@wardrobe/embedded"];
 pub const CRATE_NAME: &str = "wardrobe-js-ts";
@@ -168,6 +173,30 @@ impl NativeClient {
     }
 
     #[napi]
+    pub fn execute_value(&self, env: Env, command: JsUnknown) -> napi::Result<JsUnknown> {
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| napi::Error::from_reason("Wardrobe client is closed"))?;
+        let doc_value = js_to_document_value(&env, command)?;
+        let parsed = Command::from_document_value(doc_value).map_err(native_error)?;
+        let result = client.execute_command(parsed).map_err(native_error)?;
+        let result_value = result.to_document_value().map_err(native_error)?;
+        document_value_to_js(&env, result_value)
+    }
+
+    #[napi]
+    pub fn execute_bson(&self, env: Env, command_bson: JsUnknown) -> napi::Result<JsTypedArray> {
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| napi::Error::from_reason("Wardrobe client is closed"))?;
+        let bytes = extract_js_binary(&env, command_bson)?;
+        let result = client.execute_bson(&bytes).map_err(native_error)?;
+        bytes_to_js_uint8array(&env, result)
+    }
+
+    #[napi]
     pub fn close(&mut self) {
         self.client = None;
     }
@@ -175,6 +204,133 @@ impl NativeClient {
 
 fn native_error(error: impl ToString) -> napi::Error {
     napi::Error::from_reason(error.to_string())
+}
+
+fn is_js_arraybuffer(env: &Env, value: &JsUnknown) -> bool {
+    match unsafe { JsArrayBuffer::validate(env.raw(), value.raw()) } {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn extract_js_binary(env: &Env, value: JsUnknown) -> napi::Result<Vec<u8>> {
+    if value.is_buffer()? {
+        let buffer = JsBuffer::try_from(value)?;
+        return Ok(buffer.into_value()?.as_ref().to_vec());
+    }
+    if value.is_typedarray()? {
+        let typed = JsTypedArray::try_from(value)?;
+        let view = typed.into_value()?;
+        if view.typedarray_type != TypedArrayType::Uint8 {
+            return Err(napi::Error::from_reason(
+                "Expected Uint8Array, Buffer, or ArrayBuffer for binary value",
+            ));
+        }
+        return Ok(<JsTypedArrayValue as AsRef<[u8]>>::as_ref(&view).to_vec());
+    }
+    if is_js_arraybuffer(env, &value) {
+        let buffer = JsArrayBuffer::try_from(value)?;
+        return Ok(buffer.into_value()?.as_ref().to_vec());
+    }
+    Err(napi::Error::from_reason(
+        "Expected Uint8Array, Buffer, or ArrayBuffer for binary value",
+    ))
+}
+
+fn bytes_to_js_uint8array(env: &Env, bytes: Vec<u8>) -> napi::Result<JsTypedArray> {
+    let length = bytes.len();
+    let buffer = env.create_arraybuffer_with_data(bytes)?;
+    buffer
+        .into_raw()
+        .into_typedarray(TypedArrayType::Uint8, length, 0)
+}
+
+fn js_to_document_value(env: &Env, value: JsUnknown) -> napi::Result<DocumentValue> {
+    match value.get_type()? {
+        ValueType::Null | ValueType::Undefined => Ok(DocumentValue::Null),
+        ValueType::Boolean => Ok(DocumentValue::Bool(value.coerce_to_bool()?.get_value()?)),
+        ValueType::Number => {
+            let number = value.coerce_to_number()?.get_double()?;
+            if !number.is_finite() {
+                return Err(napi::Error::from_reason(
+                    "Non-finite floating-point value is not supported",
+                ));
+            }
+            if number.fract() == 0.0
+                && (-9_007_199_254_740_991.0..=9_007_199_254_740_991.0).contains(&number)
+            {
+                Ok(DocumentValue::Int64(number as i64))
+            } else {
+                Ok(DocumentValue::Double(number))
+            }
+        }
+        ValueType::String => Ok(DocumentValue::String(
+            value.coerce_to_string()?.into_utf8()?.into_owned()?,
+        )),
+        ValueType::Object => {
+            if value.is_buffer()? || value.is_typedarray()? || is_js_arraybuffer(env, &value) {
+                return Ok(DocumentValue::binary(extract_js_binary(env, value)?));
+            }
+            if value.is_array()? {
+                let array = value.coerce_to_object()?;
+                let length = array.get_array_length()?;
+                let mut items = Vec::with_capacity(length as usize);
+                for index in 0..length {
+                    let element: JsUnknown = array.get_element(index)?;
+                    items.push(js_to_document_value(env, element)?);
+                }
+                return Ok(DocumentValue::Array(items));
+            }
+            let object = value.coerce_to_object()?;
+            let keys = JsObject::keys(&object)?;
+            let mut map = DocumentMap::new();
+            for key in keys {
+                let property: JsUnknown = object.get_named_property(&key)?;
+                if property.get_type()? == ValueType::Undefined {
+                    continue;
+                }
+                map.insert(key, js_to_document_value(env, property)?);
+            }
+            Ok(DocumentValue::Object(map))
+        }
+        other => Err(napi::Error::from_reason(format!(
+            "Unsupported JavaScript value type for Wardrobe document: {other:?}"
+        ))),
+    }
+}
+
+fn document_value_to_js(env: &Env, value: DocumentValue) -> napi::Result<JsUnknown> {
+    match value {
+        DocumentValue::Null => Ok(env.get_null()?.into_unknown()),
+        DocumentValue::Bool(b) => Ok(env.get_boolean(b)?.into_unknown()),
+        DocumentValue::Int64(i) => Ok(env.create_int64(i)?.into_unknown()),
+        DocumentValue::UInt64(u) => {
+            if let Ok(signed) = i64::try_from(u) {
+                Ok(env.create_int64(signed)?.into_unknown())
+            } else {
+                Ok(env.create_double(u as f64)?.into_unknown())
+            }
+        }
+        DocumentValue::Double(f) => Ok(env.create_double(f)?.into_unknown()),
+        DocumentValue::String(s) => Ok(env.create_string(&s)?.into_unknown()),
+        DocumentValue::Binary(bin) => Ok(bytes_to_js_uint8array(env, bin.bytes)?.into_unknown()),
+        DocumentValue::Array(items) => {
+            let mut array = env.create_array_with_length(items.len())?;
+            for (index, item) in items.into_iter().enumerate() {
+                let index_u32 = u32::try_from(index)
+                    .map_err(|_| napi::Error::from_reason("Array length exceeds u32"))?;
+                array.set_element(index_u32, document_value_to_js(env, item)?)?;
+            }
+            Ok(array.into_unknown())
+        }
+        DocumentValue::Object(map) => {
+            let mut object = env.create_object()?;
+            for (key, item) in map {
+                object.set_named_property(&key, document_value_to_js(env, item)?)?;
+            }
+            Ok(object.into_unknown())
+        }
+    }
 }
 
 fn parse_command(command_json: &str) -> napi::Result<Command> {

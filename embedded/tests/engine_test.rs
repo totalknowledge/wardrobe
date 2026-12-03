@@ -8486,3 +8486,119 @@ fn issue_19_multi_megabyte_binary_resource_stored_contiguously() {
         }))
     );
 }
+
+#[test]
+fn issue_18_rust_client_supports_local_bson_and_rejects_remote_binary_explicitly() {
+    use bson::{Binary, Bson, doc, spec::BinarySubtype};
+    use std::net::TcpListener;
+
+    let database = TempDatabase::new("issue_18_rust_client_bson");
+    let target = database.path.to_string_lossy().into_owned();
+    let client = WardrobeClient::open(&target).expect("local client should open");
+
+    let payload_bytes: Vec<u8> = (0u8..=255u8).chain([0x00, 0xFF, 0x00]).collect();
+    let upsert_doc = doc! {
+        "upsert": {
+            "payload": {
+                "_id": "@resource:r1",
+                "name": "sound.ogg",
+                "contents": Binary {
+                    subtype: BinarySubtype::UserDefined(0x80),
+                    bytes: payload_bytes.clone(),
+                },
+                "ints": [1_i64, 2_i64, 3_i64],
+            },
+            "filter": { "Drawer": "resource" },
+            "options": {},
+        }
+    };
+    let upsert_res = client
+        .execute_bson_document(upsert_doc)
+        .expect("local execute_bson_document should succeed");
+    assert!(upsert_res.contains_key("upsert"));
+
+    let read_bytes = encode_bson_doc(&doc! {
+        "read": {
+            "filter": { "Pointer": "@resource:r1" },
+            "options": {},
+        }
+    });
+    let result_bytes = client
+        .execute_bson(&read_bytes)
+        .expect("local execute_bson should succeed");
+    let result_doc = bson::Document::from_reader(&mut io::Cursor::new(&result_bytes))
+        .expect("valid bson result");
+    let record = result_doc
+        .get_document("read")
+        .expect("read")
+        .get_document("Record")
+        .expect("Record");
+    assert_eq!(
+        record.get("contents"),
+        Some(&Bson::Binary(Binary {
+            subtype: BinarySubtype::UserDefined(0x80),
+            bytes: payload_bytes,
+        }))
+    );
+    assert!(matches!(record.get("ints"), Some(Bson::Array(_))));
+    client.close();
+
+    WardrobeClient::open(&target)
+        .expect("reopen ReadWrite to checkpoint WAL")
+        .close();
+
+    let ro_client =
+        WardrobeClient::open_with_mode(&target, AccessMode::ReadOnly).expect("ro open");
+    assert!(ro_client.execute_bson(&read_bytes).is_ok());
+    let ro_err = ro_client
+        .execute_bson(&encode_bson_doc(&doc! {
+            "delete": {
+                "filter": { "Pointer": "@resource:r1" },
+                "options": {},
+            }
+        }))
+        .expect_err("ReadOnly must reject BSON delete");
+    assert!(
+        ro_err
+            .get_ref()
+            .and_then(|err| err.downcast_ref::<AccessModeError>())
+            .is_some()
+    );
+    assert!(ro_err.to_string().contains("ReadOnly"));
+    ro_client.close();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let uri = format!("wardrobe://{}", listener.local_addr().unwrap());
+    let accept_handle = thread::spawn(move || {
+        let _ = listener.accept();
+    });
+    let remote = WardrobeClient::open(&uri).expect("remote client should connect");
+    assert_eq!(
+        remote
+            .execute_bson(&read_bytes)
+            .expect_err("remote execute_bson must return Unsupported")
+            .kind(),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        remote
+            .execute_bson_document(doc! { "count": { "filter": { "Drawer": "resource" }, "options": {} } })
+            .expect_err("remote execute_bson_document must return Unsupported")
+            .kind(),
+        ErrorKind::Unsupported
+    );
+    let binary_cmd = Command::Upsert {
+        payload: wardrobe_embedded::DocumentValue::binary(vec![1, 2, 3]),
+        filter: OperationFilter::drawer("resource"),
+        options: OperationOptions::default(),
+    };
+    assert_eq!(
+        remote
+            .execute_command(binary_cmd)
+            .expect_err("remote execute_command with binary must return Unsupported")
+            .kind(),
+        ErrorKind::Unsupported
+    );
+    remote.close();
+    let _ = accept_handle.join();
+}

@@ -34,10 +34,25 @@ Use a fresh directory for each `write` invocation. Each `read` invocation reopen
 
 - Open with `wardrobe_cabi_open` and `WARDROBE_READ_WRITE` to create or write a local database. `WARDROBE_READ_ONLY` opens initialized local storage that needs no recovery and rejects mutations. Both modes acquire an exclusive lock and require write permission on the storage directory for that transient lock. ReadOnly preserves persistent database contents.
 - Pass a null profile for local access and for remote connections that use Unix sockets or explicitly unsecured loopback TCP. Pass a certificate profile path for authenticated TCP. Remote access supports ReadWrite.
-- Reuse the returned opaque handle for multiple calls to `wardrobe_cabi_execute`. Pass a NUL-terminated UTF-8 string containing a canonical JSON `Command`. Serialize calls on the same handle, including close, using caller-provided synchronization when sharing it across threads. [Wardrobe API](../../API.md)
-- Check for a null handle on open. An optional writable `char **` receives an owned JSON error string on failure and null on success. Execution returns an owned JSON `CommandResult` or an object with an `error` field. Check for a null result before decoding it.
-- Treat returned strings as read-only and release each owned string with `wardrobe_cabi_free_string`. Results can outlive the handle. `wardrobe_cabi_version` returns a borrowed string valid for the lifetime of the loaded library.
+- Reuse the returned opaque handle for multiple calls to `wardrobe_cabi_execute` (JSON) and `wardrobe_cabi_execute_bson` (BSON). For JSON, pass a NUL-terminated UTF-8 string containing a canonical JSON `Command`. For BSON, pass an explicit `(const uint8_t *command_bson, size_t command_length)` buffer; embedded zero bytes are preserved without JSON or Base64 conversion. Serialize calls on the same handle, including close, using caller-provided synchronization when sharing it across threads. [Wardrobe API](../../API.md)
+- Check for a null handle on open. An optional writable `char **` receives an owned JSON error string on failure and null on success. `wardrobe_cabi_execute` returns an owned JSON `CommandResult` or an object with an `error` field. `wardrobe_cabi_execute_bson` returns `1` on success with a caller-owned BSON `CommandResult` buffer in `(*out_result, *out_result_length)`, or `0` on failure with `*out_result = NULL`, `*out_result_length = 0`, and an optional owned JSON error string in `*out_error`.
+- Treat returned strings and binary buffers as read-only. Release each owned string with `wardrobe_cabi_free_string`, and release each owned binary buffer with `wardrobe_cabi_free_bytes(buffer, length)` using the exact pointer and byte length returned by the same library instance. Both strings and binary buffers can outlive the handle. Passing `NULL` to `wardrobe_cabi_free_string` or `(NULL, _)` / `(_, 0)` to `wardrobe_cabi_free_bytes` is a safe no-op. `wardrobe_cabi_version` returns a borrowed string valid for the lifetime of the loaded library.
+- Native BSON execution is supported for local client handles (`ReadWrite` and `ReadOnly`). Remote TCP and Unix-socket transport currently supports JSON frames only and returns an explicit error if `wardrobe_cabi_execute_bson` is invoked on a remote handle.
 - Call `wardrobe_cabi_close` once to consume the handle, release its resources, and release the local lock. Existing ReadWrite durability guarantees apply. Discard copies of the handle after closing it.
+
+```c
+uint8_t *result = NULL;
+size_t result_length = 0;
+char *error = NULL;
+if (wardrobe_cabi_execute_bson(client, command_bson, command_length,
+                               &result, &result_length, &error)) {
+    /* Decode result[0..result_length] as a canonical BSON CommandResult. */
+    wardrobe_cabi_free_bytes(result, result_length);
+} else {
+    fprintf(stderr, "Wardrobe BSON error: %s\n", error ? error : "unknown");
+    wardrobe_cabi_free_string(error);
+}
+```
 
 The public header lists every exported function, including the stateless compatibility helpers, and defines valid pointer usage. [wardrobe-client.h](include/wardrobe-client.h)
 

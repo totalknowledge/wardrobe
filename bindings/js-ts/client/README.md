@@ -56,3 +56,24 @@ await inventory('wardrobe://127.0.0.1:24842', { profile: './profiles/admin/profi
 `open` and command failures reject their promises. Handle errors with `try/catch` or a rejection handler. A client runs commands in submission order. Close releases the connection or engine after queued commands finish and rejects subsequent commands.
 
 The default access mode is `read_write`. Remote `read_only` opens are rejected. `compact(request)` uses the canonical operation name. The existing `clean(request)` method remains available for callers that already use it.
+
+## Native Binary Values and BSON
+
+Local clients (`@wardrobe/embedded`) accept native `Uint8Array`, Node.js `Buffer`, and `ArrayBuffer` values directly inside document fields (including nested objects and arrays) and return `Uint8Array` when reading binary fields, without JSON byte-array or Base64 conversion. Ordinary number arrays remain JavaScript arrays.
+
+Call `await client.executeBson(commandBson)` with a `Uint8Array`, `Buffer`, or `ArrayBuffer` to execute a raw BSON command and receive a `Uint8Array` BSON result (preserving all BSON binary subtypes). Remote TCP and Unix-socket transport currently supports JSON frames only and rejects native binary payloads or `executeBson` explicitly.
+
+```ts
+import { WardrobeClient, type WardrobeDocument } from '@wardrobe/client';
+
+const client = await WardrobeClient.open('./wardrobe');
+const doc: WardrobeDocument = {
+  _id: '@resource:shader_01',
+  name: 'water.spv',
+  contents: new Uint8Array([0x00, 0xff, 0x80, 0x01])
+};
+await client.upsert(doc, 'resource');
+const record = await client.read('@resource:shader_01');
+// record.contents is a Uint8Array with the exact stored bytes.
+await client.close();
+```

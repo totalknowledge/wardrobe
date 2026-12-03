@@ -5,6 +5,16 @@ from .model import command_result, normalize_filter, normalize_options
 from .protocol import connect, connection_target, execute, read_profile
 
 
+def _contains_binary(value):
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return True
+    if isinstance(value, dict):
+        return any(_contains_binary(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_binary(item) for item in value)
+    return False
+
+
 class WardrobeClient:
     def __init__(self, sock):
         self._sock = sock
@@ -59,10 +69,30 @@ class WardrobeClient:
     def execute(self, command):
         with self._lock:
             if self._engine is not None:
-                return json.loads(self._engine.execute_json(json.dumps(command, separators=(",", ":"))))
+                if hasattr(self._engine, "execute_value"):
+                    return self._engine.execute_value(command)
+                return json.loads(
+                    self._engine.execute_json(json.dumps(command, separators=(",", ":")))
+                )
             if self._sock is None or self._sock.fileno() == -1:
                 raise RuntimeError("Wardrobe client is closed")
+            if _contains_binary(command):
+                raise NotImplementedError(
+                    "Remote Wardrobe transport does not support native binary payloads"
+                )
             return execute(self._sock, command)
+
+    def execute_bson(self, command_bson):
+        if not isinstance(command_bson, (bytes, bytearray, memoryview)):
+            raise TypeError("command_bson must be bytes, bytearray, or memoryview")
+        with self._lock:
+            if self._engine is not None:
+                return self._engine.execute_bson(command_bson)
+            if self._sock is None or self._sock.fileno() == -1:
+                raise RuntimeError("Wardrobe client is closed")
+            raise NotImplementedError(
+                "Remote Wardrobe transport does not support native BSON execution"
+            )
 
     def upsert(self, payload, filter=None, options=None):
         result = self.execute(

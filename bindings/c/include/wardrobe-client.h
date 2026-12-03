@@ -2,6 +2,7 @@
 #define WARDROBE_CLIENT_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -44,6 +45,39 @@ WardrobeCClient *wardrobe_cabi_open(const char *target, int access_mode,
  */
 char *wardrobe_cabi_execute(WardrobeCClient *client, const char *command_json);
 
+/* Execute one canonical BSON Command against a live handle using explicit
+ * buffer lengths. Embedded zero bytes are preserved in both input and output.
+ *
+ * Input buffer ownership and lifetime: command_bson is borrowed read-only for
+ * the duration of the call; Wardrobe retains no pointer to it after return.
+ *
+ * Output buffer ownership and lifetime: out_result and out_result_length must
+ * be non-null writable pointers. On entry, when non-null, *out_result is set
+ * to NULL, *out_result_length to 0, and *out_error to NULL.
+ *
+ * Returns 1 on success and 0 on failure.
+ * - On success, *out_result receives a caller-owned BSON CommandResult buffer
+ *   of *out_result_length bytes that can outlive the client handle. Release it
+ *   exactly once with wardrobe_cabi_free_bytes(*out_result, *out_result_length)
+ *   using the same library instance.
+ * - On failure (including NULL client, NULL output pointers, NULL or
+ *   zero-length command_bson, invalid buffer length, malformed BSON,
+ *   unsupported command or remote BSON transport, or ReadOnly mutation
+ *   rejection), *out_result is NULL, *out_result_length is 0, and when
+ *   out_error is non-null, *out_error receives an owned NUL-terminated JSON
+ *   error string ({"error": "..."}) when available. Release *out_error with
+ *   wardrobe_cabi_free_string.
+ *
+ * Callers must serialize calls on each handle, including close, using their
+ * own synchronization if they share the handle across threads.
+ */
+int wardrobe_cabi_execute_bson(WardrobeCClient *client,
+                               const uint8_t *command_bson,
+                               size_t command_length,
+                               uint8_t **out_result,
+                               size_t *out_result_length,
+                               char **out_error);
+
 /* Close consumes a live handle and releases its resources, including the
  * local storage lock. Discard all copies of the pointer after close. Existing
  * durability guarantees apply to ReadWrite. ReadOnly preserves persistent
@@ -57,6 +91,14 @@ void wardrobe_cabi_close(WardrobeCClient *client);
  * foreign, or previously freed pointers are invalid. NULL is a no-op.
  */
 void wardrobe_cabi_free_string(char *value);
+
+/* Treat owned binary buffers as read-only and release each exactly once with
+ * this function using the exact pointer and byte length returned by
+ * wardrobe_cabi_execute_bson from the same library instance. Passing NULL or a
+ * zero length is a no-op. Arbitrary, interior, foreign, wrong-length, or
+ * previously freed buffers are invalid.
+ */
+void wardrobe_cabi_free_bytes(uint8_t *buffer, size_t length);
 
 /* Borrowed NUL-terminated version string for the lifetime of the library.
  * Format: "wardrobe-cabi-" followed by WARDROBE_CLIENT_VERSION. Keep it

@@ -12,7 +12,10 @@ export type {
   OperationFilter,
   StorageInventory,
   StatusRequest,
-  RelationshipRequest
+  RelationshipRequest,
+  WardrobeBinaryInput,
+  WardrobeDocumentValue,
+  WardrobeDocument
 } from '@wardrobe/client';
 
 export declare const PACKAGE_NAME: '@wardrobe/embedded';

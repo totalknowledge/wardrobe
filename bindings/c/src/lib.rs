@@ -35,6 +35,19 @@ pub unsafe extern "C" fn wardrobe_cabi_free_string(value: *mut c_char) {
     });
 }
 
+/// # Safety
+/// A non-null buffer with non-zero length must be an outstanding slice returned
+/// by `wardrobe_cabi_execute_bson` from this library with the exact same length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_cabi_free_bytes(buffer: *mut u8, length: usize) {
+    let _ = catch_unwind(|| {
+        if !buffer.is_null() && length > 0 {
+            let slice_ptr = ptr::slice_from_raw_parts_mut(buffer, length);
+            drop(unsafe { Box::from_raw(slice_ptr) });
+        }
+    });
+}
+
 unsafe fn input<'a>(value: *const c_char) -> Result<&'a str> {
     if value.is_null() {
         return Err(Error::new(
@@ -140,6 +153,93 @@ pub unsafe extern "C" fn wardrobe_cabi_execute(
         let command = parse_command(unsafe { input(command_json) }?)?;
         handle.client.execute_command(command)
     })
+}
+
+/// # Safety
+/// A non-null handle must be live and exclusively available for this call.
+/// When `command_length > 0`, `command_bson` must point to `command_length` readable bytes.
+/// `out_result` and `out_result_length` must point to writable storage when non-null.
+/// `out_error` must point to writable storage for a string pointer when non-null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_cabi_execute_bson(
+    handle: *mut WardrobeCClient,
+    command_bson: *const u8,
+    command_length: usize,
+    out_result: *mut *mut u8,
+    out_result_length: *mut usize,
+    out_error: *mut *mut c_char,
+) -> c_int {
+    if !out_result.is_null() {
+        unsafe { out_result.write(ptr::null_mut()) };
+    }
+    if !out_result_length.is_null() {
+        unsafe { out_result_length.write(0) };
+    }
+    if !out_error.is_null() {
+        unsafe { out_error.write(ptr::null_mut()) };
+    }
+
+    let execution = catch_unwind(AssertUnwindSafe(|| -> Result<Vec<u8>> {
+        let handle = unsafe { handle.as_ref() }.ok_or_else(|| {
+            Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "missing Wardrobe client handle",
+            )
+        })?;
+        if out_result.is_null() || out_result_length.is_null() {
+            return Err(Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "missing Wardrobe BSON output buffer parameter",
+            ));
+        }
+        if command_bson.is_null() {
+            return Err(Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "missing Wardrobe BSON command buffer",
+            ));
+        }
+        if command_length == 0 {
+            return Err(Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Wardrobe BSON command buffer cannot be empty",
+            ));
+        }
+        if command_length > isize::MAX as usize {
+            return Err(Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid Wardrobe BSON command buffer length",
+            ));
+        }
+        let command_bytes = unsafe { std::slice::from_raw_parts(command_bson, command_length) };
+        handle.client.execute_bson(command_bytes)
+    }));
+
+    match execution {
+        Ok(Ok(result_bytes)) => {
+            let boxed = result_bytes.into_boxed_slice();
+            let length = boxed.len();
+            if length > 0 {
+                let raw = Box::into_raw(boxed) as *mut u8;
+                unsafe {
+                    out_result.write(raw);
+                    out_result_length.write(length);
+                }
+            }
+            1
+        }
+        Ok(Err(error)) => {
+            if !out_error.is_null() {
+                unsafe { out_error.write(error_json(error)) };
+            }
+            0
+        }
+        Err(_) => {
+            if !out_error.is_null() {
+                unsafe { out_error.write(error_json("Wardrobe client panicked")) };
+            }
+            0
+        }
+    }
 }
 
 /// # Safety
@@ -406,5 +506,402 @@ mod tests {
                 .is_null()
             );
         }
+    }
+
+    #[test]
+    fn issue_18_cabi_bson_round_trips_binary_cases_updates_deletes_and_large_payloads() {
+        use wardrobe_embedded::{
+            Binary, BinarySubtype, DocumentMap, DocumentValue, OperationFilter, OperationOptions,
+            ReadResult,
+        };
+
+        let root = temporary_storage_path("issue_18_bson_roundtrip");
+        let target = CString::new(root.to_str().unwrap()).unwrap();
+        let mut open_error = ptr::null_mut();
+
+        unsafe {
+            let handle = wardrobe_cabi_open(target.as_ptr(), 0, ptr::null(), &mut open_error);
+            assert!(!handle.is_null());
+            assert!(open_error.is_null());
+
+            let all_256: Vec<u8> = (0u8..=255u8).collect();
+            let non_utf8 = vec![0x80, 0xFF, 0xFE, 0x00, 0xC3, 0x28];
+            let large_size = 4 * 1024 * 1024;
+            let mut large_blob = Vec::with_capacity(large_size);
+            for idx in 0..large_size {
+                large_blob.push(if idx % 257 == 0 {
+                    0x00
+                } else {
+                    ((idx.wrapping_mul(29).wrapping_add(11)) & 0xFF) as u8
+                });
+            }
+
+            let mut nested = DocumentMap::new();
+            nested.insert(
+                "nested_bin".to_string(),
+                DocumentValue::binary_with_subtype(BinarySubtype::Md5, vec![0x42; 16]),
+            );
+            let mut doc_map = DocumentMap::new();
+            doc_map.insert("_id".to_string(), DocumentValue::String("@resource:asset_1".to_string()));
+            doc_map.insert("name".to_string(), DocumentValue::String("albedo.ktx2".to_string()));
+            doc_map.insert("empty_bin".to_string(), DocumentValue::binary(Vec::new()));
+            doc_map.insert("one_byte".to_string(), DocumentValue::binary(vec![0x7F]));
+            doc_map.insert(
+                "embedded_zeroes".to_string(),
+                DocumentValue::binary(vec![0x00, 0x01, 0x00, 0x02, 0x00]),
+            );
+            doc_map.insert("all_256".to_string(), DocumentValue::binary(all_256.clone()));
+            doc_map.insert("non_utf8".to_string(), DocumentValue::binary(non_utf8.clone()));
+            doc_map.insert(
+                "custom_sub".to_string(),
+                DocumentValue::binary_with_subtype(BinarySubtype::UserDefined(0x80), vec![9, 0, 8]),
+            );
+            doc_map.insert(
+                "bin_array".to_string(),
+                DocumentValue::Array(vec![
+                    DocumentValue::binary(vec![0x00, 0xFF]),
+                    DocumentValue::Int64(7),
+                ]),
+            );
+            doc_map.insert(
+                "int_array".to_string(),
+                DocumentValue::Array(vec![
+                    DocumentValue::Int64(0),
+                    DocumentValue::Int64(1),
+                    DocumentValue::Int64(2),
+                ]),
+            );
+            doc_map.insert("nested".to_string(), DocumentValue::Object(nested));
+            doc_map.insert("large_blob".to_string(), DocumentValue::binary(large_blob.clone()));
+
+            let upsert_cmd = Command::Upsert {
+                payload: DocumentValue::Object(doc_map),
+                filter: OperationFilter::drawer("resource"),
+                options: OperationOptions::default(),
+            };
+            let upsert_bson = upsert_cmd.to_bson_vec().expect("upsert bson");
+            let mut result_ptr = ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut err_ptr = ptr::null_mut();
+            let ok = wardrobe_cabi_execute_bson(
+                handle,
+                upsert_bson.as_ptr(),
+                upsert_bson.len(),
+                &mut result_ptr,
+                &mut result_len,
+                &mut err_ptr,
+            );
+            assert_eq!(ok, 1);
+            assert!(err_ptr.is_null());
+            assert!(!result_ptr.is_null());
+            assert!(result_len > 0);
+            let parsed_upsert = CommandResult::from_bson_slice(std::slice::from_raw_parts(
+                result_ptr,
+                result_len,
+            ))
+            .expect("upsert result bson");
+            assert!(matches!(parsed_upsert, CommandResult::Upsert(_)));
+            wardrobe_cabi_free_bytes(result_ptr, result_len);
+
+            let read_bson = Command::Read {
+                filter: OperationFilter::pointer("@resource:asset_1"),
+                options: OperationOptions::default(),
+            }
+            .to_bson_vec()
+            .expect("read bson");
+            let mut read_ptr = ptr::null_mut();
+            let mut read_len = 0usize;
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    handle,
+                    read_bson.as_ptr(),
+                    read_bson.len(),
+                    &mut read_ptr,
+                    &mut read_len,
+                    &mut err_ptr,
+                ),
+                1
+            );
+            assert!(err_ptr.is_null());
+            let read_res =
+                CommandResult::from_bson_slice(std::slice::from_raw_parts(read_ptr, read_len))
+                    .expect("read result bson");
+            let CommandResult::Read(ReadResult::Record(Some(rec))) = read_res else {
+                panic!("expected record");
+            };
+            assert_eq!(rec["name"], "albedo.ktx2");
+            assert_eq!(rec["empty_bin"].as_binary().expect("empty").bytes, Vec::<u8>::new());
+            assert_eq!(rec["one_byte"].as_binary().expect("one").bytes, vec![0x7F]);
+            assert_eq!(
+                rec["embedded_zeroes"].as_binary().expect("zeroes").bytes,
+                vec![0x00, 0x01, 0x00, 0x02, 0x00]
+            );
+            assert_eq!(rec["all_256"].as_binary().expect("all_256").bytes, all_256);
+            assert_eq!(rec["non_utf8"].as_binary().expect("non_utf8").bytes, non_utf8);
+            assert_eq!(
+                rec["custom_sub"].as_binary().expect("custom"),
+                &Binary {
+                    subtype: BinarySubtype::UserDefined(0x80),
+                    bytes: vec![9, 0, 8],
+                }
+            );
+            assert_eq!(
+                rec["bin_array"][0].as_binary().expect("array bin").bytes,
+                vec![0x00, 0xFF]
+            );
+            assert!(rec["int_array"].is_array());
+            assert!(!rec["int_array"].is_binary());
+            assert_eq!(
+                rec["nested"]["nested_bin"].as_binary().expect("nested bin"),
+                &Binary {
+                    subtype: BinarySubtype::Md5,
+                    bytes: vec![0x42; 16],
+                }
+            );
+            assert_eq!(rec["large_blob"].as_binary().expect("large").bytes, large_blob);
+
+            let mut update_map = DocumentMap::new();
+            update_map.insert(
+                "one_byte".to_string(),
+                DocumentValue::binary(vec![0xFE, 0x00, 0xAA]),
+            );
+            let update_bson = Command::Upsert {
+                payload: DocumentValue::Object(update_map),
+                filter: OperationFilter::query_in("resource", serde_json::json!({"name": "albedo.ktx2"})),
+                options: OperationOptions::default(),
+            }
+            .to_bson_vec()
+            .expect("update bson");
+            let mut upd_ptr = ptr::null_mut();
+            let mut upd_len = 0usize;
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    handle,
+                    update_bson.as_ptr(),
+                    update_bson.len(),
+                    &mut upd_ptr,
+                    &mut upd_len,
+                    &mut err_ptr,
+                ),
+                1
+            );
+            wardrobe_cabi_free_bytes(upd_ptr, upd_len);
+
+            let json_count = wardrobe_cabi_execute(
+                handle,
+                c"{\"count\":{\"filter\":{\"Drawer\":\"resource\"},\"options\":{}}}".as_ptr(),
+            );
+            assert_eq!(CStr::from_ptr(json_count).to_bytes(), br#"{"count":1}"#);
+            wardrobe_cabi_free_string(json_count);
+
+            wardrobe_cabi_close(handle);
+
+            let detached =
+                CommandResult::from_bson_slice(std::slice::from_raw_parts(read_ptr, read_len))
+                    .expect("result buffer must outlive closed client handle");
+            assert!(matches!(detached, CommandResult::Read(ReadResult::Record(Some(_)))));
+            wardrobe_cabi_free_bytes(read_ptr, read_len);
+
+            let ro_handle = wardrobe_cabi_open(target.as_ptr(), 1, ptr::null(), &mut open_error);
+            assert!(!ro_handle.is_null());
+            assert!(open_error.is_null());
+            let mut ro_ptr = ptr::null_mut();
+            let mut ro_len = 0usize;
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    ro_handle,
+                    read_bson.as_ptr(),
+                    read_bson.len(),
+                    &mut ro_ptr,
+                    &mut ro_len,
+                    &mut err_ptr,
+                ),
+                1
+            );
+            let ro_res =
+                CommandResult::from_bson_slice(std::slice::from_raw_parts(ro_ptr, ro_len))
+                    .expect("ro read bson");
+            let CommandResult::Read(ReadResult::Record(Some(ro_rec))) = ro_res else {
+                panic!("expected record");
+            };
+            assert_eq!(
+                ro_rec["one_byte"].as_binary().expect("updated").bytes,
+                vec![0xFE, 0x00, 0xAA]
+            );
+            wardrobe_cabi_free_bytes(ro_ptr, ro_len);
+
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    ro_handle,
+                    update_bson.as_ptr(),
+                    update_bson.len(),
+                    &mut ro_ptr,
+                    &mut ro_len,
+                    &mut err_ptr,
+                ),
+                0
+            );
+            assert!(ro_ptr.is_null());
+            assert_eq!(ro_len, 0);
+            assert!(!err_ptr.is_null());
+            assert!(
+                CStr::from_ptr(err_ptr)
+                    .to_str()
+                    .unwrap()
+                    .contains("ReadOnly")
+            );
+            wardrobe_cabi_free_string(err_ptr);
+            wardrobe_cabi_close(ro_handle);
+
+            let rw_handle = wardrobe_cabi_open(target.as_ptr(), 0, ptr::null(), &mut open_error);
+            assert!(!rw_handle.is_null());
+            let del_bson = Command::Delete {
+                filter: OperationFilter::pointer("@resource:asset_1"),
+                options: OperationOptions::default(),
+            }
+            .to_bson_vec()
+            .expect("delete bson");
+            let mut del_ptr = ptr::null_mut();
+            let mut del_len = 0usize;
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    rw_handle,
+                    del_bson.as_ptr(),
+                    del_bson.len(),
+                    &mut del_ptr,
+                    &mut del_len,
+                    &mut err_ptr,
+                ),
+                1
+            );
+            wardrobe_cabi_free_bytes(del_ptr, del_len);
+            wardrobe_cabi_close(rw_handle);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn issue_18_cabi_bson_handles_errors_and_invalid_arguments_safely() {
+        let root = temporary_storage_path("issue_18_bson_errors");
+        let target = CString::new(root.to_str().unwrap()).unwrap();
+        let mut open_error = ptr::null_mut();
+
+        unsafe {
+            wardrobe_cabi_free_bytes(ptr::null_mut(), 0);
+            wardrobe_cabi_free_bytes(ptr::null_mut(), 32);
+
+            let mut out_ptr = ptr::null_mut();
+            let mut out_len = 99usize;
+            let mut err_ptr = ptr::null_mut();
+            let sample = [0x05u8, 0x00, 0x00, 0x00, 0x00];
+
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    ptr::null_mut(),
+                    sample.as_ptr(),
+                    sample.len(),
+                    &mut out_ptr,
+                    &mut out_len,
+                    &mut err_ptr,
+                ),
+                0
+            );
+            assert!(out_ptr.is_null());
+            assert_eq!(out_len, 0);
+            assert!(!err_ptr.is_null());
+            assert!(CStr::from_ptr(err_ptr).to_str().unwrap().contains("handle"));
+            wardrobe_cabi_free_string(err_ptr);
+
+            let handle = wardrobe_cabi_open(target.as_ptr(), 0, ptr::null(), &mut open_error);
+            assert!(!handle.is_null());
+
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    handle,
+                    ptr::null(),
+                    sample.len(),
+                    &mut out_ptr,
+                    &mut out_len,
+                    &mut err_ptr,
+                ),
+                0
+            );
+            assert!(!err_ptr.is_null());
+            wardrobe_cabi_free_string(err_ptr);
+
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    handle,
+                    sample.as_ptr(),
+                    0,
+                    &mut out_ptr,
+                    &mut out_len,
+                    &mut err_ptr,
+                ),
+                0
+            );
+            assert!(!err_ptr.is_null());
+            wardrobe_cabi_free_string(err_ptr);
+
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    handle,
+                    sample.as_ptr(),
+                    usize::MAX,
+                    &mut out_ptr,
+                    &mut out_len,
+                    &mut err_ptr,
+                ),
+                0
+            );
+            assert!(!err_ptr.is_null());
+            wardrobe_cabi_free_string(err_ptr);
+
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    handle,
+                    sample.as_ptr(),
+                    sample.len(),
+                    ptr::null_mut(),
+                    &mut out_len,
+                    &mut err_ptr,
+                ),
+                0
+            );
+            assert!(!err_ptr.is_null());
+            wardrobe_cabi_free_string(err_ptr);
+
+            let truncated = [0x10u8, 0x00, 0x00];
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    handle,
+                    truncated.as_ptr(),
+                    truncated.len(),
+                    &mut out_ptr,
+                    &mut out_len,
+                    &mut err_ptr,
+                ),
+                0
+            );
+            assert!(!err_ptr.is_null());
+            wardrobe_cabi_free_string(err_ptr);
+
+            assert_eq!(
+                wardrobe_cabi_execute_bson(
+                    handle,
+                    sample.as_ptr(),
+                    sample.len(),
+                    &mut out_ptr,
+                    &mut out_len,
+                    ptr::null_mut(),
+                ),
+                0
+            );
+            assert!(out_ptr.is_null());
+            assert_eq!(out_len, 0);
+
+            wardrobe_cabi_close(handle);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

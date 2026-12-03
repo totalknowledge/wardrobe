@@ -363,12 +363,42 @@ class WardrobeClient {
     }
     const execution = this.commandQueue.then(() => {
       if (this.local) {
+        if (typeof backend.executeValue === 'function') {
+          return backend.executeValue(command);
+        }
+        if (containsBinaryValue(command)) {
+          throw new Error('Loaded @wardrobe/embedded native addon does not support native binary payloads');
+        }
         return JSON.parse(backend.execute(JSON.stringify(command)));
+      }
+      if (containsBinaryValue(command)) {
+        throw new Error('Remote Wardrobe transport does not support native binary payloads');
       }
       if (backend.destroyed) {
         throw backend.errored || new Error('Wardrobe connection is closed');
       }
       return sendCommand(backend, command);
+    });
+    this.commandQueue = execution.then(
+      () => undefined,
+      () => undefined
+    );
+    return execution;
+  }
+
+  async executeBson(commandBson) {
+    const backend = this.backend;
+    if (!backend) {
+      throw new Error('Wardrobe client is closed');
+    }
+    if (!isBinaryInput(commandBson)) {
+      throw new TypeError('commandBson must be a Uint8Array, Buffer, or ArrayBuffer');
+    }
+    const execution = this.commandQueue.then(() => {
+      if (this.local) {
+        return backend.executeBson(commandBson);
+      }
+      throw new Error('Remote Wardrobe transport does not support native BSON execution');
     });
     this.commandQueue = execution.then(
       () => undefined,
@@ -492,6 +522,23 @@ class WardrobeClient {
     });
     return commandResult(res, 'status');
   }
+}
+
+function isBinaryInput(value) {
+  return value instanceof Uint8Array || value instanceof ArrayBuffer;
+}
+
+function containsBinaryValue(value) {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return false;
+  }
+  if (isBinaryInput(value) || ArrayBuffer.isView(value)) {
+    return true;
+  }
+  if (Array.isArray(value)) {
+    return value.some(containsBinaryValue);
+  }
+  return Object.values(value).some(containsBinaryValue);
 }
 
 function commandResult(result, operation) {
