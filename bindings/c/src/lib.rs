@@ -20,7 +20,7 @@ pub struct WardrobeCClient {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn wardrobe_cabi_version() -> *const c_char {
-    static VERSION: &[u8] = b"wardrobe-cabi-0.26.725\0";
+    static VERSION: &str = concat!("wardrobe-cabi-", env!("CARGO_PKG_VERSION"), "\0");
     VERSION.as_ptr().cast()
 }
 
@@ -309,7 +309,10 @@ mod tests {
             let version = CStr::from_ptr(wardrobe_cabi_version())
                 .to_str()
                 .expect("version");
-            assert_eq!(version, "wardrobe-cabi-0.26.725");
+            assert_eq!(
+                version,
+                concat!("wardrobe-cabi-", env!("CARGO_PKG_VERSION"))
+            );
             assert!(wardrobe_cabi_duplicate_path(ptr::null()).is_null());
             wardrobe_cabi_free_string(ptr::null_mut());
 

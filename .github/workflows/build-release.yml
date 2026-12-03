@@ -27,6 +27,8 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-docs
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -72,6 +74,9 @@ jobs:
 
           echo "Release files:"
           ls -lh "$DIST_DIR"
+
+      - name: Build and validate the native client archive
+        run: bash ./utilities/scripts/build-native-client.sh
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')

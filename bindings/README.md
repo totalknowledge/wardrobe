@@ -9,7 +9,7 @@ Wardrobe clients open a local storage root or a remote connection based on the c
 | Rust | `wardrobe_embedded::WardrobeClient` | Included in the crate |
 | JavaScript/TypeScript | `WardrobeClient` from `@wardrobe/client` | Install `@wardrobe/embedded` |
 | Python | `wardrobe_client.WardrobeClient` | Install `wardrobe-embedded` |
-| C | `wardrobe_cabi_open` from `wardrobe-c` | Included in the library |
+| C and C++ | `wardrobe_cabi_open` from the Wardrobe Client | Wardrobe Engine included |
 
 Rust server-only applications can still use the standalone `wardrobe-client` crate. The JavaScript and Python clients load the native binding when opening a local target. Their remote TCP, mutual TLS, and Unix socket paths use the host language's socket APIs.
 
@@ -26,11 +26,9 @@ All bindings use the shared serialized `Command` and `CommandResult` model. Rust
 
 Objects and array elements without `_id` remain inline values in the parent record. An `_id`-only object is a strict reference; an object with `_id` and additional fields cascade-upserts its target. Each mixed-array element is classified independently, and non-hydrated reads preserve stored reference pointers.
 
-## C ABI Binding
+## Native Wardrobe Client
 
-The C ABI binding lives under `bindings/c` and exposes a narrow native surface for C and C-compatible consumers.
-
-The persistent handle accepts local and remote targets through the same open, execute, and close functions. Legacy stateless exports remain available.
+Use `wardrobe-client.h` with `libwardrobe-client.so` or `libwardrobe-client.a`. The persistent handle accepts local and remote targets through the same open, execute, and close functions. The header also declares the existing stateless functions. [Native release archive and example](c/README.md)
 
 ## JavaScript/TypeScript Binding
 

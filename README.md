@@ -8,6 +8,7 @@ Linux AMD64 downloads:
 
 - Wardrobe CLI: [.deb](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-cli_0.26.725_amd64.deb) | [.tar.gz](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-cli_0.26.725_amd64.tar.gz)
 - Wardrobe Server: [.deb](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-server_0.26.725_amd64.deb) | [.tar.gz](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-server_0.26.725_amd64.tar.gz)
+- Wardrobe Client for C and C++: `wardrobe-client_<version>_amd64.tar.gz` on [tagged releases](https://github.com/totalknowledge/wardrobe/releases), with [installation and linking instructions](bindings/c/README.md).
 
 Wardrobe is a BSON document database with native relationship support, designed to bridge the gap between traditional document stores, relational databases, and graph databases. Complex object graphs are stored naturally, automatically separating embedded documents from related entities while preserving relationships, referential integrity, and intuitive traversal.
 
@@ -202,9 +203,9 @@ Nested JSON objects and array elements without `_id` remain embedded in their pa
 | Rust | `WardrobeClient` from `wardrobe-client` | `WardrobeClient` from `wardrobe-embedded` for either access method |
 | JavaScript/TypeScript | `@wardrobe/client` | `@wardrobe/embedded` |
 | Python | `wardrobe-client` | `wardrobe-embedded` |
-| C ABI | `wardrobe-c` | `wardrobe-c` |
+| C and C++ | Wardrobe Client | Wardrobe Client with the Wardrobe Engine included |
 
-The npm packages require Node.js 24 or newer. The Python packages require Python 3.10 or newer. Binding packages are currently prepared for local validation and dry runs; publishing is not part of this release.
+The npm packages require Node.js 24 or newer. The Python packages require Python 3.10 or newer.
 
 ## Licensing
 

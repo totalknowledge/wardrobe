@@ -56,3 +56,11 @@ Interactive CLI workflow demo demonstrating database, schema, drawer, and record
 ```bash
 ./utilities/scripts/wardrobe-cli-demo.sh
 ```
+
+### 7. `build-native-client.sh`
+
+Builds and validates the GNU/Linux native Wardrobe Client archive under `target/dist/`. See the [native build prerequisites and consumer example](../../bindings/c/README.md).
+
+```bash
+bash ./utilities/scripts/build-native-client.sh
+```

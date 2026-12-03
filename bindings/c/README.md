@@ -1,58 +1,61 @@
-# Wardrobe C ABI
+# Wardrobe Client for C and C++
 
-The `wardrobe-c` library accepts local paths, TCP and Unix socket URIs through the same opaque client handle. Build with `cargo build -p wardrobe-c` and link against `wardrobe_c`.
+The Wardrobe Client provides local access through the Wardrobe Engine and remote access to the Wardrobe Server through the same C API. The Linux distribution includes the public `include/wardrobe-client.h` header, the shared `lib/libwardrobe-client.so` and static `lib/libwardrobe-client.a` libraries, `LICENSE`, and third-party notices under `licenses/`. Both libraries include the engine. Native applications consume the distribution with their C or C++ compiler and linker.
 
-These declarations cover the persistent client API:
+## Install and link
 
-```c
-typedef struct WardrobeCClient WardrobeCClient;
+Download `wardrobe-client_<version>_<architecture>.tar.gz` as a standalone asset from a tagged Wardrobe release. Extract it directly into your application's dependency directory. [Wardrobe releases](https://github.com/totalknowledge/wardrobe/releases)
 
-#define WARDROBE_READ_WRITE 0
-#define WARDROBE_READ_ONLY 1
-
-WardrobeCClient *wardrobe_cabi_open(const char *target, int access_mode,
-                                    const char *profile, char **out_error);
-char *wardrobe_cabi_execute(WardrobeCClient *client, const char *command_json);
-void wardrobe_cabi_close(WardrobeCClient *client);
-void wardrobe_cabi_free_string(char *value);
+```bash
+mkdir -p external/wardrobe
+tar -xzf wardrobe-client_0.26.725_amd64.tar.gz -C external/wardrobe
 ```
 
-`wardrobe_cabi_open` returns a live handle on success and a null pointer on failure. Pass a profile path for certificate-authenticated TCP. Pass null for local access, Unix sockets, or explicitly unsecured loopback TCP. Remote `WARDROBE_READ_ONLY` returns an unsupported-mode error.
+Save the C example as `client.c` in your application directory. Both builds use the same source and public header. The shared build below looks up `libwardrobe-client.so` relative to the executable, so keep `external/wardrobe/lib` in that location or configure the deployment's dynamic loader search path. [C example](../../samples/c-abi/client.c)
 
-When provided, `out_error` must point to writable storage for one pointer. Open writes null on success or a caller-owned JSON error string on failure. `wardrobe_cabi_execute` accepts the canonical serialized `Command` and returns an owned JSON string containing the canonical `CommandResult` or an object with an `error` field. Check for a null return before reading it. Treat returned strings as read-only and release each string once with `wardrobe_cabi_free_string`. Returned strings can outlive the client. The free and close functions accept null.
+```bash
+cc -std=c11 -Iexternal/wardrobe/include client.c \
+  -Lexternal/wardrobe/lib -lwardrobe-client \
+  -Wl,-rpath,'$ORIGIN/external/wardrobe/lib' -o client-shared
 
-All non-null input strings must point to readable, NUL-terminated UTF-8 storage for the duration of the call. Serialize operations on each handle and synchronize access with close. Close consumes the handle and releases the engine or socket. Discard all copies of the handle after close. Only live handles from this library and outstanding result pointers from this library satisfy the pointer contract.
+cc -std=c11 -Iexternal/wardrobe/include client.c \
+  external/wardrobe/lib/libwardrobe-client.a \
+  -lm -lrt -pthread -lgcc_s -lutil -ldl -o client-static
 
-```c
-#include <stdio.h>
-
-int inventory(const char *target, int mode, const char *profile) {
-    char *error = NULL;
-    WardrobeCClient *client = wardrobe_cabi_open(target, mode, profile, &error);
-    if (client == NULL) {
-        fputs(error ? error : "Client initialization failed", stderr);
-        wardrobe_cabi_free_string(error);
-        return 1;
-    }
-
-    const char *commands[] = {
-        "{\"status\":\"Databases\"}",
-        "{\"status\":\"Storage\"}"
-    };
-    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
-        char *result = wardrobe_cabi_execute(client, commands[i]);
-        if (result == NULL) {
-            wardrobe_cabi_close(client);
-            return 1;
-        }
-        puts(result); /* Decode the JSON and handle an error field in application code. */
-        wardrobe_cabi_free_string(result);
-    }
-    wardrobe_cabi_close(client);
-    return 0;
-}
+./client-shared write ./shared-db
+./client-shared read ./shared-db
+./client-static write ./static-db
+./client-static read ./static-db
 ```
 
-Call `inventory("./wardrobe", WARDROBE_READ_WRITE, NULL)` to open a local writer. Use `WARDROBE_READ_ONLY` on an initialized root that requires no WAL recovery. Call `inventory("wardrobe://127.0.0.1:24842", WARDROBE_READ_WRITE, "./profiles/admin/profile.toml")` for a certificate-authenticated client.
+Use a fresh directory for each `write` invocation. Each `read` invocation reopens the database, reads the saved record, and verifies that the same upsert is rejected. The example checks known JSON responses. Use a JSON decoder to handle general command responses in an application.
 
-Existing stateless exports remain available. `wardrobe_cabi_status_databases` and `wardrobe_cabi_execute_command` open and close a client per call. The relationship-command, path duplication, and version exports retain their C signatures.
+## Client lifecycle
+
+- Open with `wardrobe_cabi_open` and `WARDROBE_READ_WRITE` to create or write a local database. `WARDROBE_READ_ONLY` opens initialized local storage that needs no recovery and rejects mutations. Both modes acquire an exclusive lock and require write permission on the storage directory for that transient lock. ReadOnly preserves persistent database contents.
+- Pass a null profile for local access and for remote connections that use Unix sockets or explicitly unsecured loopback TCP. Pass a certificate profile path for authenticated TCP. Remote access supports ReadWrite.
+- Reuse the returned opaque handle for multiple calls to `wardrobe_cabi_execute`. Pass a NUL-terminated UTF-8 string containing a canonical JSON `Command`. Serialize calls on the same handle, including close, using caller-provided synchronization when sharing it across threads. [Wardrobe API](../../API.md)
+- Check for a null handle on open. An optional writable `char **` receives an owned JSON error string on failure and null on success. Execution returns an owned JSON `CommandResult` or an object with an `error` field. Check for a null result before decoding it.
+- Treat returned strings as read-only and release each owned string with `wardrobe_cabi_free_string`. Results can outlive the handle. `wardrobe_cabi_version` returns a borrowed string valid for the lifetime of the loaded library.
+- Call `wardrobe_cabi_close` once to consume the handle, release its resources, and release the local lock. Existing ReadWrite durability guarantees apply. Discard copies of the handle after closing it.
+
+The public header lists every exported function, including the stateless compatibility helpers, and defines valid pointer usage. [wardrobe-client.h](include/wardrobe-client.h)
+
+## Linux requirements
+
+GitHub release archives target x86-64 GNU/Linux (`amd64`). Use a compiler, system libraries, and a Wardrobe archive for the same architecture. Each archive records its target, required glibc symbol version, runtime library names, build host glibc version, and compiler-reported static link flags in `BUILD-INFO`.
+
+The shared library uses glibc, the GNU dynamic loader, and the GCC unwinder (`libgcc_s.so.1`). Use the archive's glibc symbol requirement as its minimum glibc version. The static application still links system libraries. The flags above supply the math, realtime, threading, unwind, utility, and dynamic loading libraries, and `cc` supplies libc. Use the archive's build host glibc version or newer to link the static archive. The static executable uses the system runtime selected by the consumer's linker.
+
+## Build, test, and package from source
+
+For development builds, use `cargo build --locked --release -p wardrobe-c`. Cargo builds the binding and resolves the engine and client from the source workspace. Run the binding unit tests with `cargo test --locked -p wardrobe-c`.
+
+On GNU/Linux, install Rust with Cargo, Python 3, `dpkg`, GNU binutils and tar, and a native C and C++ compiler. Install the Rust standard library's redistribution notices before packaging.
+
+```bash
+rustup component add rust-docs
+bash utilities/scripts/build-native-client.sh
+```
+
+The script builds both libraries in release mode, sets the shared library's ELF SONAME, checks the public exports, and tests C and C++ consumers from a clean temporary extraction. It places the validated archive in `target/dist/`. The existing release workflow attaches the archive to version tags alongside the Wardrobe CLI and Wardrobe Server downloads.

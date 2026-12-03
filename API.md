@@ -832,6 +832,12 @@ The serialized command result uses a raw status payload, such as
 `{"status":[...]}`, without `Databases`, `Schemas`, or `Drawers` variant tags.
 Passing a raw `StatusRequest` rather than a typed constructor returns `serde_json::Value` for low-level protocol integration.
 
+## Native Wardrobe Client
+
+The public `wardrobe-client.h` header defines the C ABI for the Wardrobe Client. Open a local `ReadWrite` or `ReadOnly` handle with `wardrobe_cabi_open`, execute canonical JSON commands on that handle with `wardrobe_cabi_execute`, and close it with `wardrobe_cabi_close`. Remote access to Wardrobe Server uses the same handle API and supports `ReadWrite`.
+
+Serialize calls on each handle and synchronize close with any thread that uses it. Open can report an owned JSON error through its optional output pointer. Execute returns an owned JSON result or an object with an `error` field. Both kinds of owned strings can outlive the handle and must be released with `wardrobe_cabi_free_string`. [Public header and pointer contract](bindings/c/include/wardrobe-client.h) · [Native distribution and linking](bindings/c/README.md)
+
 ## Language Binding Status Contract
 
 JavaScript and TypeScript use `@wardrobe/client` for server connections and `@wardrobe/embedded` for local storage. Both packages expose `WardrobeClient` and accept the same serialized status requests:
