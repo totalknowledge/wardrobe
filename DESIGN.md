@@ -229,11 +229,14 @@ The current administrative surface can attach or remove:
 
 Those mutations flow through `alter` and `drop` in the Rust API and the matching CLI command families.
 
-Nested JSON values without `_id` remain embedded in their parent record, including nested objects and array elements. Only ID-bearing nested objects participate in relationship-aware graph processing:
+Nested JSON values without `_id` remain embedded in their parent record, including nested objects and array elements. Each nested object (or array element) is classified by its `_id`:
 
-- full nested objects with `_id` can trigger cascade upsert behavior
-- `_id`-only objects are treated as strict references
-- removing the field dissolves the relationship edge
+- no `_id` field: inlined, stored inside the parent record
+- `_id` populated with no other fields: linked, the parent stores the pointer and the child record is not touched
+- `_id` populated with other fields: updated, the child record is upserted and the parent stores the pointer
+- `_id` present but blank (`null` or `""`): created, a new child record is written to the field's target drawer (the declared `target_drawer`, otherwise the drawer inferred from the field name, such as `line_items` → `line_item`) and its generated pointer replaces the element in the parent
+
+A populated `_id` must be a drawer pointer (`@line_item:li1`) unless the field declares a relationship with a `target_drawer`; a plain `_id` string in an undeclared field stays inline as data. A field whose relationship rule sets `"inline": true` (or `"type": "inline"`) is never decomposed, even when its objects carry `_id`. Removing the field dissolves the relationship edge.
 
 ---
 

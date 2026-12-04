@@ -71,6 +71,13 @@ where
     let mut continuous_map = DocumentMap::new();
 
     for (key, value) in map {
+        if relationship_constraints
+            .get(&key)
+            .is_some_and(relationship::is_inline_rule)
+        {
+            continuous_map.insert(key, value);
+            continue;
+        }
         let relation_target = relationship::relation_target_for_field(
             &key,
             current_drawer_name,
@@ -85,8 +92,16 @@ where
         let implicit_parent_field = relationship_constraints
             .get(&key)
             .and_then(relationship::implicit_parent_field_for_rule);
+        let creation_drawer = creation_drawer_name(
+            &relation_target,
+            &drawer_name,
+            relationship_constraints.get(&key),
+            current_drawer_name,
+            context,
+        );
         let processed_value = decompose_relationship_value(
             &drawer_name,
+            creation_drawer.as_deref(),
             current_drawer_name,
             value,
             relation_target,
@@ -104,6 +119,7 @@ where
 
 fn decompose_relationship_value<F>(
     drawer_name: &str,
+    creation_drawer: Option<&str>,
     current_drawer_name: &str,
     value: DocumentValue,
     relation_target: RelationTarget,
@@ -117,6 +133,28 @@ where
     F: FnMut(&str, DocumentValue, ExecutionContext<'_>, Option<&str>) -> Result<String>,
 {
     match value {
+        DocumentValue::Object(mut child_map) if has_blank_identity(&child_map) => {
+            let Some(creation_drawer) = creation_drawer else {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "cannot create a child record with a blank _id in a polymorphic relationship field with several target drawers; give the _id a drawer pointer",
+                ));
+            };
+            child_map.remove("_id");
+            if let Some(mapped_by) = implicit_parent_field {
+                child_map.insert(
+                    mapped_by.to_string(),
+                    DocumentValue::String(parent_pointer.to_string()),
+                );
+            }
+            let child_pointer = upsert_child(
+                creation_drawer,
+                DocumentValue::Object(child_map),
+                context,
+                implicit_parent_field,
+            )?;
+            Ok(DocumentValue::String(child_pointer))
+        }
         DocumentValue::Object(mut child_map) => {
             let relationship_identity = child_map
                 .get("_id")
@@ -156,6 +194,7 @@ where
                 for (key, value) in child_map {
                     let processed_value = decompose_relationship_value(
                         drawer_name,
+                        creation_drawer,
                         current_drawer_name,
                         value,
                         relation_target.clone(),
@@ -175,6 +214,7 @@ where
             .map(|item| {
                 decompose_relationship_value(
                     drawer_name,
+                    creation_drawer,
                     current_drawer_name,
                     item,
                     relation_target.clone(),
@@ -209,6 +249,38 @@ where
             ))
         }
         other => Ok(other),
+    }
+}
+
+fn creation_drawer_name(
+    relation_target: &RelationTarget,
+    inferred_drawer_name: &str,
+    rule: Option<&Value>,
+    current_drawer_name: &str,
+    context: ExecutionContext<'_>,
+) -> Option<String> {
+    if *relation_target != RelationTarget::Polymorphic {
+        return Some(inferred_drawer_name.to_string());
+    }
+
+    let targets = rule
+        .map(|rule| allowed_target_drawers(rule, current_drawer_name, context))
+        .unwrap_or_default();
+    match targets.as_slice() {
+        [] => Some(inferred_drawer_name.to_string()),
+        [single] => Some(single.clone()),
+        _ => targets
+            .iter()
+            .find(|target| target.as_str() == inferred_drawer_name)
+            .cloned(),
+    }
+}
+
+fn has_blank_identity(child_map: &DocumentMap) -> bool {
+    match child_map.get("_id") {
+        Some(DocumentValue::Null) => true,
+        Some(DocumentValue::String(reference_id)) => reference_id.is_empty(),
+        _ => false,
     }
 }
 
@@ -490,5 +562,186 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(error.to_string().contains("item_map"));
         assert!(error.to_string().contains("spell"));
+    }
+
+    #[test]
+    fn blank_ids_create_children_in_the_inferred_drawer() {
+        let map = DocumentMap::from_iter([(
+            "line_items".to_string(),
+            DocumentValue::from(json!([
+                {"_id": null, "sku": "A"},
+                {"_id": "", "sku": "B"},
+                {"sku": "C"},
+                {"_id": "@line_item:li1"},
+                {"_id": "@line_item:li2", "sku": "D"}
+            ])),
+        )]);
+        let mut upserted = Vec::new();
+
+        let decomposed = decompose_nested_objects(
+            map,
+            "order",
+            "@order:o1",
+            &BTreeMap::new(),
+            ExecutionContext::root(),
+            |drawer_name, value, _, _| {
+                upserted.push((drawer_name.to_string(), value));
+                Ok(format!("@{drawer_name}:created{}", upserted.len()))
+            },
+        )
+        .expect("decomposition should succeed");
+
+        assert_eq!(
+            decomposed["line_items"],
+            json!([
+                "@line_item:created1",
+                "@line_item:created2",
+                {"sku": "C"},
+                "@line_item:li1",
+                "@line_item:created3"
+            ])
+        );
+        assert_eq!(upserted.len(), 3);
+        assert!(upserted.iter().all(|(drawer, _)| drawer == "line_item"));
+        assert_eq!(upserted[0].1, json!({"sku": "A"}));
+        assert_eq!(upserted[1].1, json!({"sku": "B"}));
+        assert_eq!(upserted[2].1, json!({"_id": "@line_item:li2", "sku": "D"}));
+    }
+
+    #[test]
+    fn blank_ids_use_the_declared_target_and_mapped_by_parent() {
+        let map = DocumentMap::from_iter([(
+            "parts".to_string(),
+            DocumentValue::from(json!([{"_id": "", "name": "bolt"}])),
+        )]);
+        let constraints = BTreeMap::from([(
+            "parts".to_string(),
+            json!({"type": "1:M", "target_drawer": "component", "mapped_by": "machine"}),
+        )]);
+        let mut upserted = Vec::new();
+
+        let decomposed = decompose_nested_objects(
+            map,
+            "machine",
+            "@machine:m1",
+            &constraints,
+            ExecutionContext::root(),
+            |drawer_name, value, _, hidden_field| {
+                upserted.push((
+                    drawer_name.to_string(),
+                    value,
+                    hidden_field.map(str::to_string),
+                ));
+                Ok("@component:new".to_string())
+            },
+        )
+        .expect("decomposition should succeed");
+
+        assert_eq!(decomposed["parts"], json!(["@component:new"]));
+        assert_eq!(upserted[0].0, "component");
+        assert_eq!(
+            upserted[0].1,
+            json!({"name": "bolt", "machine": "@machine:m1"})
+        );
+        assert_eq!(upserted[0].2.as_deref(), Some("machine"));
+    }
+
+    #[test]
+    fn blank_ids_in_polymorphic_fields_are_rejected() {
+        let map = DocumentMap::from_iter([(
+            "attachments".to_string(),
+            DocumentValue::from(json!([{"_id": null, "name": "cover"}])),
+        )]);
+        let constraints = BTreeMap::from([(
+            "attachments".to_string(),
+            json!({"type": "polymorphic", "target_drawers": ["image", "document"]}),
+        )]);
+
+        let error = decompose_nested_objects(
+            map,
+            "post",
+            "@post:p1",
+            &constraints,
+            ExecutionContext::root(),
+            |_, _, _, _| Err(io::Error::other("unexpected upsert")),
+        )
+        .expect_err("polymorphic blank id should fail");
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("polymorphic"));
+    }
+
+    #[test]
+    fn inline_fields_are_never_decomposed() {
+        let value = json!([
+            {"_id": "@gift_wrap:gw1", "color": "red"},
+            {"_id": null, "color": "blue"},
+            {"_id": "@gift_wrap:gw2"}
+        ]);
+        let map = DocumentMap::from_iter([
+            ("gift_wraps".to_string(), DocumentValue::from(value.clone())),
+            (
+                "wrap".to_string(),
+                DocumentValue::from(json!({"_id": "@gift_wrap:gw3", "color": "gold"})),
+            ),
+        ]);
+        let constraints = BTreeMap::from([
+            ("gift_wraps".to_string(), json!({"inline": true})),
+            ("wrap".to_string(), json!({"type": "inline"})),
+        ]);
+
+        let decomposed = decompose_nested_objects(
+            map,
+            "order",
+            "@order:o1",
+            &constraints,
+            ExecutionContext::root(),
+            |_, _, _, _| Err(io::Error::other("unexpected upsert")),
+        )
+        .expect("decomposition should succeed");
+
+        assert_eq!(decomposed["gift_wraps"], value);
+        assert_eq!(
+            decomposed["wrap"],
+            json!({"_id": "@gift_wrap:gw3", "color": "gold"})
+        );
+    }
+
+    #[test]
+    fn blank_ids_in_polymorphic_fields_pick_a_single_or_inferred_target() {
+        let single = BTreeMap::from([(
+            "attachments".to_string(),
+            json!({"type": "polymorphic", "target_drawers": ["image"]}),
+        )]);
+        let inferred = BTreeMap::from([(
+            "attachments".to_string(),
+            json!({"type": "polymorphic", "target_drawers": ["image", "attachment"]}),
+        )]);
+        let open = BTreeMap::from([("attachments".to_string(), json!({"type": "polymorphic"}))]);
+
+        for (constraints, expected) in [
+            (single, "image"),
+            (inferred, "attachment"),
+            (open, "attachment"),
+        ] {
+            let map = DocumentMap::from_iter([(
+                "attachments".to_string(),
+                DocumentValue::from(json!([{"_id": null, "name": "cover"}])),
+            )]);
+            let mut drawers = Vec::new();
+            decompose_nested_objects(
+                map,
+                "post",
+                "@post:p1",
+                &constraints,
+                ExecutionContext::root(),
+                |drawer_name, _, _, _| {
+                    drawers.push(drawer_name.to_string());
+                    Ok(format!("@{drawer_name}:new"))
+                },
+            )
+            .expect("decomposition should succeed");
+            assert_eq!(drawers, vec![expected.to_string()]);
+        }
     }
 }
