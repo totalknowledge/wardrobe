@@ -8603,6 +8603,298 @@ fn issue_18_rust_client_supports_local_bson_and_rejects_remote_binary_explicitly
     let _ = accept_handle.join();
 }
 
+fn document_value_from_json(value: serde_json::Value) -> wardrobe_embedded::DocumentValue {
+    wardrobe_embedded::DocumentValue::from_json_value(value).expect("json should convert")
+}
+
+#[test]
+fn command_document_values_round_trip_every_variant() {
+    let count = || Command::Count {
+        filter: OperationFilter::drawer("resource"),
+        options: OperationOptions::default(),
+    };
+    let commands = vec![
+        Command::Upsert {
+            payload: document_value_from_json(json!({"_id": "r1", "name": "one"})),
+            filter: OperationFilter::drawer("resource"),
+            options: OperationOptions::new().atomic(true),
+        },
+        Command::Read {
+            filter: OperationFilter::Many(vec![
+                OperationFilter::drawer("resource"),
+                OperationFilter::pointer("@resource:r1"),
+            ]),
+            options: OperationOptions::new().hydrate(false),
+        },
+        Command::Delete {
+            filter: OperationFilter::pointer("@resource:r1"),
+            options: OperationOptions::default(),
+        },
+        Command::Inspect {
+            filter: OperationFilter::drawer("resource"),
+            options: OperationOptions::default(),
+        },
+        count(),
+        Command::Create(CreateRequest::database("assets")),
+        Command::Alter(AlterRequest::schema_rule(
+            "resource",
+            "add",
+            "index",
+            "name",
+            json!({"kind": "index"}),
+        )),
+        Command::Drop(wardrobe_embedded::DropRequest::drawer(
+            "assets", "default", "resource",
+        )),
+        Command::Compact(CompactRequest::drawer_with_mode(
+            "resource",
+            CompactMode::Vacuum,
+        )),
+        Command::Backup {
+            source_path: "assets".to_string(),
+        },
+        Command::Restore {
+            destination_path: "assets_copy".to_string(),
+            archive: BackupArchive {
+                format: "wardrobe-backup-v1".to_string(),
+                source_path: "assets".to_string(),
+                scope: "assets".to_string(),
+                files: Vec::new(),
+            },
+        },
+        Command::Grant(PermissionRequest::new("reader", "database")),
+        Command::Revoke(PermissionRequest::new("reader", "database")),
+        Command::Status(StatusRequest::Databases),
+        Command::Execute {
+            coordinate: StorageCoordinate::new("default", "assets", "default"),
+            command: Box::new(count()),
+        },
+        Command::ExecuteInScope {
+            scope: StorageScope::schema("assets", "default"),
+            command: Box::new(count()),
+        },
+        Command::ExecuteForTenant {
+            tenant_id: "blue_lava".to_string(),
+            database_name: "assets".to_string(),
+            schema_name: "default".to_string(),
+            command: Box::new(count()),
+        },
+    ];
+
+    for command in commands {
+        let json_value: serde_json::Value =
+            serde_json::from_slice(&command.to_json_vec().expect("command should encode"))
+                .expect("command json should parse");
+        let reparsed = Command::from_document_value(document_value_from_json(json_value))
+            .unwrap_or_else(|error| panic!("{command:?} should round-trip: {error}"));
+        assert_eq!(reparsed, command);
+    }
+
+    let none_filter = Command::from_document_value(document_value_from_json(
+        json!({"count": {"filter": "None"}}),
+    ))
+    .expect("None filter should parse");
+    assert_eq!(
+        none_filter,
+        Command::Count {
+            filter: OperationFilter::None,
+            options: OperationOptions::default(),
+        }
+    );
+}
+
+#[test]
+fn command_document_values_reject_malformed_shapes() {
+    let invalid = [
+        json!("count"),
+        json!({}),
+        json!({"count": {"filter": {"Drawer": "a"}}, "read": {"filter": {"Drawer": "a"}}}),
+        json!({"unknown": {}}),
+        json!({"count": "not-an-object"}),
+        json!({"count": {}}),
+        json!({"count": {"filter": {"Drawer": "a"}, "extra": true}}),
+        json!({"count": {"filter": {"Drawer": 7}}}),
+        json!({"count": {"filter": {"Many": "not-an-array"}}}),
+        json!({"count": {"filter": {"Unknown": "a"}}}),
+        json!({"count": {"filter": 42}}),
+        json!({"count": {"filter": {"Drawer": "a"}, "options": {"limit": "x"}}}),
+        json!({"upsert": {"filter": {"Drawer": "a"}}}),
+        json!({"upsert": {"payload": {}, "filter": {"Drawer": "a"}, "extra": 1}}),
+        json!({"backup": {}}),
+        json!({"backup": {"source_path": 1}}),
+        json!({"backup": {"source_path": "a", "extra": 1}}),
+        json!({"restore": {"destination_path": "a"}}),
+        json!({"restore": {"destination_path": "a", "archive": "bad"}}),
+        json!({"execute_for_tenant": {"tenant_id": "t"}}),
+        json!({"execute_for_tenant": {"tenant_id": "t", "database_name": "d", "schema_name": "s", "command": {"count": {"filter": {"Drawer": "a"}}}, "extra": 1}}),
+        json!({"execute": {"coordinate": "bad", "command": {}}}),
+        json!({"execute_in_scope": {"command": {}}}),
+        json!({"create": "bad"}),
+    ];
+
+    for value in invalid {
+        assert!(
+            Command::from_document_value(document_value_from_json(value.clone())).is_err(),
+            "{value} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn command_results_convert_to_document_values_and_bson() {
+    let database = TempDatabase::new("command_result_document_values");
+    let database_directory = database.path.to_string_lossy().into_owned();
+    let engine = WardrobeEngine::open(&database_directory).expect("engine should initialize");
+
+    let mut results = vec![
+        engine
+            .execute_command(Command::Create(CreateRequest::database("assets")))
+            .expect("create should succeed"),
+        engine
+            .execute_command(Command::Create(CreateRequest::schema("assets", "default")))
+            .expect("schema should create"),
+        engine
+            .execute_command(Command::Upsert {
+                payload: document_value_from_json(json!({"_id": "r1", "name": "one"})),
+                filter: OperationFilter::drawer("assets/default/resource"),
+                options: OperationOptions::default(),
+            })
+            .expect("upsert should succeed"),
+        engine
+            .execute_command(read_command(OperationFilter::drawer("assets/default/resource")))
+            .expect("read should succeed"),
+        engine
+            .execute_command(Command::Inspect {
+                filter: OperationFilter::drawer("assets/default/resource"),
+                options: OperationOptions::default(),
+            })
+            .expect("inspect should succeed"),
+        engine
+            .execute_command(Command::Count {
+                filter: OperationFilter::drawer("assets/default/resource"),
+                options: OperationOptions::default(),
+            })
+            .expect("count should succeed"),
+        engine
+            .execute_command(Command::Alter(AlterRequest::schema_rule(
+                "assets/default/resource",
+                "add",
+                "index",
+                "name",
+                json!({}),
+            )))
+            .expect("alter should succeed"),
+        engine
+            .execute_command(Command::Compact(CompactRequest::drawer_with_mode(
+                "assets/default/resource",
+                CompactMode::Vacuum,
+            )))
+            .expect("compact should succeed"),
+        engine
+            .execute_command(Command::Status(StatusRequest::Databases))
+            .expect("status should succeed"),
+        engine
+            .execute_command(Command::Delete {
+                filter: OperationFilter::pointer("@assets/default/resource:r1"),
+                options: OperationOptions::default(),
+            })
+            .expect("delete should succeed"),
+    ];
+    let backup = engine
+        .execute_command(Command::Backup {
+            source_path: "assets/default/resource".to_string(),
+        })
+        .expect("backup should succeed");
+    if let CommandResult::Backup(archive) = &backup {
+        results.push(
+            engine
+                .execute_command(Command::Restore {
+                    destination_path: "assets/default/resource_copy".to_string(),
+                    archive: archive.clone(),
+                })
+                .expect("restore should succeed"),
+        );
+    }
+    results.push(backup);
+    results.push(
+        engine
+            .execute_command(Command::Drop(wardrobe_embedded::DropRequest::drawer(
+                "assets",
+                "default",
+                "resource_copy",
+            )))
+            .expect("drop should succeed"),
+    );
+    for command in [
+        Command::Create(CreateRequest::database("scratch")),
+        Command::Create(CreateRequest::schema("scratch", "main")),
+        Command::Create(CreateRequest::drawer("scratch", "main", "note")),
+        Command::Drop(wardrobe_embedded::DropRequest::drawer("scratch", "main", "note")),
+        Command::Drop(wardrobe_embedded::DropRequest::drawer("scratch", "main", "note")),
+        Command::Drop(wardrobe_embedded::DropRequest::schema("scratch", "main")),
+        Command::Drop(wardrobe_embedded::DropRequest::schema("scratch", "main")),
+        Command::Drop(wardrobe_embedded::DropRequest::database("scratch")),
+        Command::Drop(wardrobe_embedded::DropRequest::database("scratch")),
+    ] {
+        results.push(
+            engine
+                .execute_command(command.clone())
+                .unwrap_or_else(|error| panic!("{command:?} should succeed: {error}")),
+        );
+    }
+    for invalid in [
+        Command::Drop(wardrobe_embedded::DropRequest::database("bad\\name")),
+        Command::Drop(wardrobe_embedded::DropRequest::schema("scratch", "bad\\name")),
+        Command::Drop(wardrobe_embedded::DropRequest::drawer("scratch", "main", "bad\\name")),
+    ] {
+        assert!(engine.execute_command(invalid).is_err());
+    }
+    for permission in [
+        Command::Grant(PermissionRequest::new("reader", "database")),
+        Command::Revoke(PermissionRequest::new("reader", "database")),
+    ] {
+        if let Ok(result) = engine.execute_command(permission) {
+            results.push(result);
+        }
+    }
+    results.extend([
+        CommandResult::Grant(json!({"granted": true})),
+        CommandResult::Revoke(json!({"revoked": true})),
+        CommandResult::Read(ReadResult::Pointers(vec!["@assets/default/resource:r1".to_string()])),
+        CommandResult::Read(ReadResult::Exists(true)),
+        CommandResult::Read(ReadResult::Record(None)),
+        CommandResult::Inspect(wardrobe_embedded::InspectResult::Record(None)),
+        CommandResult::Inspect(wardrobe_embedded::InspectResult::Query(vec![document_value_from_json(
+            json!({"_id": "r1"}),
+        )])),
+    ]);
+
+    for result in results {
+        let document_value = result
+            .to_document_value()
+            .unwrap_or_else(|error| panic!("{result:?} should convert: {error}"));
+        assert!(matches!(
+            document_value,
+            wardrobe_embedded::DocumentValue::Object(_)
+        ));
+        let bson = result.to_bson_document().expect("result should encode to bson");
+        let reparsed = CommandResult::from_bson_document(bson).expect("bson should decode");
+        assert_eq!(
+            reparsed.to_json_vec().expect("json"),
+            result.to_json_vec().expect("json")
+        );
+    }
+
+    for invalid in [
+        bson::doc! {"count": "x"},
+        bson::doc! {"count": -1_i64},
+        bson::doc! {"unknown": 1},
+    ] {
+        assert!(CommandResult::from_bson_document(invalid).is_err());
+    }
+    assert!(CommandResult::from_bson_document(bson::doc! {"count": 3_i32}).is_ok());
+}
+
 fn read_raw_records(engine: &WardrobeEngine, filter: OperationFilter) -> Vec<serde_json::Value> {
     match engine
         .read(filter, OperationOptions::new().hydrate(false))
