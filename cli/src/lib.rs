@@ -1290,6 +1290,9 @@ fn schema_management_payload(
                     "relationship requires a target drawer path",
                 ));
             };
+            if target_path.eq_ignore_ascii_case("inline") {
+                return Ok(json!({"type": "inline", "inline": true}));
+            }
             let relationship_type = parts.get(5).map(String::as_str).unwrap_or("M:1");
             let target_drawer = normalize_drawer_path(target_path, "relationship target path")?;
             let mut payload = json!({
@@ -2325,6 +2328,17 @@ mod tests {
         assert!(
             schema_management_payload("add", "relationship", "tool_id", &relationship_parts[..6])
                 .is_err()
+        );
+        let inline_parts = vec![
+            "alter".to_string(),
+            "relationship".to_string(),
+            "shop/main/order".to_string(),
+            "gift_wraps".to_string(),
+            "inline".to_string(),
+        ];
+        assert_eq!(
+            schema_management_payload("add", "relationship", "gift_wraps", &inline_parts).unwrap(),
+            json!({"type": "inline", "inline": true})
         );
         assert_eq!(
             schema_management_payload("add", "cascade-delete", "tool_id", &Vec::new()).unwrap(),

@@ -8602,3 +8602,159 @@ fn issue_18_rust_client_supports_local_bson_and_rejects_remote_binary_explicitly
     remote.close();
     let _ = accept_handle.join();
 }
+
+fn read_raw_records(engine: &WardrobeEngine, filter: OperationFilter) -> Vec<serde_json::Value> {
+    match engine
+        .read(filter, OperationOptions::new().hydrate(false))
+        .expect("read should succeed")
+    {
+        ReadResult::Records(records) => records
+            .into_iter()
+            .map(|record| serde_json::to_value(record).expect("record should serialize"))
+            .collect(),
+        ReadResult::Record(record) => {
+            vec![serde_json::to_value(record).expect("record should serialize")]
+        }
+        other => panic!("unexpected read result: {other:?}"),
+    }
+}
+
+#[test]
+fn array_object_ids_inline_link_update_or_create_children() {
+    let database = TempDatabase::new("array_object_id_rule");
+    let database_directory = database.path.to_string_lossy().into_owned();
+    let engine = WardrobeEngine::open(&database_directory).expect("engine should initialize");
+
+    engine
+        .upsert(
+            json!({"_id": "@line_item:linked", "sku": "LINKED", "qty": 9}),
+            OperationFilter::drawer("line_item"),
+            None::<OperationOptions>,
+        )
+        .expect("linked line item should upsert");
+    engine
+        .upsert(
+            json!({"_id": "@line_item:updated", "sku": "OLD", "qty": 1}),
+            OperationFilter::drawer("line_item"),
+            None::<OperationOptions>,
+        )
+        .expect("updated line item should upsert");
+
+    engine
+        .upsert(
+            json!({
+                "_id": "@order:o1",
+                "tags": ["rush", "gift"],
+                "line_items": [
+                    {"_id": null, "sku": "NEW-NULL", "qty": 2},
+                    {"_id": "", "sku": "NEW-EMPTY", "qty": 3},
+                    {"sku": "INLINE", "qty": 4},
+                    {"_id": "@line_item:linked"},
+                    {"_id": "@line_item:updated", "sku": "NEW", "qty": 5}
+                ]
+            }),
+            OperationFilter::drawer("order"),
+            None::<OperationOptions>,
+        )
+        .expect("order should upsert");
+
+    let order = read_raw_records(&engine, OperationFilter::pointer("@order:o1"))
+        .pop()
+        .expect("order should exist");
+    assert_eq!(order["tags"], json!(["rush", "gift"]));
+    let line_items = order["line_items"].as_array().expect("line items array");
+    assert_eq!(line_items.len(), 5);
+    let created: Vec<&str> = line_items[..2]
+        .iter()
+        .map(|value| value.as_str().expect("created element should be a pointer"))
+        .collect();
+    assert!(
+        created
+            .iter()
+            .all(|pointer| pointer.starts_with("@line_item:"))
+    );
+    assert_ne!(created[0], created[1]);
+    assert_eq!(line_items[2], json!({"sku": "INLINE", "qty": 4}));
+    assert_eq!(line_items[3], "@line_item:linked");
+    assert_eq!(line_items[4], "@line_item:updated");
+
+    let children = read_raw_records(&engine, OperationFilter::drawer("line_item"));
+    assert_eq!(children.len(), 4);
+    let sku_for = |pointer: &str| {
+        read_raw_records(&engine, OperationFilter::pointer(pointer))
+            .pop()
+            .expect("child should exist")["sku"]
+            .clone()
+    };
+    assert_eq!(sku_for(created[0]), "NEW-NULL");
+    assert_eq!(sku_for(created[1]), "NEW-EMPTY");
+    assert_eq!(sku_for("@line_item:linked"), "LINKED");
+    assert_eq!(sku_for("@line_item:updated"), "NEW");
+
+    let hydrated = match engine
+        .read(
+            OperationFilter::pointer("@order:o1"),
+            None::<OperationOptions>,
+        )
+        .expect("hydrated read should succeed")
+    {
+        ReadResult::Record(record) => serde_json::to_value(record).expect("serialize"),
+        ReadResult::Records(mut records) => {
+            serde_json::to_value(records.remove(0)).expect("serialize")
+        }
+        other => panic!("unexpected read result: {other:?}"),
+    };
+    assert_eq!(hydrated["line_items"][0]["sku"], "NEW-NULL");
+    assert_eq!(hydrated["line_items"][3]["qty"], 9);
+}
+
+#[test]
+fn inline_relationship_rule_keeps_identified_objects_in_the_parent() {
+    let database = TempDatabase::new("inline_relationship_rule");
+    let database_directory = database.path.to_string_lossy().into_owned();
+    let engine = WardrobeEngine::open(&database_directory).expect("engine should initialize");
+
+    engine
+        .upsert(
+            json!({"_id": "@order:seed"}),
+            OperationFilter::drawer("order"),
+            None::<OperationOptions>,
+        )
+        .expect("seed order should upsert");
+    engine
+        .alter(AlterRequest::schema_rule(
+            "order",
+            "add",
+            "relationship",
+            "gift_wraps",
+            json!({"type": "inline", "inline": true}),
+        ))
+        .expect("inline rule should save");
+
+    let wraps = json!([
+        {"_id": "@gift_wrap:gw1", "color": "red"},
+        {"_id": null, "color": "blue"}
+    ]);
+    engine
+        .upsert(
+            json!({"_id": "@order:o2", "gift_wraps": wraps.clone()}),
+            OperationFilter::drawer("order"),
+            None::<OperationOptions>,
+        )
+        .expect("order with inline field should upsert");
+
+    let order = read_raw_records(&engine, OperationFilter::pointer("@order:o2"))
+        .pop()
+        .expect("order should exist");
+    assert_eq!(order["gift_wraps"], wraps);
+    assert!(
+        engine
+            .read(
+                OperationFilter::drawer("gift_wrap"),
+                None::<OperationOptions>
+            )
+            .map(|result| matches!(result, ReadResult::Records(records) if records.is_empty()))
+            .unwrap_or(true),
+        "an inline field must not create a gift_wrap drawer"
+    );
+}

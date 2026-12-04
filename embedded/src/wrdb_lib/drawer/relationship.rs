@@ -1,5 +1,5 @@
-use crate::wrdb_lib::pointer;
 use crate::wrdb_lib::core::storage_format::DocumentMap;
+use crate::wrdb_lib::pointer;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -111,6 +111,12 @@ pub(crate) fn virtual_relationships(
             })
         })
         .collect()
+}
+
+pub(crate) fn is_inline_rule(rule: &Value) -> bool {
+    rule.get("inline").and_then(Value::as_bool) == Some(true)
+        || relationship_constraint_type(rule)
+            .is_some_and(|relationship_type| relationship_type.eq_ignore_ascii_case("inline"))
 }
 
 pub(crate) fn relationship_constraint_type(rule: &Value) -> Option<&str> {

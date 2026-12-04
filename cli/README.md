@@ -83,6 +83,7 @@ Schema metadata examples:
 ```sh
 wardrobe ./my-db alter index catalog/public/book title
 wardrobe ./my-db alter relationship catalog/public/book author_id catalog/public/people M:1
+wardrobe ./my-db alter relationship shop/main/order gift_wraps inline
 wardrobe ./my-db alter timestamp catalog/public/book
 wardrobe ./my-db drop index catalog/public/book title
 ```
