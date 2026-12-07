@@ -40,8 +40,20 @@ impl WardrobeEmbeddedEngine {
             .client
             .as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("Wardrobe client is closed"))?;
-        let doc_value = py_to_document_value(command)?;
-        let parsed = Command::from_document_value(doc_value).map_err(py_value_error)?;
+        let parsed = if let Ok(text) = command.cast::<PyString>() {
+            Command::from_bytes(text.to_str()?.as_bytes()).map_err(py_value_error)?
+        } else if command.is_instance_of::<PyBytes>()
+            || command.is_instance_of::<PyByteArray>()
+            || command.is_instance_of::<PyMemoryView>()
+        {
+            let bytes = extract_py_binary(command)?;
+            Command::from_bytes(&bytes).map_err(py_value_error)?
+        } else {
+            let doc_value = py_to_document_value(command)?
+                .normalize_extended_json()
+                .map_err(py_value_error)?;
+            Command::from_document_value(doc_value).map_err(py_value_error)?
+        };
         let result = client.execute_command(parsed).map_err(py_runtime_error)?;
         let result_value = result.to_document_value().map_err(py_runtime_error)?;
         document_value_to_py(py, result_value)
@@ -196,7 +208,7 @@ fn document_value_to_py<'py>(
 }
 
 fn parse_command(command_json: &str) -> PyResult<Command> {
-    serde_json::from_str(command_json)
+    Command::from_bytes(command_json.as_bytes())
         .map_err(|error| py_value_error(format!("Invalid Wardrobe command JSON: {error}")))
 }
 

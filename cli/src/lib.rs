@@ -359,16 +359,33 @@ pub fn run_cli_logic(config: CliConfig) -> io::Result<()> {
 
     let stdin_is_tty = atty::is(atty::Stream::Stdin);
     if !stdin_is_tty {
-        let mut buffer = String::new();
-        io::stdin().read_to_string(&mut buffer)?;
-        let buffer = buffer.trim();
+        let mut buffer = Vec::new();
+        io::stdin().read_to_end(&mut buffer)?;
         if !buffer.is_empty() {
-            let parts = shell_split(buffer);
-            return run_command(&client, &parts, config.pretty);
+            return execute_stdin_bytes(&client, &buffer, config.pretty);
         }
     }
 
     repl(&client, config.pretty)
+}
+
+pub fn execute_stdin_bytes(client: &WardrobeClient, bytes: &[u8], pretty: bool) -> io::Result<()> {
+    if let Ok(command) = wardrobe_embedded::Command::from_bytes(bytes) {
+        let result = client.execute_command(command).map_err(client_error)?;
+        return print_json(&result, pretty);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("invalid BSON, JSON, or UTF-8 CLI command on stdin: {error}"),
+        )
+    })?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let parts = shell_split(trimmed);
+    run_command(client, &parts, pretty)
 }
 
 pub fn shell_split(input: &str) -> Vec<String> {
@@ -466,14 +483,17 @@ fn create_inventory(
     }
 }
 
-fn drawer_delete_filter(drawer_name: impl Into<String>, query: Value) -> OperationFilter {
+fn drawer_delete_filter(
+    drawer_name: impl Into<String>,
+    query: impl Into<DocumentValue>,
+) -> OperationFilter {
     OperationFilter::many(vec![
         OperationFilter::drawer(drawer_name.into()),
         OperationFilter::Query(query.into()),
     ])
 }
 
-fn operation_filter(path: &str, filter: Option<Value>) -> OperationFilter {
+fn operation_filter(path: &str, filter: Option<DocumentValue>) -> OperationFilter {
     match filter {
         Some(filter) => OperationFilter::many(vec![
             OperationFilter::from(path.to_string()),
@@ -964,9 +984,9 @@ fn run_upsert_command(client: &WardrobeClient, parts: &[String], pretty: bool) -
             "upsert accepts at most <path> <json_payload> <json_filter> <json_options>",
         ));
     }
-    let payload = parse_json_arg(&parts[2], "payload")?;
+    let payload = parse_payload_bytes(parts[2].as_bytes(), "payload")?;
     let filter = if parts.len() >= 4 {
-        Some(parse_json_arg(&parts[3], "upsert filter")?)
+        Some(parse_filter_bytes(parts[3].as_bytes(), "upsert filter")?)
     } else {
         None
     };
@@ -998,7 +1018,10 @@ fn run_count_command(client: &WardrobeClient, parts: &[String], pretty: bool) ->
     }
 
     let filter = if parts.len() >= 3 {
-        operation_filter(&parts[1], Some(parse_json_arg(&parts[2], "count filter")?))
+        operation_filter(
+            &parts[1],
+            Some(parse_filter_bytes(parts[2].as_bytes(), "count filter")?),
+        )
     } else {
         operation_filter(&parts[1], None)
     };
@@ -1018,7 +1041,10 @@ fn run_read_command(client: &WardrobeClient, parts: &[String], pretty: bool) -> 
     let filter = match parts.len() {
         1 => OperationFilter::none(),
         2 => operation_filter(&parts[1], None),
-        _ => operation_filter(&parts[1], Some(parse_json_arg(&parts[2], "query filter")?)),
+        _ => operation_filter(
+            &parts[1],
+            Some(parse_filter_bytes(parts[2].as_bytes(), "query filter")?),
+        ),
     };
     let mut options = operation_options(parts, 3, "read options")?;
     if options.hydrate.is_none() {
@@ -1062,7 +1088,7 @@ fn run_inspect_command(client: &WardrobeClient, parts: &[String], pretty: bool) 
     let filter = if parts.len() >= 3 {
         operation_filter(
             &parts[1],
-            Some(parse_json_arg(&parts[2], "inspect filter")?),
+            Some(parse_filter_bytes(parts[2].as_bytes(), "inspect filter")?),
         )
     } else {
         operation_filter(&parts[1], None)
@@ -1076,7 +1102,7 @@ fn run_inspect_command(client: &WardrobeClient, parts: &[String], pretty: bool) 
 
 enum DeleteTarget {
     Id(String),
-    Filter(Value),
+    Filter(DocumentValue),
 }
 
 fn run_delete_command(client: &WardrobeClient, parts: &[String]) -> io::Result<()> {
@@ -1131,18 +1157,18 @@ fn run_delete_command(client: &WardrobeClient, parts: &[String]) -> io::Result<(
 }
 
 fn parse_delete_target(raw: &str) -> io::Result<DeleteTarget> {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim().trim_start_matches('\u{FEFF}').trim_start();
     if trimmed.starts_with('{') || trimmed.starts_with('[') || trimmed.starts_with('"') {
-        let payload = parse_json_arg(raw, "delete filter or id")?;
+        let payload = parse_filter_bytes(raw.as_bytes(), "delete filter or id")?;
         match payload {
-            Value::String(record_id) => Ok(DeleteTarget::Id(record_id)),
-            Value::Object(map) => {
+            DocumentValue::String(record_id) => Ok(DeleteTarget::Id(record_id)),
+            DocumentValue::Object(map) => {
                 if map.len() == 1 {
-                    if let Some(Value::String(record_id)) = map.get("_id") {
+                    if let Some(DocumentValue::String(record_id)) = map.get("_id") {
                         return Ok(DeleteTarget::Id(record_id.clone()));
                     }
                 }
-                Ok(DeleteTarget::Filter(Value::Object(map)))
+                Ok(DeleteTarget::Filter(DocumentValue::Object(map)))
             }
             _ => Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -1157,7 +1183,7 @@ fn parse_delete_target(raw: &str) -> io::Result<DeleteTarget> {
 fn delete_by_filter(
     client: &WardrobeClient,
     drawer_name: &str,
-    filter: Value,
+    filter: DocumentValue,
     options: OperationOptions,
 ) -> io::Result<(usize, usize)> {
     let operation_filter = drawer_delete_filter(drawer_name, filter);
@@ -1853,8 +1879,26 @@ fn parse_permission_scope(raw: &str) -> io::Result<PermissionScope> {
     })
 }
 
+pub fn parse_payload_bytes(bytes: &[u8], label: &str) -> io::Result<DocumentValue> {
+    DocumentValue::from_bytes(bytes).map_err(|e| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("invalid JSON {label}: {e}"),
+        )
+    })
+}
+
+pub fn parse_filter_bytes(bytes: &[u8], label: &str) -> io::Result<DocumentValue> {
+    DocumentValue::from_filter_bytes(bytes).map_err(|e| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("invalid JSON {label}: {e}"),
+        )
+    })
+}
+
 fn parse_json_arg(raw: &str, label: &str) -> io::Result<Value> {
-    serde_json::from_str::<Value>(raw).map_err(|e| {
+    wardrobe_embedded::parse_json_str(raw, true).map_err(|e| {
         Error::new(
             ErrorKind::InvalidInput,
             format!("invalid JSON {label}: {e}"),
@@ -2149,7 +2193,7 @@ mod tests {
             OperationFilter::Drawer("armory/public/gem".to_string())
         );
         assert_eq!(
-            operation_filter("armory/public/gem", Some(json!({"power": 42}))),
+            operation_filter("armory/public/gem", Some(json!({"power": 42}).into())),
             OperationFilter::Many(vec![
                 OperationFilter::Drawer("armory/public/gem".to_string()),
                 OperationFilter::Query(json!({"power": 42}).into()),

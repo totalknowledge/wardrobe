@@ -75,6 +75,16 @@ impl WardrobeClient {
         self.driver.execute_transport(command)
     }
 
+    pub fn execute_bytes(&self, command_bytes: &[u8]) -> Result<Value> {
+        let command = normalized_payload_to_json_value(normalize_payload_bytes(command_bytes)?)?;
+        self.execute_command(command)
+    }
+
+    pub fn execute_json(&self, command_json: &str) -> Result<Value> {
+        let command = parse_json_str(command_json, false)?;
+        self.execute_command(command)
+    }
+
     pub fn close(self) {}
 
     pub fn driver_kind(&self) -> DriverKind {
@@ -91,36 +101,75 @@ impl WardrobeClient {
 
     pub fn upsert<P, F, O>(&self, payload: P, filter: F, options: O) -> Result<UpsertResult>
     where
-        P: Into<Value>,
-        F: Into<OperationFilter>,
+        P: ClientPayloadInput,
+        F: ClientFilterInput,
         O: Into<OperationOptions>,
     {
-        self.driver
-            .upsert(payload.into(), filter.into(), options.into())
+        self.driver.upsert(
+            payload.into_payload_value()?,
+            filter.into_operation_filter()?,
+            options.into(),
+        )
+    }
+
+    pub fn upsert_json<F, O>(&self, payload_json: &str, filter: F, options: O) -> Result<UpsertResult>
+    where
+        F: ClientFilterInput,
+        O: Into<OperationOptions>,
+    {
+        let payload = parse_json_str(payload_json, false)?;
+        self.upsert(payload, filter, options)
     }
 
     pub fn read<F, O>(&self, filter: F, options: O) -> Result<ReadResult>
     where
-        F: Into<OperationFilter>,
+        F: ClientFilterInput,
         O: Into<OperationOptions>,
     {
-        self.driver.read(filter.into(), options.into())
+        self.driver
+            .read(filter.into_operation_filter()?, options.into())
+    }
+
+    pub fn read_json<O>(&self, filter_json: &str, options: O) -> Result<ReadResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.read(filter, options)
     }
 
     pub fn count<F, O>(&self, filter: F, options: O) -> Result<usize>
     where
-        F: Into<OperationFilter>,
+        F: ClientFilterInput,
         O: Into<OperationOptions>,
     {
-        self.driver.count(filter.into(), options.into())
+        self.driver
+            .count(filter.into_operation_filter()?, options.into())
+    }
+
+    pub fn count_json<O>(&self, filter_json: &str, options: O) -> Result<usize>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.count(filter, options)
     }
 
     pub fn delete<F, O>(&self, filter: F, options: O) -> Result<DeleteResult>
     where
-        F: Into<OperationFilter>,
+        F: ClientFilterInput,
         O: Into<OperationOptions>,
     {
-        self.driver.delete(filter.into(), options.into())
+        self.driver
+            .delete(filter.into_operation_filter()?, options.into())
+    }
+
+    pub fn delete_json<O>(&self, filter_json: &str, options: O) -> Result<DeleteResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.delete(filter, options)
     }
 
     pub fn compact<C>(&self, request: C) -> Result<Value>
@@ -132,10 +181,19 @@ impl WardrobeClient {
 
     pub fn inspect<F, O>(&self, filter: F, options: O) -> Result<InspectResult>
     where
-        F: Into<OperationFilter>,
+        F: ClientFilterInput,
         O: Into<OperationOptions>,
     {
-        self.driver.inspect(filter.into(), options.into())
+        self.driver
+            .inspect(filter.into_operation_filter()?, options.into())
+    }
+
+    pub fn inspect_json<O>(&self, filter_json: &str, options: O) -> Result<InspectResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.inspect(filter, options)
     }
 
     pub fn backup(&self, source_path: &str) -> Result<BackupArchive> {
@@ -388,6 +446,116 @@ mod tests {
             client.status(StatusRequest::databases()).unwrap()["status"],
             "ready"
         );
+
+        handle.join().unwrap();
+        let _ = std::fs::remove_file(sock_path);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_wardrobe_client_auto_detects_bson_extjson_and_json_identically() {
+        use crate::wrdb_lib::protocol::{ProtocolFrame, ProtocolOpcode};
+        use bson::doc;
+        use std::os::unix::net::UnixListener;
+
+        let temp_dir = std::env::temp_dir();
+        let sock_path = temp_dir.join(format!("test_dual_intake_{}.sock", uuid::Uuid::new_v4()));
+
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut recorded_upserts = Vec::new();
+            for _ in 0..4 {
+                let frame = ProtocolFrame::read_from_stream(&mut stream).unwrap();
+                let command: Value = serde_json::from_slice(&frame.payload).unwrap();
+                assert_eq!(command["type"], "Upsert");
+                recorded_upserts.push(command);
+                let resp = serde_json::json!({
+                    "record": {"_id": "books:123"},
+                    "created": true,
+                    "pointers": ["@books:123"]
+                });
+                ProtocolFrame::new(ProtocolOpcode::Result, serde_json::to_vec(&resp).unwrap())
+                    .write_to_stream(&mut stream)
+                    .unwrap();
+            }
+            assert_eq!(recorded_upserts[0], recorded_upserts[1]);
+            assert_eq!(recorded_upserts[0], recorded_upserts[2]);
+            assert_eq!(recorded_upserts[0], recorded_upserts[3]);
+
+            for expected_op in ["Read", "Read", "Count", "Count", "Inspect", "Delete"] {
+                let frame = ProtocolFrame::read_from_stream(&mut stream).unwrap();
+                let command: Value = serde_json::from_slice(&frame.payload).unwrap();
+                assert_eq!(command["type"], expected_op);
+                let resp = match expected_op {
+                    "Read" => serde_json::json!({"records": [{"_id": "books:123"}], "count": 1}),
+                    "Count" => serde_json::json!(1),
+                    "Inspect" => serde_json::json!({"metadata": {"drawer": "books"}}),
+                    "Delete" => serde_json::json!({"deleted_count": 1}),
+                    _ => unreachable!(),
+                };
+                ProtocolFrame::new(ProtocolOpcode::Result, serde_json::to_vec(&resp).unwrap())
+                    .write_to_stream(&mut stream)
+                    .unwrap();
+            }
+        });
+
+        let client =
+            WardrobeClient::open(format!("wardrobe+unix://{}", sock_path.display())).unwrap();
+
+        let mut base = doc! { "_id": "books:123", "title": "Dual", "pad": "" };
+        let mut base_bytes = Vec::new();
+        base.to_writer(&mut base_bytes).unwrap();
+        let pad = "x".repeat(123 - base_bytes.len());
+        base.insert("pad", pad.clone());
+        let mut bson_123 = Vec::new();
+        base.to_writer(&mut bson_123).unwrap();
+        assert_eq!(bson_123.len(), 123);
+        assert_eq!(bson_123[0], 0x7B);
+
+        let json_payload = serde_json::json!({"_id": "books:123", "title": "Dual", "pad": pad});
+        let json_str = serde_json::to_string(&json_payload).unwrap();
+        let mut bom_json = vec![0xEF, 0xBB, 0xBF, b' '];
+        bom_json.extend_from_slice(json_str.as_bytes());
+
+        let mut filter_bson = Vec::new();
+        doc! { "drawer": "books" }.to_writer(&mut filter_bson).unwrap();
+
+        assert_eq!(
+            client
+                .upsert(bson_123.as_slice(), filter_bson.as_slice(), OperationOptions::default())
+                .unwrap()
+                .pointers,
+            vec!["@books:123".to_string()]
+        );
+        assert_eq!(
+            client
+                .upsert(bom_json.as_slice(), br#"{"drawer":"books"}"#.as_slice(), OperationOptions::default())
+                .unwrap()
+                .pointers,
+            vec!["@books:123".to_string()]
+        );
+        assert_eq!(
+            client
+                .upsert(json_str.as_str(), "books", OperationOptions::default())
+                .unwrap()
+                .pointers,
+            vec!["@books:123".to_string()]
+        );
+        assert_eq!(
+            client
+                .upsert_json(&json_str, "books", OperationOptions::default())
+                .unwrap()
+                .pointers,
+            vec!["@books:123".to_string()]
+        );
+
+        assert_eq!(client.read(filter_bson.as_slice(), OperationOptions::default()).unwrap().count, 1);
+        assert_eq!(client.read_json(r#"{"drawer":"books"}"#, OperationOptions::default()).unwrap().count, 1);
+        assert_eq!(client.count(filter_bson.as_slice(), OperationOptions::default()).unwrap(), 1);
+        assert_eq!(client.count_json(r#"{"drawer":"books"}"#, OperationOptions::default()).unwrap(), 1);
+        assert_eq!(client.inspect_json(r#"{"drawer":"books"}"#, OperationOptions::default()).unwrap().metadata["drawer"], "books");
+        assert_eq!(client.delete_json(r#"{"drawer":"books"}"#, OperationOptions::default()).unwrap().deleted_count, 1);
 
         handle.join().unwrap();
         let _ = std::fs::remove_file(sock_path);

@@ -9134,3 +9134,141 @@ fn inline_relationship_rule_keeps_identified_objects_in_the_parent() {
         "an inline field must not create a gift_wrap drawer"
     );
 }
+
+#[test]
+fn engine_and_client_accept_bson_extjson_and_json_identically_across_all_intake_methods() {
+    use wardrobe_embedded::bson::{Binary, Bson, Document, doc, spec::BinarySubtype};
+
+    fn to_bson(doc: &Document) -> Vec<u8> {
+        let mut out = Vec::new();
+        doc.to_writer(&mut out).expect("encode bson");
+        out
+    }
+
+    let mut doc_123 = doc! {
+        "_id": "rec-bson",
+        "kind": "artifact",
+        "rank": 11_i64,
+        "blob": Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: vec![0x00, 0x7B, 0xFF],
+        },
+        "pad": "",
+    };
+    let pad = "z".repeat(123 - to_bson(&doc_123).len());
+    doc_123.insert("pad", pad.clone());
+    let bson_123 = to_bson(&doc_123);
+    assert_eq!(bson_123.len(), 123);
+    assert_eq!(bson_123[0], 0x7B);
+
+    let mut ext_json_bytes = vec![0xEF, 0xBB, 0xBF, b' '];
+    ext_json_bytes.extend_from_slice(
+        serde_json::to_vec(&json!({
+            "_id": "rec-ext",
+            "kind": "artifact",
+            "rank": { "$numberLong": "11" },
+            "blob": { "$binary": { "base64": "AHv/", "subType": "00" } },
+            "pad": pad,
+        }))
+        .unwrap()
+        .as_slice(),
+    );
+
+    let std_json_str = serde_json::to_string(&json!({
+        "_id": "rec-std",
+        "kind": "artifact",
+        "rank": 11,
+        "blob": { "$binary": { "base64": "AHv/", "subType": "00" } },
+        "pad": pad,
+    }))
+    .unwrap();
+
+    let temp_db = common::TempDatabase::new("dual_bson_json_intake");
+    let storage_dir = temp_db.path.clone();
+    let engine = WardrobeEngine::open(&storage_dir.to_string_lossy()).expect("open engine");
+
+    let filter_drawer_bson = to_bson(&doc! { "Drawer": "items" });
+    let filter_drawer_json = br#"  {"Drawer":"items"} "#;
+
+    engine
+        .upsert(bson_123.as_slice(), filter_drawer_bson.as_slice(), None::<OperationOptions>)
+        .expect("bson upsert");
+    engine
+        .upsert(ext_json_bytes.as_slice(), filter_drawer_json.as_slice(), None::<OperationOptions>)
+        .expect("extjson upsert");
+    engine
+        .upsert_json(&std_json_str, "items", None::<OperationOptions>)
+        .expect("json wrapper upsert");
+
+    let query_bson = to_bson(&doc! {
+        "Many": [
+            { "Drawer": "items" },
+            { "Query": { "kind": "artifact", "rank": 11_i64 } }
+        ]
+    });
+    let query_extjson = br#"[{"Drawer":"items"},{"Query":{"kind":"artifact","rank":{"$numberInt":"11"}}}]"#;
+    let query_stdjson = r#"["items", {"kind": "artifact", "rank": 11}]"#;
+
+    let count_bson = engine.count(query_bson.as_slice(), None::<OperationOptions>).unwrap();
+    let count_ext = engine.count(query_extjson.as_slice(), None::<OperationOptions>).unwrap();
+    let count_std = engine.count_json(query_stdjson, None::<OperationOptions>).unwrap();
+    assert_eq!(count_bson, 3);
+    assert_eq!(count_ext, 3);
+    assert_eq!(count_std, 3);
+
+    let read_bson = engine.read(query_bson.as_slice(), None::<OperationOptions>).unwrap();
+    let read_ext = engine.read(query_extjson.as_slice(), None::<OperationOptions>).unwrap();
+    let read_std = engine.read_json(query_stdjson, None::<OperationOptions>).unwrap();
+    assert_eq!(read_bson, read_ext);
+    assert_eq!(read_bson, read_std);
+
+    let ReadResult::Records(records) = read_bson else {
+        panic!("expected records");
+    };
+    for record in &records {
+        assert_eq!(record["kind"], "artifact");
+        assert_eq!(record["rank"], 11);
+        assert_eq!(record["pad"], pad);
+        assert_eq!(record["blob"].as_binary().unwrap().bytes, vec![0x00, 0x7B, 0xFF]);
+    }
+
+    let inspect_bson = engine.inspect(filter_drawer_bson.as_slice(), None::<OperationOptions>).unwrap();
+    let inspect_json = engine.inspect_json(r#"{"Drawer":"items"}"#, None::<OperationOptions>).unwrap();
+    assert_eq!(inspect_bson, inspect_json);
+
+    let exec_cmd = Command::Count {
+        filter: OperationFilter::drawer("items"),
+        options: OperationOptions::default(),
+    };
+    let exec_cmd_bson = exec_cmd.to_bson_vec().unwrap();
+    let exec_cmd_json = exec_cmd.to_json_vec().unwrap();
+    assert_eq!(engine.execute_bytes(&exec_cmd_bson).unwrap(), CommandResult::Count(3));
+    assert_eq!(engine.execute_bytes(&exec_cmd_json).unwrap(), CommandResult::Count(3));
+    assert_eq!(
+        engine.execute_json(std::str::from_utf8(&exec_cmd_json).unwrap()).unwrap(),
+        CommandResult::Count(3)
+    );
+    assert_eq!(
+        CommandResult::from_bson_slice(&engine.execute_bson(&exec_cmd_json).unwrap()).unwrap(),
+        CommandResult::Count(3)
+    );
+
+    let del_bson = to_bson(&doc! { "Pointer": "@items:rec-bson" });
+    assert_eq!(engine.delete(del_bson.as_slice(), None::<OperationOptions>).unwrap().deleted, 1);
+    assert_eq!(engine.delete_json(r#""@items:rec-ext""#, None::<OperationOptions>).unwrap().deleted, 1);
+    assert_eq!(engine.count("items", None::<OperationOptions>).unwrap(), 1);
+
+    assert!(engine.upsert(b"not-valid-payload".as_slice(), "items", None::<OperationOptions>).is_err());
+    assert!(engine.read(b"not-valid-filter".as_slice(), None::<OperationOptions>).is_err());
+
+    let _ = Bson::Null;
+    drop(engine);
+
+    let client = wardrobe_embedded::WardrobeClient::open(storage_dir.to_string_lossy()).expect("open client");
+    assert_eq!(client.count(filter_drawer_bson.as_slice(), None::<OperationOptions>).unwrap(), 1);
+    assert_eq!(client.count_json(r#"{"Drawer":"items"}"#, None::<OperationOptions>).unwrap(), 1);
+    assert_eq!(client.execute_bytes(&exec_cmd_bson).unwrap(), CommandResult::Count(1));
+    assert_eq!(client.execute_bytes(&exec_cmd_json).unwrap(), CommandResult::Count(1));
+    client.close();
+    let _ = fs::remove_dir_all(storage_dir);
+}

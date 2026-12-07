@@ -7,7 +7,9 @@ use std::path::Path;
 pub use crate as wardrobe_embedded;
 pub use wardrobe_client::{
     AccessMode, AccessModeError, CommandAccess, ConnectionTarget, DEFAULT_NETWORK_PORT, DriverKind,
-    PROTOCOL_MAGIC, ProtocolFrame, ProtocolOpcode,
+    NormalizedPayload, PROTOCOL_MAGIC, PayloadEncoding, ProtocolFrame, ProtocolOpcode,
+    detect_payload_encoding, normalize_filter_bytes, normalize_payload_bytes,
+    normalized_payload_to_json_value, parse_json_str,
 };
 
 pub mod wrdb_lib;
@@ -17,12 +19,12 @@ pub mod engine;
 pub use engine::{
     AlterRequest, BackupArchive, BackupArchiveFile, CheckEntry, CheckReport, Command,
     CommandResult, CompactMode, CompactRequest, CreateRequest, CreateResult, DeleteResult,
-    DrawerInspectionMetrics, DropRequest, InspectResult, OperationFilter, OperationOptions,
-    OrderDirection, PaginatedReadResult, PaginationMetadata, PermissionRequest,
-    PermissionScopeDescriptor, QueryModifiers, ReadResult, RestoreReport, ReturnShape,
-    StatusRequest, StatusRequestOutput, StorageCoordinate, StorageDiagnosis, StorageInventory,
-    StorageLocator, StorageScope, TypedStatusRequest, UpsertResult, WardrobeEngine,
-    WardrobeEngineBuilder,
+    DrawerInspectionMetrics, DropRequest, FilterInput, InspectResult, OperationFilter,
+    OperationOptions, OrderDirection, PaginatedReadResult, PaginationMetadata, PayloadInput,
+    PermissionRequest, PermissionScopeDescriptor, QueryModifiers, ReadResult, RestoreReport,
+    ReturnShape, StatusRequest, StatusRequestOutput, StorageCoordinate, StorageDiagnosis,
+    StorageInventory, StorageLocator, StorageScope, TypedStatusRequest, UpsertResult,
+    WardrobeEngine, WardrobeEngineBuilder,
 };
 pub use wrdb_lib::application_logging::{
     ApplicationLogDestination, ApplicationLogEvent, ApplicationLogFormat, ApplicationLogLevel,
@@ -40,6 +42,7 @@ pub use wrdb_lib::config::{
 };
 pub use wrdb_lib::core::reader::DatabaseReader;
 pub use wrdb_lib::core::recycler::Recycler;
+pub use bson;
 pub use bson::{Bson, Document as BsonDocument};
 pub use wrdb_lib::core::storage_format::{
     Binary, BinarySubtype, BsonBinaryFormat, DocumentMap, DocumentValue, NativeBinaryIndexFormat,
@@ -165,74 +168,115 @@ impl WardrobeClient {
 
     pub fn upsert<P, F, O>(&self, payload: P, filter: F, options: O) -> Result<UpsertResult>
     where
-        P: Into<DocumentValue>,
-        F: Into<OperationFilter>,
+        P: PayloadInput,
+        F: FilterInput,
         O: Into<OperationOptions>,
     {
         expect_client_result!(
             self.execute_command(Command::Upsert {
-                payload: payload.into(),
-                filter: filter.into(),
+                payload: payload.into_document_value()?,
+                filter: filter.into_operation_filter()?,
                 options: options.into(),
             }),
             Upsert
         )
     }
 
+    pub fn upsert_json<F, O>(&self, payload_json: &str, filter: F, options: O) -> Result<UpsertResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        let payload = DocumentValue::from_json_value(parse_json_str(payload_json, false)?)?;
+        self.upsert(payload, filter, options)
+    }
+
     pub fn read<F, O>(&self, filter: F, options: O) -> Result<ReadResult>
     where
-        F: Into<OperationFilter>,
+        F: FilterInput,
         O: Into<OperationOptions>,
     {
         expect_client_result!(
             self.execute_command(Command::Read {
-                filter: filter.into(),
+                filter: filter.into_operation_filter()?,
                 options: options.into(),
             }),
             Read
         )
     }
 
+    pub fn read_json<O>(&self, filter_json: &str, options: O) -> Result<ReadResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.read(filter, options)
+    }
+
     pub fn count<F, O>(&self, filter: F, options: O) -> Result<usize>
     where
-        F: Into<OperationFilter>,
+        F: FilterInput,
         O: Into<OperationOptions>,
     {
         expect_client_result!(
             self.execute_command(Command::Count {
-                filter: filter.into(),
+                filter: filter.into_operation_filter()?,
                 options: options.into(),
             }),
             Count
         )
     }
 
+    pub fn count_json<O>(&self, filter_json: &str, options: O) -> Result<usize>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.count(filter, options)
+    }
+
     pub fn delete<F, O>(&self, filter: F, options: O) -> Result<DeleteResult>
     where
-        F: Into<OperationFilter>,
+        F: FilterInput,
         O: Into<OperationOptions>,
     {
         expect_client_result!(
             self.execute_command(Command::Delete {
-                filter: filter.into(),
+                filter: filter.into_operation_filter()?,
                 options: options.into(),
             }),
             Delete
         )
     }
 
+    pub fn delete_json<O>(&self, filter_json: &str, options: O) -> Result<DeleteResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.delete(filter, options)
+    }
+
     pub fn inspect<F, O>(&self, filter: F, options: O) -> Result<InspectResult>
     where
-        F: Into<OperationFilter>,
+        F: FilterInput,
         O: Into<OperationOptions>,
     {
         expect_client_result!(
             self.execute_command(Command::Inspect {
-                filter: filter.into(),
+                filter: filter.into_operation_filter()?,
                 options: options.into(),
             }),
             Inspect
         )
+    }
+
+    pub fn inspect_json<O>(&self, filter_json: &str, options: O) -> Result<InspectResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.inspect(filter, options)
     }
 
     pub fn compact(&self, request: impl Into<CompactRequest>) -> Result<VacuumReport> {
@@ -301,6 +345,16 @@ impl WardrobeClient {
                     .map_err(|error| Error::new(ErrorKind::InvalidData, error))
             }
         }
+    }
+
+    pub fn execute_bytes(&self, command_bytes: &[u8]) -> Result<CommandResult> {
+        let command = Command::from_bytes(command_bytes)?;
+        self.execute_command(command)
+    }
+
+    pub fn execute_json(&self, command_json: &str) -> Result<CommandResult> {
+        let command = Command::from_json_str(command_json)?;
+        self.execute_command(command)
     }
 
     pub fn execute_bson(&self, command_bson: &[u8]) -> Result<Vec<u8>> {

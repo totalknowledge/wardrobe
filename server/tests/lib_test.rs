@@ -272,3 +272,138 @@ fn server_config_unix_socket_requires_path() {
 fn test_print_help_execution() {
     print_help();
 }
+
+#[test]
+fn protocol_stream_accepts_bson_123_byte_extjson_and_json_frames_identically() {
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
+    use wardrobe_embedded::bson::{Document, doc};
+    use wardrobe_embedded::{
+        Command, CommandResult, OperationFilter, OperationOptions, ReadResult, WardrobeEngine,
+    };
+    use wardrobe_server::handle_protocol_stream;
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("wardrobe_server_dual_intake_{nanos}"));
+    let engine = Arc::new(WardrobeEngine::open(&root.to_string_lossy()).expect("open engine"));
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
+    let addr = listener.local_addr().expect("addr");
+    let server_engine = Arc::clone(&engine);
+    let server_thread = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept");
+        handle_protocol_stream(server_engine, stream).expect("handle stream");
+    });
+
+    let mut client = TcpStream::connect(addr).expect("connect");
+
+    let mut upsert_doc = doc! {
+        "upsert": {
+            "payload": {
+                "_id": "srv-bson",
+                "tag": "dual",
+                "pad": "",
+            },
+            "filter": { "Drawer": "docs" },
+            "options": {},
+        }
+    };
+    let mut base_bytes = Vec::new();
+    upsert_doc.to_writer(&mut base_bytes).unwrap();
+    let pad = "s".repeat(123 - base_bytes.len());
+    upsert_doc
+        .get_document_mut("upsert")
+        .unwrap()
+        .get_document_mut("payload")
+        .unwrap()
+        .insert("pad", pad.clone());
+    let mut bson_123_cmd = Vec::new();
+    upsert_doc.to_writer(&mut bson_123_cmd).unwrap();
+    assert_eq!(bson_123_cmd.len(), 123);
+    assert_eq!(bson_123_cmd[0], 0x7B);
+
+    let mut ext_json_cmd = vec![0xEF, 0xBB, 0xBF, b' '];
+    ext_json_cmd.extend_from_slice(
+        serde_json::to_vec(&serde_json::json!({
+            "upsert": {
+                "payload": {
+                    "_id": "srv-ext",
+                    "tag": "dual",
+                    "n": { "$numberInt": "9" },
+                    "pad": pad,
+                },
+                "filter": { "Drawer": "docs" },
+                "options": {},
+            }
+        }))
+        .unwrap()
+        .as_slice(),
+    );
+
+    let std_json_cmd = serde_json::to_vec(&serde_json::json!({
+        "upsert": {
+            "payload": {
+                "_id": "srv-std",
+                "tag": "dual",
+                "n": 9,
+                "pad": pad,
+            },
+            "filter": { "Drawer": "docs" },
+            "options": {},
+        }
+    }))
+    .unwrap();
+
+    for payload in [&bson_123_cmd, &ext_json_cmd, &std_json_cmd] {
+        ProtocolFrame::write_payload_to_stream(ProtocolOpcode::Command, payload, &mut client)
+            .expect("write upsert");
+        let resp = ProtocolFrame::read_from_stream(&mut client).expect("read upsert");
+        assert_eq!(resp.opcode, ProtocolOpcode::Result);
+        let parsed = CommandResult::from_bytes(&resp.payload).expect("decode result");
+        assert!(matches!(parsed, CommandResult::Upsert(_)));
+    }
+
+    let count_bson = Command::Count {
+        filter: OperationFilter::query_in("docs", serde_json::json!({"tag": "dual"})),
+        options: OperationOptions::default(),
+    }
+    .to_bson_vec()
+    .unwrap();
+    ProtocolFrame::write_payload_to_stream(ProtocolOpcode::Command, &count_bson, &mut client)
+        .expect("write count bson");
+    let count_resp = ProtocolFrame::read_from_stream(&mut client).expect("read count");
+    assert_eq!(
+        CommandResult::from_bytes(&count_resp.payload).unwrap(),
+        CommandResult::Count(3)
+    );
+
+    let read_bson = Command::Read {
+        filter: OperationFilter::query_in("docs", serde_json::json!({"tag": "dual"})),
+        options: OperationOptions::default(),
+    }
+    .to_bson_vec()
+    .unwrap();
+    ProtocolFrame::write_payload_to_stream(ProtocolOpcode::Command, &read_bson, &mut client)
+        .expect("write read bson");
+    let read_resp = ProtocolFrame::read_from_stream(&mut client).expect("read records");
+    let CommandResult::Read(ReadResult::Records(records)) =
+        CommandResult::from_bytes(&read_resp.payload).unwrap()
+    else {
+        panic!("expected records");
+    };
+    assert_eq!(records.len(), 3);
+
+    ProtocolFrame::write_payload_to_stream(ProtocolOpcode::Command, b"invalid-wire", &mut client)
+        .expect("write invalid");
+    let err_resp = ProtocolFrame::read_from_stream(&mut client).expect("read error");
+    assert_eq!(err_resp.opcode, ProtocolOpcode::Error);
+
+    let _ = Document::new();
+    drop(client);
+    server_thread.join().expect("server thread");
+    drop(engine);
+    let _ = fs::remove_dir_all(root);
+}

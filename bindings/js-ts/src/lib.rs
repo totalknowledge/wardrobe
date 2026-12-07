@@ -178,8 +178,22 @@ impl NativeClient {
             .client
             .as_ref()
             .ok_or_else(|| napi::Error::from_reason("Wardrobe client is closed"))?;
-        let doc_value = js_to_document_value(&env, command)?;
-        let parsed = Command::from_document_value(doc_value).map_err(native_error)?;
+        let parsed = if command.get_type()? == ValueType::String {
+            let text = command.coerce_to_string()?.into_utf8()?.into_owned()?;
+            Command::from_bytes(text.as_bytes()).map_err(native_error)?
+        } else if command.get_type()? == ValueType::Object
+            && (command.is_buffer()?
+                || command.is_typedarray()?
+                || is_js_arraybuffer(&env, &command))
+        {
+            let bytes = extract_js_binary(&env, command)?;
+            Command::from_bytes(&bytes).map_err(native_error)?
+        } else {
+            let doc_value = js_to_document_value(&env, command)?
+                .normalize_extended_json()
+                .map_err(native_error)?;
+            Command::from_document_value(doc_value).map_err(native_error)?
+        };
         let result = client.execute_command(parsed).map_err(native_error)?;
         let result_value = result.to_document_value().map_err(native_error)?;
         document_value_to_js(&env, result_value)
@@ -191,7 +205,15 @@ impl NativeClient {
             .client
             .as_ref()
             .ok_or_else(|| napi::Error::from_reason("Wardrobe client is closed"))?;
-        let bytes = extract_js_binary(&env, command_bson)?;
+        let bytes = if command_bson.get_type()? == ValueType::String {
+            command_bson
+                .coerce_to_string()?
+                .into_utf8()?
+                .into_owned()?
+                .into_bytes()
+        } else {
+            extract_js_binary(&env, command_bson)?
+        };
         let result = client.execute_bson(&bytes).map_err(native_error)?;
         bytes_to_js_uint8array(&env, result)
     }
@@ -334,7 +356,7 @@ fn document_value_to_js(env: &Env, value: DocumentValue) -> napi::Result<JsUnkno
 }
 
 fn parse_command(command_json: &str) -> napi::Result<Command> {
-    serde_json::from_str(command_json).map_err(native_error)
+    Command::from_bytes(command_json.as_bytes()).map_err(native_error)
 }
 
 fn execute(client: &WardrobeClient, command: Command) -> napi::Result<String> {
@@ -394,5 +416,41 @@ mod tests {
         let error = classify_connection_target("https://example.com").unwrap_err();
 
         assert!(error.contains("Unsupported Wardrobe connection scheme"));
+    }
+
+    #[test]
+    fn parse_command_supports_bom_extjson_and_123_byte_bson() {
+        use wardrobe_embedded::bson::doc;
+
+        let mut cmd_doc = doc! {
+            "upsert": {
+                "payload": {
+                    "_id": "js-1",
+                    "pad": "",
+                },
+                "filter": { "Drawer": "docs" },
+                "options": {},
+            }
+        };
+        let mut base = Vec::new();
+        cmd_doc.to_writer(&mut base).unwrap();
+        let pad = "j".repeat(123 - base.len());
+        cmd_doc
+            .get_document_mut("upsert")
+            .unwrap()
+            .get_document_mut("payload")
+            .unwrap()
+            .insert("pad", pad.clone());
+        let mut bson_123 = Vec::new();
+        cmd_doc.to_writer(&mut bson_123).unwrap();
+        assert_eq!(bson_123.len(), 123);
+        assert_eq!(bson_123[0], 0x7B);
+
+        let from_bson = Command::from_bytes(&bson_123).expect("123-byte BSON command");
+        let bom_extjson = format!(
+            "\u{FEFF} {{\"upsert\":{{\"payload\":{{\"_id\":\"js-1\",\"pad\":\"{pad}\"}},\"filter\":{{\"Drawer\":\"docs\"}},\"options\":{{}}}}}}"
+        );
+        let from_json = parse_command(&bom_extjson).expect("BOM JSON command");
+        assert_eq!(from_bson, from_json);
     }
 }

@@ -136,6 +136,39 @@ impl OperationFilter {
         }
     }
 
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let value = DocumentValue::from_filter_bytes(bytes)?;
+        Self::from_document_value_or_shorthand(value)
+    }
+
+    pub fn from_json_str(json: &str) -> Result<Self> {
+        let value = DocumentValue::from_json_str(json)?;
+        Self::from_document_value_or_shorthand(value)
+    }
+
+    pub(crate) fn from_document_value_or_shorthand(value: DocumentValue) -> Result<Self> {
+        match &value {
+            DocumentValue::String(variant) if variant == "None" => Ok(Self::None),
+            DocumentValue::Object(map)
+                if map.len() == 1
+                    && map
+                        .keys()
+                        .next()
+                        .is_some_and(|key| matches!(key.as_str(), "Drawer" | "Pointer" | "Query" | "Many")) =>
+            {
+                Self::from_document_value(value)
+            }
+            DocumentValue::Array(items) => {
+                let mut filters = Vec::with_capacity(items.len());
+                for item in items.iter().cloned() {
+                    filters.push(Self::from_document_value_or_shorthand(item)?);
+                }
+                Ok(Self::many(filters))
+            }
+            _ => Ok(Self::from(value)),
+        }
+    }
+
     pub(crate) fn from_bson(value: Bson) -> Result<Self> {
         match value {
             Bson::String(variant) if variant == "None" => Ok(Self::None),
@@ -293,6 +326,192 @@ impl From<(String, String)> for OperationFilter {
     }
 }
 
+pub trait PayloadInput {
+    fn into_document_value(self) -> Result<DocumentValue>;
+}
+
+impl PayloadInput for DocumentValue {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        Ok(self)
+    }
+}
+
+impl PayloadInput for Value {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::from_json_value(self)
+    }
+}
+
+impl PayloadInput for Document {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::from_bson_document(self)
+    }
+}
+
+impl PayloadInput for Bson {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::try_from_bson(self)
+    }
+}
+
+impl PayloadInput for &[u8] {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::from_bytes(self)
+    }
+}
+
+impl PayloadInput for Vec<u8> {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::from_bytes(&self)
+    }
+}
+
+impl PayloadInput for &Vec<u8> {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::from_bytes(self)
+    }
+}
+
+impl<const N: usize> PayloadInput for [u8; N] {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::from_bytes(&self)
+    }
+}
+
+impl<const N: usize> PayloadInput for &[u8; N] {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::from_bytes(self)
+    }
+}
+
+impl PayloadInput for &str {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::from_bytes(self.as_bytes())
+    }
+}
+
+impl PayloadInput for String {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::from_bytes(self.as_bytes())
+    }
+}
+
+impl PayloadInput for &String {
+    fn into_document_value(self) -> Result<DocumentValue> {
+        DocumentValue::from_bytes(self.as_bytes())
+    }
+}
+
+pub trait FilterInput {
+    fn into_operation_filter(self) -> Result<OperationFilter>;
+}
+
+impl FilterInput for OperationFilter {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        Ok(self)
+    }
+}
+
+impl FilterInput for Option<OperationFilter> {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        Ok(self.unwrap_or(OperationFilter::None))
+    }
+}
+
+impl FilterInput for () {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        Ok(OperationFilter::None)
+    }
+}
+
+impl FilterInput for StorageLocator {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        Ok(OperationFilter::from(self))
+    }
+}
+
+impl FilterInput for (&str, &str) {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        Ok(OperationFilter::from(self))
+    }
+}
+
+impl FilterInput for (String, String) {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        Ok(OperationFilter::from(self))
+    }
+}
+
+impl FilterInput for DocumentValue {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_document_value_or_shorthand(self)
+    }
+}
+
+impl FilterInput for Value {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_document_value_or_shorthand(DocumentValue::from_json_value(self)?)
+    }
+}
+
+impl FilterInput for Document {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_document_value_or_shorthand(DocumentValue::from_bson_document(self)?)
+    }
+}
+
+impl FilterInput for &[u8] {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_bytes(self)
+    }
+}
+
+impl FilterInput for Vec<u8> {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_bytes(&self)
+    }
+}
+
+impl FilterInput for &Vec<u8> {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_bytes(self)
+    }
+}
+
+impl<const N: usize> FilterInput for [u8; N] {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_bytes(&self)
+    }
+}
+
+impl<const N: usize> FilterInput for &[u8; N] {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_bytes(self)
+    }
+}
+
+impl FilterInput for &str {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        if wardrobe_client::starts_with_json_container(self) {
+            OperationFilter::from_bytes(self.as_bytes())
+        } else {
+            Ok(OperationFilter::from(self))
+        }
+    }
+}
+
+impl FilterInput for String {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        self.as_str().into_operation_filter()
+    }
+}
+
+impl FilterInput for &String {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        self.as_str().into_operation_filter()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReturnShape {
     Default,
@@ -425,12 +644,12 @@ impl OperationOptions {
                 "create_if_missing" => options.create_if_missing = Some(expect_bool(&key, &value)?),
                 "return_shape" => {
                     options.return_shape = Some(match expect_string(&key, &value)?.as_str() {
-                        "default" => ReturnShape::Default,
-                        "records" => ReturnShape::Records,
-                        "record" => ReturnShape::Record,
-                        "pointers" => ReturnShape::Pointers,
-                        "exists" => ReturnShape::Exists,
-                        "diagnostics" => ReturnShape::Diagnostics,
+                        "default" | "Default" => ReturnShape::Default,
+                        "records" | "Records" => ReturnShape::Records,
+                        "record" | "Record" => ReturnShape::Record,
+                        "pointers" | "Pointers" => ReturnShape::Pointers,
+                        "exists" | "Exists" => ReturnShape::Exists,
+                        "diagnostics" | "Diagnostics" => ReturnShape::Diagnostics,
                         other => {
                             return Err(Error::new(
                                 ErrorKind::InvalidInput,
@@ -451,8 +670,8 @@ impl OperationOptions {
                 "order_by" => options.order_by = Some(expect_string(&key, &value)?),
                 "order_direction" => {
                     options.order_direction = Some(match expect_string(&key, &value)?.as_str() {
-                        "asc" => OrderDirection::Ascending,
-                        "desc" => OrderDirection::Descending,
+                        "asc" | "ascending" | "Ascending" => OrderDirection::Ascending,
+                        "desc" | "descending" | "Descending" => OrderDirection::Descending,
                         other => {
                             return Err(Error::new(
                                 ErrorKind::InvalidInput,
@@ -476,6 +695,18 @@ impl OperationOptions {
             }
         }
         Ok(options)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let value = wardrobe_client::normalized_payload_to_json_value(
+            wardrobe_client::normalize_payload_bytes(bytes)?,
+        )?;
+        Self::from_json(value)
+    }
+
+    pub fn from_json_str(json: &str) -> Result<Self> {
+        let value = wardrobe_client::parse_json_str(json, false)?;
+        Self::from_json(value)
     }
 
     pub fn query_modifiers(&self) -> Option<QueryModifiers> {
@@ -1440,6 +1671,24 @@ impl Command {
         })
     }
 
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        match wardrobe_client::normalize_payload_bytes(bytes)? {
+            wardrobe_client::NormalizedPayload::Bson(document) => {
+                Self::from_bson_document(document)
+            }
+            wardrobe_client::NormalizedPayload::Json(value) => {
+                let doc_value = DocumentValue::from_json_value(value)?;
+                Self::from_document_value(doc_value)
+            }
+        }
+    }
+
+    pub fn from_json_str(json: &str) -> Result<Self> {
+        let value = wardrobe_client::parse_json_str(json, false)?;
+        let doc_value = DocumentValue::from_json_value(value)?;
+        Self::from_document_value(doc_value)
+    }
+
     pub fn from_bson_slice(bytes: &[u8]) -> Result<Self> {
         let document = decode_bson_document_slice(bytes)?;
         Self::from_bson_document(document)
@@ -1460,9 +1709,10 @@ impl Command {
                     "filter",
                     "upsert",
                 )?)?;
-                let options: OperationOptions = deserialize_struct_from_bson(
-                    take_required_bson_field(&mut fields, "options", "upsert")?,
-                )?;
+                let options: OperationOptions = match fields.remove("options") {
+                    Some(options) => deserialize_struct_from_bson(options)?,
+                    None => OperationOptions::default(),
+                };
                 reject_extra_bson_fields(&fields, "upsert")?;
                 Ok(Self::Upsert {
                     payload,
@@ -1775,6 +2025,22 @@ impl CommandResult {
 
     pub fn to_bson_vec(&self) -> Result<Vec<u8>> {
         encode_bson_document_vec(&self.to_bson_document()?)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        match wardrobe_client::normalize_payload_bytes(bytes)? {
+            wardrobe_client::NormalizedPayload::Bson(document) => {
+                Self::from_bson_document(document)
+            }
+            wardrobe_client::NormalizedPayload::Json(value) => {
+                serde_json::from_value(value).map_err(|error| {
+                    Error::new(
+                        ErrorKind::InvalidData,
+                        format!("Failed to deserialize command result from JSON: {error}"),
+                    )
+                })
+            }
+        }
     }
 
     pub fn from_bson_slice(bytes: &[u8]) -> Result<Self> {
@@ -2324,11 +2590,10 @@ fn parse_filter_and_options(
         "filter",
         context,
     )?)?;
-    let options: OperationOptions = deserialize_struct_from_bson(take_required_bson_field(
-        &mut fields,
-        "options",
-        context,
-    )?)?;
+    let options: OperationOptions = match fields.remove("options") {
+        Some(options) => deserialize_struct_from_bson(options)?,
+        None => OperationOptions::default(),
+    };
     reject_extra_bson_fields(&fields, context)?;
     Ok((filter, options))
 }

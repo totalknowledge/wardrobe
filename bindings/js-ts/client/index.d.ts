@@ -72,6 +72,7 @@ export interface CompactRequest {
 
 export type OperationFilter =
   | string
+  | WardrobeBinaryInput
   | { drawer: string }
   | { pointer: string }
   | { query: any }
@@ -145,13 +146,51 @@ export class WardrobeClient {
     tls: ClientTlsConfig
   ): Promise<WardrobeClient>;
   close(): Promise<void>;
-  execute(command: object): Promise<unknown>;
-  executeBson(commandBson: WardrobeBinaryInput): Promise<Uint8Array>;
-  upsert(payload: any, filter?: OperationFilter, options?: OperationOptions): Promise<any>;
-  read(filter?: OperationFilter, options?: OperationOptions): Promise<any>;
-  delete(filter?: OperationFilter, options?: OperationOptions): Promise<any>;
-  inspect(filter?: OperationFilter, options?: OperationOptions): Promise<any>;
-  count(filter?: OperationFilter, options?: OperationOptions): Promise<number>;
+  execute(command: object | WardrobeBinaryInput | string): Promise<unknown>;
+  executeJSON(commandJson: string): Promise<unknown>;
+  executeBson(commandBson: WardrobeBinaryInput | string): Promise<Uint8Array>;
+  upsert(
+    payload: any,
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  upsertJSON(
+    payloadJson: string,
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  read(
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  readJSON(
+    filterJson?: string,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  delete(
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  deleteJSON(
+    filterJson?: string,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  inspect(
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  inspectJSON(
+    filterJson?: string,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  count(
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<number>;
+  countJSON(
+    filterJson?: string,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<number>;
   compact(request: CompactRequest): Promise<unknown>;
   clean(request?: any): Promise<any>;
   create(request: any): Promise<any>;
