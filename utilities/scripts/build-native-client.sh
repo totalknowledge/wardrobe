@@ -88,12 +88,12 @@ cp samples/c-abi/client.c "$work/consumer/"
 tar -xzf "$pending_archive" -C "$work/consumer"
 cd "$work/consumer"
 
-grep -E '^[[:alpha:]].*wardrobe_cabi_[a-z_]+\(' include/wardrobe-client.h |
-    grep -oE 'wardrobe_cabi_[a-z_]+' | sort > "$work/header-symbols"
+grep -E '^[[:alpha:]].*wardrobe_[a-z_]+\(' include/wardrobe-client.h |
+    grep -oE 'wardrobe_[a-z_]+' | sort > "$work/header-symbols"
 nm -D --defined-only --format=posix lib/libwardrobe-client.so |
     awk '{print $1}' | sort > "$work/shared-symbols"
 nm -g --defined-only --format=posix lib/libwardrobe-client.a 2> "$work/nm.log" |
-    awk '$1 ~ /^wardrobe_cabi_/ {print $1}' | sort > "$work/static-symbols"
+    awk '$1 ~ /^wardrobe_/ {print $1}' | sort > "$work/static-symbols"
 diff -u "$work/header-symbols" "$work/shared-symbols"
 diff -u "$work/header-symbols" "$work/static-symbols"
 readelf -d lib/libwardrobe-client.so | grep -F '(SONAME)' | grep -F '[libwardrobe-client.so]'

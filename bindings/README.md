@@ -9,7 +9,7 @@ Wardrobe clients open a local storage root or a remote connection based on the c
 | Rust | `wardrobe_embedded::WardrobeClient` | Included in the crate |
 | JavaScript/TypeScript | `WardrobeClient` from `@wardrobe/client` | Install `@wardrobe/embedded` |
 | Python | `wardrobe_client.WardrobeClient` | Install `wardrobe-embedded` |
-| C and C++ | `wardrobe_cabi_open` from the Wardrobe Client | Wardrobe Engine included |
+| C and C++ | `wardrobe_open` from the Wardrobe Client | Wardrobe Engine included |
 
 Rust server-only applications can still use the standalone `wardrobe-client` crate. The JavaScript and Python clients load the native binding when opening a local target. Their remote TCP, mutual TLS, and Unix socket paths use the host language's socket APIs.
 
@@ -22,7 +22,7 @@ Local clients accept direct paths, `wardrobe://local/path/to/data`, `wardrobe+fi
 
 ## Shared Contract
 
-All bindings use the shared serialized `Command` and `CommandResult` model. Rust uses `AlterRequest::relationship`, JavaScript and TypeScript use `relationshipRequest`, Python uses `relationship_request`, and C uses `wardrobe_cabi_relationship_command` to construct the same relationship declaration. Database, schema, and drawer status requests return their arrays directly. JavaScript and TypeScript convenience methods unwrap read results. Python convenience methods preserve the read payload variant. The serialized command interface returns the canonical result envelope in each binding.
+All bindings use the shared serialized `Command` and `CommandResult` model. Rust uses `AlterRequest::relationship`, JavaScript and TypeScript use `relationshipRequest`, Python uses `relationship_request`, and C uses `wardrobe_relationship_command` to construct the same relationship declaration. Database, schema, and drawer status requests return their arrays directly. JavaScript and TypeScript convenience methods unwrap read results. Python convenience methods preserve the read payload variant. The serialized command interface returns the canonical result envelope in each binding.
 
 Objects and array elements without `_id` remain inline values in the parent record. An `_id`-only object is a strict reference; an object with `_id` and additional fields cascade-upserts its target. Each mixed-array element is classified independently, and non-hydrated reads preserve stored reference pointers.
 
