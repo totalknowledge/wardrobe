@@ -25,14 +25,3 @@ allow = [
 [[licenses.exceptions]]
 allow = ["BUSL-1.1"]
 name = "wardrobe-server"
-
-[[licenses.exceptions]]
-allow = ["LicenseRef-ASEL"]
-name = "armoire"
-
-[[licenses.clarify]]
-name = "armoire"
-expression = "LicenseRef-ASEL"
-license-files = [
-    { path = "../LICENSE", hash = 0x26c9179a },
-]

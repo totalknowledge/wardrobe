@@ -1,12 +1,11 @@
 Wardrobe 0.26.725
 
 Current release highlights:
-  - Rust, JavaScript/TypeScript, Python, C ABI, CLI, server, samples, benchmark, and Armoire versions are aligned at 0.26.725.
+  - Rust, JavaScript/TypeScript, Python, C ABI, CLI, server, samples, and benchmark versions are aligned at 0.26.725.
   - Database, schema, and drawer status payloads return raw arrays without result-side variant wrappers.
   - JavaScript/TypeScript packages are @wardrobe/client and @wardrobe/embedded.
   - Python packages are wardrobe-client and wardrobe-embedded.
   - Embedded JavaScript, TypeScript, and Python samples use ./wardrobe with public_js, public_ts, and public_py bays.
-  - Armoire is located under utilities/armoire and uses its source-available evaluation license.
   - The server uses Business Source License 1.1; core, CLI, bindings, and samples use MIT.
   - Current record writes use native WRDB version-2 payloads, indexes use WIDX frames, and ordered secondary indexes support equality and range candidates.
 
