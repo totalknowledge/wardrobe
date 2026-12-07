@@ -44,39 +44,82 @@ WardrobeCClient *wardrobe_cabi_open(const char *target, int access_mode,
  * has independent ownership and can outlive the handle.
  */
 char *wardrobe_cabi_execute(WardrobeCClient *client, const char *command_json);
+char *wardrobe_cabi_execute_json(WardrobeCClient *client, const char *command_json);
 
-/* Execute one canonical BSON Command against a live handle using explicit
- * buffer lengths. Embedded zero bytes are preserved in both input and output.
- *
- * Input buffer ownership and lifetime: command_bson is borrowed read-only for
- * the duration of the call; Wardrobe retains no pointer to it after return.
- *
- * Output buffer ownership and lifetime: out_result and out_result_length must
- * be non-null writable pointers. On entry, when non-null, *out_result is set
- * to NULL, *out_result_length to 0, and *out_error to NULL.
- *
- * Returns 1 on success and 0 on failure.
- * - On success, *out_result receives a caller-owned BSON CommandResult buffer
- *   of *out_result_length bytes that can outlive the client handle. Release it
- *   exactly once with wardrobe_cabi_free_bytes(*out_result, *out_result_length)
- *   using the same library instance.
- * - On failure (including NULL client, NULL output pointers, NULL or
- *   zero-length command_bson, invalid buffer length, malformed BSON,
- *   unsupported command or remote BSON transport, or ReadOnly mutation
- *   rejection), *out_result is NULL, *out_result_length is 0, and when
- *   out_error is non-null, *out_error receives an owned NUL-terminated JSON
- *   error string ({"error": "..."}) when available. Release *out_error with
- *   wardrobe_cabi_free_string.
- *
- * Callers must serialize calls on each handle, including close, using their
- * own synchronization if they share the handle across threads.
- */
 int wardrobe_cabi_execute_bson(WardrobeCClient *client,
                                const uint8_t *command_bson,
                                size_t command_length,
                                uint8_t **out_result,
                                size_t *out_result_length,
                                char **out_error);
+
+int wardrobe_cabi_upsert(WardrobeCClient *client,
+                         const uint8_t *payload,
+                         size_t payload_length,
+                         const uint8_t *filter,
+                         size_t filter_length,
+                         const uint8_t *options,
+                         size_t options_length,
+                         uint8_t **out_result,
+                         size_t *out_result_length,
+                         char **out_error);
+
+int wardrobe_cabi_read(WardrobeCClient *client,
+                       const uint8_t *filter,
+                       size_t filter_length,
+                       const uint8_t *options,
+                       size_t options_length,
+                       uint8_t **out_result,
+                       size_t *out_result_length,
+                       char **out_error);
+
+int wardrobe_cabi_delete(WardrobeCClient *client,
+                         const uint8_t *filter,
+                         size_t filter_length,
+                         const uint8_t *options,
+                         size_t options_length,
+                         uint8_t **out_result,
+                         size_t *out_result_length,
+                         char **out_error);
+
+int wardrobe_cabi_inspect(WardrobeCClient *client,
+                          const uint8_t *filter,
+                          size_t filter_length,
+                          const uint8_t *options,
+                          size_t options_length,
+                          uint8_t **out_result,
+                          size_t *out_result_length,
+                          char **out_error);
+
+int wardrobe_cabi_count(WardrobeCClient *client,
+                        const uint8_t *filter,
+                        size_t filter_length,
+                        const uint8_t *options,
+                        size_t options_length,
+                        uint8_t **out_result,
+                        size_t *out_result_length,
+                        char **out_error);
+
+char *wardrobe_cabi_upsert_json(WardrobeCClient *client,
+                                const char *payload_json,
+                                const char *filter_json,
+                                const char *options_json);
+
+char *wardrobe_cabi_read_json(WardrobeCClient *client,
+                              const char *filter_json,
+                              const char *options_json);
+
+char *wardrobe_cabi_delete_json(WardrobeCClient *client,
+                                const char *filter_json,
+                                const char *options_json);
+
+char *wardrobe_cabi_inspect_json(WardrobeCClient *client,
+                                 const char *filter_json,
+                                 const char *options_json);
+
+char *wardrobe_cabi_count_json(WardrobeCClient *client,
+                               const char *filter_json,
+                               const char *options_json);
 
 /* Close consumes a live handle and releases its resources, including the
  * local storage lock. Discard all copies of the pointer after close. Existing

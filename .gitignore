@@ -7,8 +7,9 @@
 node_modules/
 /samples/typescript/dist
 AGENTS.md
-.agent/
+.agents/
 .github/copilot-instructions.md
 /bindings/python/*/target
 **/__pycache__
 **/*.py[cod]
+/testbed

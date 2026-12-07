@@ -1,7 +1,149 @@
+use bson::{Bson, Document as BsonDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::io::{Error, ErrorKind, Result};
+use std::io::{Cursor, Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PayloadEncoding {
+    Bson,
+    Json,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum NormalizedPayload {
+    Bson(BsonDocument),
+    Json(Value),
+}
+
+fn try_decode_bson_document(bytes: &[u8]) -> Option<BsonDocument> {
+    if bytes.len() < 5 {
+        return None;
+    }
+    let declared_len = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if declared_len < 5 || declared_len as usize != bytes.len() {
+        return None;
+    }
+    if bytes[bytes.len() - 1] != 0x00 {
+        return None;
+    }
+    let mut cursor = Cursor::new(bytes);
+    match BsonDocument::from_reader(&mut cursor) {
+        Ok(document) if cursor.position() as usize == bytes.len() => Some(document),
+        _ => None,
+    }
+}
+
+fn strip_utf8_bom_and_whitespace(bytes: &[u8]) -> &[u8] {
+    let without_bom = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let start = without_bom
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(without_bom.len());
+    &without_bom[start..]
+}
+
+fn starts_with_allowed_json_token(first: u8, allow_scalars: bool) -> bool {
+    match first {
+        b'{' | b'[' => true,
+        b'"' | b'-' | b'0'..=b'9' | b't' | b'f' | b'n' => allow_scalars,
+        _ => false,
+    }
+}
+
+fn normalize_bytes(bytes: &[u8], allow_scalars: bool) -> Result<NormalizedPayload> {
+    if let Some(document) = try_decode_bson_document(bytes) {
+        return Ok(NormalizedPayload::Bson(document));
+    }
+
+    let trimmed = strip_utf8_bom_and_whitespace(bytes);
+    let Some(&first) = trimmed.first() else {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "invalid BSON or JSON payload: input is empty",
+        ));
+    };
+
+    if !starts_with_allowed_json_token(first, allow_scalars) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "invalid BSON or JSON payload: expected a BSON document or UTF-8 JSON",
+        ));
+    }
+
+    let text = std::str::from_utf8(trimmed).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("invalid BSON or JSON payload: invalid UTF-8: {error}"),
+        )
+    })?;
+
+    let value = serde_json::from_str::<Value>(text).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("invalid BSON or JSON payload: {error}"),
+        )
+    })?;
+
+    Ok(NormalizedPayload::Json(value))
+}
+
+pub fn normalize_payload_bytes(bytes: &[u8]) -> Result<NormalizedPayload> {
+    normalize_bytes(bytes, false)
+}
+
+pub fn normalize_filter_bytes(bytes: &[u8]) -> Result<NormalizedPayload> {
+    normalize_bytes(bytes, true)
+}
+
+pub fn detect_payload_encoding(bytes: &[u8]) -> Result<PayloadEncoding> {
+    match normalize_filter_bytes(bytes)? {
+        NormalizedPayload::Bson(_) => Ok(PayloadEncoding::Bson),
+        NormalizedPayload::Json(_) => Ok(PayloadEncoding::Json),
+    }
+}
+
+pub fn parse_json_str(json: &str, allow_scalars: bool) -> Result<Value> {
+    let trimmed = strip_utf8_bom_and_whitespace(json.as_bytes());
+    let Some(&first) = trimmed.first() else {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "invalid JSON payload: input is empty",
+        ));
+    };
+    if !starts_with_allowed_json_token(first, allow_scalars) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "invalid JSON payload: expected JSON object or array",
+        ));
+    }
+    let text = std::str::from_utf8(trimmed).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("invalid JSON payload: {error}"),
+        )
+    })?;
+    serde_json::from_str::<Value>(text).map_err(|error| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("invalid JSON payload: {error}"),
+        )
+    })
+}
+
+pub fn normalized_payload_to_json_value(normalized: NormalizedPayload) -> Result<Value> {
+    match normalized {
+        NormalizedPayload::Bson(document) => Ok(Bson::Document(document).into_relaxed_extjson()),
+        NormalizedPayload::Json(value) => Ok(value),
+    }
+}
+
+pub fn starts_with_json_container(raw: &str) -> bool {
+    matches!(
+        strip_utf8_bom_and_whitespace(raw.as_bytes()).first().copied(),
+        Some(b'{' | b'[')
+    )
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -187,6 +329,252 @@ impl OperationFilter {
     pub fn with_query(mut self, query: impl Into<Value>) -> Self {
         self.query = Some(query.into());
         self
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let value = normalized_payload_to_json_value(normalize_filter_bytes(bytes)?)?;
+        Ok(Self::from_json_value(value))
+    }
+
+    pub fn from_json_str(json: &str) -> Result<Self> {
+        let value = parse_json_str(json, true)?;
+        Ok(Self::from_json_value(value))
+    }
+
+    pub fn from_json_value(value: Value) -> Self {
+        if let Value::Object(ref map) = value {
+            if map.contains_key("database")
+                && map.contains_key("schema")
+                && map.contains_key("drawer")
+                && let Ok(parsed) = serde_json::from_value::<Self>(value.clone())
+            {
+                return parsed;
+            }
+            if map.len() == 1 {
+                if let Some(Value::String(drawer)) = map.get("Drawer") {
+                    return Self::drawer(drawer);
+                }
+                if let Some(Value::String(pointer)) = map.get("Pointer") {
+                    return Self::pointer(pointer);
+                }
+                if let Some(query) = map.get("Query") {
+                    return Self {
+                        database: String::new(),
+                        schema: String::new(),
+                        drawer: String::new(),
+                        id: None,
+                        query: Some(query.clone()),
+                    };
+                }
+            }
+            if let Some(Value::String(id)) = map.get("_id") {
+                return Self::pointer(id);
+            }
+            if let Some(Value::String(drawer)) = map.get("drawer") {
+                let mut filter = Self::drawer(drawer);
+                if let Some(Value::String(database)) = map.get("database") {
+                    filter.database = database.clone();
+                }
+                if let Some(Value::String(schema)) = map.get("schema") {
+                    filter.schema = schema.clone();
+                }
+                if let Some(Value::String(id)) = map.get("id") {
+                    filter.id = Some(id.clone());
+                }
+                if let Some(query) = map.get("query") {
+                    filter.query = Some(query.clone());
+                }
+                return filter;
+            }
+            if map.is_empty() {
+                return Self::new("", "", "");
+            }
+            return Self {
+                database: String::new(),
+                schema: String::new(),
+                drawer: String::new(),
+                id: None,
+                query: Some(value),
+            };
+        }
+        match value {
+            Value::Null => Self::new("", "", ""),
+            Value::String(text) => {
+                if text == "None" {
+                    Self::new("", "", "")
+                } else if text.starts_with('@') {
+                    Self::pointer(text)
+                } else {
+                    Self::drawer(text)
+                }
+            }
+            other => Self {
+                database: String::new(),
+                schema: String::new(),
+                drawer: String::new(),
+                id: None,
+                query: Some(other),
+            },
+        }
+    }
+}
+
+pub trait ClientPayloadInput {
+    fn into_payload_value(self) -> Result<Value>;
+}
+
+impl ClientPayloadInput for Value {
+    fn into_payload_value(self) -> Result<Value> {
+        Ok(self)
+    }
+}
+
+impl ClientPayloadInput for BsonDocument {
+    fn into_payload_value(self) -> Result<Value> {
+        Ok(Bson::Document(self).into_relaxed_extjson())
+    }
+}
+
+impl ClientPayloadInput for Bson {
+    fn into_payload_value(self) -> Result<Value> {
+        Ok(self.into_relaxed_extjson())
+    }
+}
+
+impl ClientPayloadInput for &[u8] {
+    fn into_payload_value(self) -> Result<Value> {
+        normalized_payload_to_json_value(normalize_payload_bytes(self)?)
+    }
+}
+
+impl ClientPayloadInput for Vec<u8> {
+    fn into_payload_value(self) -> Result<Value> {
+        self.as_slice().into_payload_value()
+    }
+}
+
+impl ClientPayloadInput for &Vec<u8> {
+    fn into_payload_value(self) -> Result<Value> {
+        self.as_slice().into_payload_value()
+    }
+}
+
+impl<const N: usize> ClientPayloadInput for [u8; N] {
+    fn into_payload_value(self) -> Result<Value> {
+        self.as_slice().into_payload_value()
+    }
+}
+
+impl<const N: usize> ClientPayloadInput for &[u8; N] {
+    fn into_payload_value(self) -> Result<Value> {
+        self.as_slice().into_payload_value()
+    }
+}
+
+impl ClientPayloadInput for &str {
+    fn into_payload_value(self) -> Result<Value> {
+        self.as_bytes().into_payload_value()
+    }
+}
+
+impl ClientPayloadInput for String {
+    fn into_payload_value(self) -> Result<Value> {
+        self.as_bytes().into_payload_value()
+    }
+}
+
+impl ClientPayloadInput for &String {
+    fn into_payload_value(self) -> Result<Value> {
+        self.as_bytes().into_payload_value()
+    }
+}
+
+pub trait ClientFilterInput {
+    fn into_operation_filter(self) -> Result<OperationFilter>;
+}
+
+impl ClientFilterInput for OperationFilter {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        Ok(self)
+    }
+}
+
+impl<D, S, R> ClientFilterInput for (D, S, R)
+where
+    D: Into<String>,
+    S: Into<String>,
+    R: Into<String>,
+{
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        Ok(OperationFilter::from(self))
+    }
+}
+
+impl ClientFilterInput for Value {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        Ok(OperationFilter::from_json_value(self))
+    }
+}
+
+impl ClientFilterInput for BsonDocument {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        Ok(OperationFilter::from_json_value(
+            Bson::Document(self).into_relaxed_extjson(),
+        ))
+    }
+}
+
+impl ClientFilterInput for &[u8] {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_bytes(self)
+    }
+}
+
+impl ClientFilterInput for Vec<u8> {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_bytes(&self)
+    }
+}
+
+impl ClientFilterInput for &Vec<u8> {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_bytes(self)
+    }
+}
+
+impl<const N: usize> ClientFilterInput for [u8; N] {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_bytes(&self)
+    }
+}
+
+impl<const N: usize> ClientFilterInput for &[u8; N] {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        OperationFilter::from_bytes(self)
+    }
+}
+
+impl ClientFilterInput for &str {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        if starts_with_json_container(self) {
+            OperationFilter::from_bytes(self.as_bytes())
+        } else if self.starts_with('@') {
+            Ok(OperationFilter::pointer(self))
+        } else {
+            Ok(OperationFilter::drawer(self))
+        }
+    }
+}
+
+impl ClientFilterInput for String {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        self.as_str().into_operation_filter()
+    }
+}
+
+impl ClientFilterInput for &String {
+    fn into_operation_filter(self) -> Result<OperationFilter> {
+        self.as_str().into_operation_filter()
     }
 }
 
@@ -721,5 +1109,78 @@ client_key = "client.key"
         let _ = std::fs::remove_file(invalid_profile);
         let _ = std::fs::remove_file(missing_path_profile);
         let _ = std::fs::remove_file(absolute_profile);
+    }
+
+    fn encode_bson_doc(doc: &BsonDocument) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        doc.to_writer(&mut bytes).expect("bson encode");
+        bytes
+    }
+
+    fn make_123_byte_bson_doc(id: &str, title: &str, count: i64) -> (BsonDocument, Vec<u8>) {
+        let mut base = BsonDocument::new();
+        base.insert("_id", id);
+        base.insert("title", title);
+        base.insert("count", count);
+        base.insert("pad", "");
+        let base_len = encode_bson_doc(&base).len();
+        assert!(base_len <= 123, "base doc length {base_len} exceeds 123");
+        let pad = "p".repeat(123 - base_len);
+        base.insert("pad", pad);
+        let bytes = encode_bson_doc(&base);
+        assert_eq!(bytes.len(), 123);
+        assert_eq!(bytes[0], 0x7B);
+        assert_eq!(bytes[bytes.len() - 1], 0x00);
+        (base, bytes)
+    }
+
+    #[test]
+    fn payload_normalizer_auto_detects_bson_including_123_byte_0x7b_prefix_and_json() {
+        let (doc_123, bytes_123) = make_123_byte_bson_doc("book-123", "Brace Prefix", 7);
+        assert_eq!(detect_payload_encoding(&bytes_123).unwrap(), PayloadEncoding::Bson);
+        let normalized_bson = normalize_payload_bytes(&bytes_123).unwrap();
+        assert_eq!(normalized_bson, NormalizedPayload::Bson(doc_123.clone()));
+
+        let json_str = serde_json::to_string(&Bson::Document(doc_123.clone()).into_relaxed_extjson()).unwrap();
+        let mut bom_json = vec![0xEF, 0xBB, 0xBF, b' ', b'\t', b'\n'];
+        bom_json.extend_from_slice(json_str.as_bytes());
+        assert_eq!(detect_payload_encoding(&bom_json).unwrap(), PayloadEncoding::Json);
+        let normalized_json = normalize_payload_bytes(&bom_json).unwrap();
+        assert_eq!(
+            normalized_payload_to_json_value(normalized_bson).unwrap(),
+            normalized_payload_to_json_value(normalized_json).unwrap()
+        );
+
+        let ext_json = br#"  {"_id":"b1","blob":{"$binary":{"base64":"AAEC/w==","subType":"00"}},"n":{"$numberInt":"5"}} "#;
+        assert_eq!(detect_payload_encoding(ext_json).unwrap(), PayloadEncoding::Json);
+        let ext_val = normalized_payload_to_json_value(normalize_payload_bytes(ext_json).unwrap()).unwrap();
+        assert_eq!(ext_val["_id"], "b1");
+        assert_eq!(ext_val["blob"]["$binary"]["base64"], "AAEC/w==");
+
+        assert_eq!(
+            normalized_payload_to_json_value(normalize_filter_bytes(br#"  "@books:1" "#).unwrap()).unwrap(),
+            serde_json::json!("@books:1")
+        );
+        assert!(normalize_payload_bytes(br#""@books:1""#).is_err());
+
+        for invalid in [
+            &[][..],
+            &b"   \r\n "[..],
+            &[0x05, 0x00, 0x00, 0x00, 0x01][..],
+            &[0x10, 0x00, 0x00, 0x00, 0x00][..],
+            &b"not-json-or-bson"[..],
+            &[0x7B, 0xFF, 0xFE][..],
+            &b"{invalid"[..],
+        ] {
+            let err = normalize_payload_bytes(invalid).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidInput);
+        }
+
+        let mut with_trailing = bytes_123.clone();
+        with_trailing.push(0x00);
+        assert_eq!(
+            normalize_payload_bytes(&with_trailing).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
     }
 }

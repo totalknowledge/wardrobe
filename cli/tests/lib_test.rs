@@ -1759,3 +1759,95 @@ fn test_empty_and_whitespace_command_handling() {
 
     let _ = fs::remove_dir_all(storage_directory);
 }
+
+#[test]
+fn cli_accepts_bson_123_byte_extjson_and_standard_json_identically() {
+    use wardrobe_cli::{execute_stdin_bytes, parse_filter_bytes, parse_payload_bytes};
+    use wardrobe_embedded::bson::doc;
+
+    let storage_directory = temp_storage_directory("dual_intake_cli");
+    let client = WardrobeClient::open(&storage_directory.to_string_lossy()).unwrap();
+
+    let mut doc_123 = doc! {
+        "_id": "cli-bson",
+        "kind": "tool",
+        "count": 5_i64,
+        "pad": "",
+    };
+    let mut base_bytes = Vec::new();
+    doc_123.to_writer(&mut base_bytes).unwrap();
+    let pad = "c".repeat(123 - base_bytes.len());
+    doc_123.insert("pad", pad.clone());
+    let mut bson_123 = Vec::new();
+    doc_123.to_writer(&mut bson_123).unwrap();
+    assert_eq!(bson_123.len(), 123);
+    assert_eq!(bson_123[0], 0x7B);
+
+    let ext_json_str = format!(
+        "\u{FEFF}  {{\"_id\":\"cli-bson\",\"kind\":\"tool\",\"count\":{{\"$numberLong\":\"5\"}},\"pad\":\"{pad}\"}}"
+    );
+    let std_json_str = format!(
+        "{{\"_id\":\"cli-bson\",\"kind\":\"tool\",\"count\":5,\"pad\":\"{pad}\"}}"
+    );
+
+    let p_bson = parse_payload_bytes(&bson_123, "payload").expect("bson payload");
+    let p_ext = parse_payload_bytes(ext_json_str.as_bytes(), "payload").expect("ext payload");
+    let p_std = parse_payload_bytes(std_json_str.as_bytes(), "payload").expect("std payload");
+    assert_eq!(p_bson, p_ext);
+    assert_eq!(p_bson, p_std);
+
+    let mut filter_bson = Vec::new();
+    doc! { "kind": "tool", "count": 5_i64 }
+        .to_writer(&mut filter_bson)
+        .unwrap();
+    assert_eq!(
+        parse_filter_bytes(&filter_bson, "filter").expect("bson filter"),
+        parse_filter_bytes(br#"{"kind":"tool","count":{"$numberInt":"5"}}"#, "filter")
+            .expect("ext filter")
+    );
+
+    let cmd_bson = Command::Upsert {
+        payload: p_bson,
+        filter: OperationFilter::drawer("items"),
+        options: OperationOptions::default(),
+    }
+    .to_bson_vec()
+    .unwrap();
+    execute_stdin_bytes(&client, &cmd_bson, false).expect("stdin raw BSON command");
+
+    run_command(
+        &client,
+        &[
+            "upsert".to_string(),
+            "items".to_string(),
+            format!(
+                "\u{FEFF} {{\"_id\":\"cli-ext\",\"kind\":\"tool\",\"count\":{{\"$numberLong\":\"5\"}},\"pad\":\"{pad}\"}}"
+            ),
+        ],
+        false,
+    )
+    .expect("cli extjson upsert");
+
+    run_command(
+        &client,
+        &[
+            "read".to_string(),
+            "items".to_string(),
+            r#"{"kind":"tool","count":{"$numberInt":"5"}}"#.to_string(),
+        ],
+        false,
+    )
+    .expect("cli extjson read");
+
+    assert_eq!(
+        client
+            .count(
+                OperationFilter::query_in("items", json!({"kind": "tool", "count": 5})),
+                None::<OperationOptions>
+            )
+            .unwrap(),
+        2
+    );
+
+    let _ = fs::remove_dir_all(storage_directory);
+}

@@ -1,7 +1,13 @@
 import json
 from threading import Lock
 
-from .model import command_result, normalize_filter, normalize_options
+from .model import (
+    command_result,
+    normalize_filter,
+    normalize_options,
+    normalize_payload_input,
+    parse_json_str,
+)
 from .protocol import connect, connection_target, execute, read_profile
 
 
@@ -13,6 +19,19 @@ def _contains_binary(value):
     if isinstance(value, (list, tuple)):
         return any(_contains_binary(item) for item in value)
     return False
+
+
+def _parse_optional_filter_json(filter_json):
+    if filter_json is None:
+        return None
+    if not isinstance(filter_json, str):
+        raise TypeError("filter_json must be a UTF-8 JSON string")
+    trimmed = filter_json.lstrip("\ufeff").lstrip()
+    if not trimmed:
+        return None
+    if trimmed[0] in ('{', '[', '"'):
+        return parse_json_str(filter_json, allow_scalars=True)
+    return filter_json
 
 
 class WardrobeClient:
@@ -71,20 +90,27 @@ class WardrobeClient:
             if self._engine is not None:
                 if hasattr(self._engine, "execute_value"):
                     return self._engine.execute_value(command)
+                normalized = normalize_payload_input(command)
                 return json.loads(
-                    self._engine.execute_json(json.dumps(command, separators=(",", ":")))
+                    self._engine.execute_json(json.dumps(normalized, separators=(",", ":")))
                 )
             if self._sock is None or self._sock.fileno() == -1:
                 raise RuntimeError("Wardrobe client is closed")
-            if _contains_binary(command):
+            normalized = normalize_payload_input(command)
+            if _contains_binary(normalized):
                 raise NotImplementedError(
                     "Remote Wardrobe transport does not support native binary payloads"
                 )
-            return execute(self._sock, command)
+            return execute(self._sock, normalized)
+
+    def execute_json(self, command_json):
+        return self.execute(parse_json_str(command_json, allow_scalars=False))
 
     def execute_bson(self, command_bson):
+        if isinstance(command_bson, str):
+            command_bson = command_bson.encode("utf-8")
         if not isinstance(command_bson, (bytes, bytearray, memoryview)):
-            raise TypeError("command_bson must be bytes, bytearray, or memoryview")
+            raise TypeError("command_bson must be bytes, bytearray, memoryview, or str")
         with self._lock:
             if self._engine is not None:
                 return self._engine.execute_bson(command_bson)
@@ -98,7 +124,7 @@ class WardrobeClient:
         result = self.execute(
             {
                 "upsert": {
-                    "payload": payload,
+                    "payload": normalize_payload_input(payload),
                     "filter": normalize_filter(filter),
                     "options": normalize_options(options),
                 }
@@ -106,11 +132,17 @@ class WardrobeClient:
         )
         return command_result(result, "upsert")
 
+    def upsert_json(self, payload_json, filter=None, options=None):
+        return self.upsert(parse_json_str(payload_json, allow_scalars=False), filter, options)
+
     def read(self, filter=None, options=None):
         result = self.execute(
             {"read": {"filter": normalize_filter(filter), "options": normalize_options(options)}}
         )
         return command_result(result, "read")
+
+    def read_json(self, filter_json=None, options=None):
+        return self.read(_parse_optional_filter_json(filter_json), options)
 
     def delete(self, filter=None, options=None):
         result = self.execute(
@@ -123,6 +155,9 @@ class WardrobeClient:
         )
         return command_result(result, "delete")
 
+    def delete_json(self, filter_json=None, options=None):
+        return self.delete(_parse_optional_filter_json(filter_json), options)
+
     def inspect(self, filter=None, options=None):
         result = self.execute(
             {
@@ -134,11 +169,17 @@ class WardrobeClient:
         )
         return command_result(result, "inspect")
 
+    def inspect_json(self, filter_json=None, options=None):
+        return self.inspect(_parse_optional_filter_json(filter_json), options)
+
     def count(self, filter=None, options=None):
         result = self.execute(
             {"count": {"filter": normalize_filter(filter), "options": normalize_options(options)}}
         )
         return command_result(result, "count")
+
+    def count_json(self, filter_json=None, options=None):
+        return self.count(_parse_optional_filter_json(filter_json), options)
 
     def compact(self, request):
         return command_result(self.execute({"compact": request}), "compact")

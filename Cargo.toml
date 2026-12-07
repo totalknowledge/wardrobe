@@ -5,7 +5,6 @@ members = [
     "cli",
     "client",
     "embedded",
-    "utilities/armoire/src-tauri",
     "samples/c-abi",
     "samples/basic-usage",
     "server",

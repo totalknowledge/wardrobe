@@ -361,23 +361,31 @@ class WardrobeClient {
     if (!backend) {
       throw new Error('Wardrobe client is closed');
     }
+    const normalizedCommand = isBinaryInput(command) || typeof command === 'string'
+      ? (this.local && typeof backend.executeValue === 'function'
+          ? command
+          : normalizePayloadInput(command))
+      : command;
     const execution = this.commandQueue.then(() => {
       if (this.local) {
         if (typeof backend.executeValue === 'function') {
-          return backend.executeValue(command);
+          return backend.executeValue(normalizedCommand);
         }
-        if (containsBinaryValue(command)) {
+        const localCommand = isBinaryInput(normalizedCommand) || typeof normalizedCommand === 'string'
+          ? normalizePayloadInput(normalizedCommand)
+          : normalizedCommand;
+        if (containsBinaryValue(localCommand)) {
           throw new Error('Loaded @wardrobe/embedded native addon does not support native binary payloads');
         }
-        return JSON.parse(backend.execute(JSON.stringify(command)));
+        return JSON.parse(backend.execute(JSON.stringify(localCommand)));
       }
-      if (containsBinaryValue(command)) {
+      if (containsBinaryValue(normalizedCommand)) {
         throw new Error('Remote Wardrobe transport does not support native binary payloads');
       }
       if (backend.destroyed) {
         throw backend.errored || new Error('Wardrobe connection is closed');
       }
-      return sendCommand(backend, command);
+      return sendCommand(backend, normalizedCommand);
     });
     this.commandQueue = execution.then(
       () => undefined,
@@ -386,13 +394,20 @@ class WardrobeClient {
     return execution;
   }
 
+  async executeJSON(commandJson) {
+    if (typeof commandJson !== 'string') {
+      throw new TypeError('commandJson must be a UTF-8 JSON string');
+    }
+    return this.execute(parseJsonString(commandJson, false));
+  }
+
   async executeBson(commandBson) {
     const backend = this.backend;
     if (!backend) {
       throw new Error('Wardrobe client is closed');
     }
-    if (!isBinaryInput(commandBson)) {
-      throw new TypeError('commandBson must be a Uint8Array, Buffer, or ArrayBuffer');
+    if (!isBinaryInput(commandBson) && typeof commandBson !== 'string') {
+      throw new TypeError('commandBson must be a Uint8Array, Buffer, ArrayBuffer, or JSON string');
     }
     const execution = this.commandQueue.then(() => {
       if (this.local) {
@@ -408,14 +423,24 @@ class WardrobeClient {
   }
 
   async upsert(payload, filter, options) {
+    const normalizedPayload = isBinaryInput(payload) || typeof payload === 'string'
+      ? normalizePayloadInput(payload)
+      : payload;
     const res = await this.execute({
       upsert: {
-        payload,
+        payload: normalizedPayload,
         filter: normalizeFilter(filter),
         options: normalizeOptions(options)
       }
     });
     return commandResult(res, 'upsert');
+  }
+
+  async upsertJSON(payloadJson, filter, options) {
+    if (typeof payloadJson !== 'string') {
+      throw new TypeError('payloadJson must be a UTF-8 JSON string');
+    }
+    return this.upsert(parseJsonString(payloadJson, false), filter, options);
   }
 
   async read(filter, options) {
@@ -428,6 +453,10 @@ class WardrobeClient {
     return unwrapReadResult(commandResult(res, 'read'));
   }
 
+  async readJSON(filterJson, options) {
+    return this.read(parseOptionalFilterJson(filterJson), options);
+  }
+
   async delete(filter, options) {
     const res = await this.execute({
       delete: {
@@ -436,6 +465,10 @@ class WardrobeClient {
       }
     });
     return commandResult(res, 'delete');
+  }
+
+  async deleteJSON(filterJson, options) {
+    return this.delete(parseOptionalFilterJson(filterJson), options);
   }
 
   async inspect(filter, options) {
@@ -448,6 +481,10 @@ class WardrobeClient {
     return commandResult(res, 'inspect');
   }
 
+  async inspectJSON(filterJson, options) {
+    return this.inspect(parseOptionalFilterJson(filterJson), options);
+  }
+
   async count(filter, options) {
     const res = await this.execute({
       count: {
@@ -456,6 +493,10 @@ class WardrobeClient {
       }
     });
     return commandResult(res, 'count');
+  }
+
+  async countJSON(filterJson, options) {
+    return this.count(parseOptionalFilterJson(filterJson), options);
   }
 
   async compact(request) {
@@ -524,8 +565,314 @@ class WardrobeClient {
   }
 }
 
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
 function isBinaryInput(value) {
   return value instanceof Uint8Array || value instanceof ArrayBuffer;
+}
+
+function toUint8Array(value) {
+  if (value instanceof Uint8Array) {
+    return value;
+  }
+  if (value instanceof ArrayBuffer) {
+    return new Uint8Array(value);
+  }
+  if (typeof value === 'string') {
+    return Buffer.from(value, 'utf8');
+  }
+  throw new TypeError('Expected Uint8Array, Buffer, ArrayBuffer, or string');
+}
+
+function tryDecodeBsonDocument(bytes) {
+  if (bytes.length < 5) {
+    return { ok: false };
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const declaredLen = view.getInt32(0, true);
+  if (declaredLen < 5 || declaredLen !== bytes.length || bytes[bytes.length - 1] !== 0x00) {
+    return { ok: false };
+  }
+  try {
+    const decoded = readBsonDocument(bytes, view, 0, bytes.length);
+    if (decoded.nextOffset !== bytes.length) {
+      return { ok: false };
+    }
+    return { ok: true, value: decoded.value };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function readBsonCString(bytes, offset, end) {
+  let cursor = offset;
+  while (cursor < end && bytes[cursor] !== 0x00) {
+    cursor += 1;
+  }
+  if (cursor >= end) {
+    throw new Error('unterminated BSON cstring');
+  }
+  const text = utf8Decoder.decode(bytes.subarray(offset, cursor));
+  return { value: text, nextOffset: cursor + 1 };
+}
+
+function readBsonDocument(bytes, view, start, limit, asArray = false) {
+  if (start + 5 > limit) {
+    throw new Error('truncated BSON document');
+  }
+  const docLen = view.getInt32(start, true);
+  const end = start + docLen;
+  if (docLen < 5 || end > limit || bytes[end - 1] !== 0x00) {
+    throw new Error('invalid BSON document length');
+  }
+  let offset = start + 4;
+  const result = asArray ? [] : {};
+  let expectedArrayIndex = 0;
+
+  while (offset < end - 1) {
+    const elemType = bytes[offset];
+    offset += 1;
+    const keyRes = readBsonCString(bytes, offset, end - 1);
+    offset = keyRes.nextOffset;
+    const key = keyRes.value;
+    let value;
+
+    switch (elemType) {
+      case 0x01: {
+        if (offset + 8 > end - 1) throw new Error('truncated BSON double');
+        value = view.getFloat64(offset, true);
+        if (!Number.isFinite(value)) throw new Error('non-finite BSON double');
+        offset += 8;
+        break;
+      }
+      case 0x02: {
+        if (offset + 4 > end - 1) throw new Error('truncated BSON string');
+        const strLen = view.getInt32(offset, true);
+        offset += 4;
+        if (strLen < 1 || offset + strLen > end - 1 || bytes[offset + strLen - 1] !== 0x00) {
+          throw new Error('invalid BSON string');
+        }
+        value = utf8Decoder.decode(bytes.subarray(offset, offset + strLen - 1));
+        offset += strLen;
+        break;
+      }
+      case 0x03: {
+        const nested = readBsonDocument(bytes, view, offset, end - 1, false);
+        value = nested.value;
+        offset = nested.nextOffset;
+        break;
+      }
+      case 0x04: {
+        const nested = readBsonDocument(bytes, view, offset, end - 1, true);
+        value = nested.value;
+        offset = nested.nextOffset;
+        break;
+      }
+      case 0x05: {
+        if (offset + 5 > end - 1) throw new Error('truncated BSON binary');
+        const binLen = view.getInt32(offset, true);
+        offset += 4;
+        const subtype = bytes[offset];
+        offset += 1;
+        if (binLen < 0 || offset + binLen > end - 1) {
+          throw new Error('invalid BSON binary');
+        }
+        const slice = bytes.subarray(offset, offset + binLen);
+        offset += binLen;
+        value = {
+          $binary: {
+            base64: Buffer.from(slice).toString('base64'),
+            subType: subtype.toString(16).padStart(2, '0')
+          }
+        };
+        break;
+      }
+      case 0x08: {
+        if (offset + 1 > end - 1) throw new Error('truncated BSON boolean');
+        const raw = bytes[offset];
+        if (raw !== 0 && raw !== 1) throw new Error('invalid BSON boolean');
+        value = raw === 1;
+        offset += 1;
+        break;
+      }
+      case 0x0a: {
+        value = null;
+        break;
+      }
+      case 0x10: {
+        if (offset + 4 > end - 1) throw new Error('truncated BSON int32');
+        value = view.getInt32(offset, true);
+        offset += 4;
+        break;
+      }
+      case 0x12: {
+        if (offset + 8 > end - 1) throw new Error('truncated BSON int64');
+        value = Number(view.getBigInt64(offset, true));
+        offset += 8;
+        break;
+      }
+      default:
+        throw new Error(`unsupported BSON element type 0x${elemType.toString(16)}`);
+    }
+
+    if (asArray) {
+      if (key !== String(expectedArrayIndex)) {
+        throw new Error('invalid BSON array index');
+      }
+      result.push(value);
+      expectedArrayIndex += 1;
+    } else {
+      result[key] = value;
+    }
+  }
+
+  if (offset !== end - 1 || bytes[offset] !== 0x00) {
+    throw new Error('missing BSON document terminator');
+  }
+  return { value: result, nextOffset: end };
+}
+
+function stripUtf8BomAndWhitespace(bytes) {
+  let start = 0;
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    start = 3;
+  }
+  while (
+    start < bytes.length &&
+    (bytes[start] === 0x20 || bytes[start] === 0x09 || bytes[start] === 0x0a || bytes[start] === 0x0d)
+  ) {
+    start += 1;
+  }
+  return bytes.subarray(start);
+}
+
+function startsWithAllowedJsonToken(firstByte, allowScalars) {
+  if (firstByte === 0x7b || firstByte === 0x5b) {
+    return true;
+  }
+  if (!allowScalars) {
+    return false;
+  }
+  return (
+    firstByte === 0x22 ||
+    firstByte === 0x2d ||
+    (firstByte >= 0x30 && firstByte <= 0x39) ||
+    firstByte === 0x74 ||
+    firstByte === 0x66 ||
+    firstByte === 0x6e
+  );
+}
+
+function normalizeExtendedJsonValue(value) {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  if (isBinaryInput(value) || ArrayBuffer.isView(value)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(normalizeExtendedJsonValue);
+  }
+  const keys = Object.keys(value);
+  if (keys.length === 1) {
+    const key = keys[0];
+    if (key === '$numberInt' && typeof value.$numberInt === 'string') {
+      const parsed = Number.parseInt(value.$numberInt, 10);
+      if (!Number.isInteger(parsed) || parsed < -2147483648 || parsed > 2147483647) {
+        throw new Error(`Invalid Extended JSON $numberInt '${value.$numberInt}'`);
+      }
+      return parsed;
+    }
+    if (key === '$numberLong' && typeof value.$numberLong === 'string') {
+      const parsed = Number(BigInt(value.$numberLong));
+      if (!Number.isFinite(parsed)) {
+        throw new Error(`Invalid Extended JSON $numberLong '${value.$numberLong}'`);
+      }
+      return parsed;
+    }
+    if (key === '$numberDouble' && typeof value.$numberDouble === 'string') {
+      const parsed = Number(value.$numberDouble);
+      if (!Number.isFinite(parsed)) {
+        throw new Error(`Invalid Extended JSON $numberDouble '${value.$numberDouble}'`);
+      }
+      return parsed;
+    }
+    if (key === '$binary') {
+      return value;
+    }
+  }
+  const normalized = {};
+  for (const key of keys) {
+    normalized[key] = normalizeExtendedJsonValue(value[key]);
+  }
+  return normalized;
+}
+
+function normalizeBytesInput(input, allowScalars) {
+  const bytes = toUint8Array(input);
+  const bsonDecoded = tryDecodeBsonDocument(bytes);
+  if (bsonDecoded.ok) {
+    return bsonDecoded.value;
+  }
+  const trimmed = stripUtf8BomAndWhitespace(bytes);
+  if (trimmed.length === 0) {
+    throw new Error('Invalid BSON or JSON payload: input is empty');
+  }
+  if (!startsWithAllowedJsonToken(trimmed[0], allowScalars)) {
+    throw new Error('Invalid BSON or JSON payload: expected a BSON document or UTF-8 JSON');
+  }
+  let text;
+  try {
+    text = utf8Decoder.decode(trimmed);
+  } catch (err) {
+    throw new Error(`Invalid BSON or JSON payload: invalid UTF-8: ${err.message}`);
+  }
+  try {
+    return normalizeExtendedJsonValue(JSON.parse(text));
+  } catch (err) {
+    throw new Error(`Invalid BSON or JSON payload: ${err.message}`);
+  }
+}
+
+function normalizePayloadInput(input) {
+  return normalizeBytesInput(input, false);
+}
+
+function normalizeFilterBytesInput(input) {
+  return normalizeBytesInput(input, true);
+}
+
+function parseJsonString(json, allowScalars) {
+  const trimmed = stripUtf8BomAndWhitespace(Buffer.from(json, 'utf8'));
+  if (trimmed.length === 0) {
+    throw new Error('Invalid JSON payload: input is empty');
+  }
+  if (!startsWithAllowedJsonToken(trimmed[0], allowScalars)) {
+    throw new Error('Invalid JSON payload: expected JSON object or array');
+  }
+  return normalizeExtendedJsonValue(JSON.parse(utf8Decoder.decode(trimmed)));
+}
+
+function parseOptionalFilterJson(filterJson) {
+  if (filterJson === undefined || filterJson === null) {
+    return undefined;
+  }
+  if (typeof filterJson !== 'string') {
+    throw new TypeError('filterJson must be a UTF-8 JSON string');
+  }
+  const trimmed = stripUtf8BomAndWhitespace(Buffer.from(filterJson, 'utf8'));
+  if (trimmed.length === 0) {
+    return undefined;
+  }
+  if (trimmed[0] === 0x7b || trimmed[0] === 0x5b || trimmed[0] === 0x22) {
+    return parseJsonString(filterJson, true);
+  }
+  return filterJson;
+}
+
+function startsWithJsonContainerString(value) {
+  const trimmed = stripUtf8BomAndWhitespace(Buffer.from(value, 'utf8'));
+  return trimmed.length > 0 && (trimmed[0] === 0x7b || trimmed[0] === 0x5b);
 }
 
 function containsBinaryValue(value) {
@@ -586,11 +933,20 @@ function unwrapReadResult(readResult) {
 }
 
 function normalizeFilter(filter) {
-  if (!filter) return "None";
+  if (filter === undefined || filter === null) return "None";
+  if (isBinaryInput(filter)) {
+    return normalizeFilter(normalizeFilterBytesInput(filter));
+  }
   if (Array.isArray(filter)) {
     return { Many: filter.map(normalizeFilter) };
   }
   if (typeof filter === 'string') {
+    if (filter === 'None') {
+      return 'None';
+    }
+    if (startsWithJsonContainerString(filter)) {
+      return normalizeFilter(normalizeFilterBytesInput(filter));
+    }
     if (filter.startsWith('@')) {
       if (filter.includes(':')) {
         return { Pointer: filter };
@@ -599,20 +955,41 @@ function normalizeFilter(filter) {
     }
     return { Drawer: filter };
   }
-  if (filter.drawer) {
-    return { Drawer: filter.drawer };
-  }
-  if (filter.pointer) {
-    return { Pointer: filter.pointer };
-  }
-  if (filter.query) {
-    return { Query: filter.query };
+  if (typeof filter === 'object') {
+    const keys = Object.keys(filter);
+    if (keys.length === 0) {
+      return 'None';
+    }
+    if (keys.length === 1) {
+      const key = keys[0];
+      if (key === 'Drawer' || key === 'Pointer' || key === 'Query') {
+        return filter;
+      }
+      if (key === 'Many' && Array.isArray(filter.Many)) {
+        return { Many: filter.Many.map(normalizeFilter) };
+      }
+    }
+    if (typeof filter._id === 'string') {
+      return normalizeFilter(filter._id);
+    }
+    if (filter.drawer) {
+      return { Drawer: filter.drawer };
+    }
+    if (filter.pointer) {
+      return { Pointer: filter.pointer };
+    }
+    if (filter.query) {
+      return { Query: filter.query };
+    }
   }
   return { Query: filter };
 }
 
 function normalizeOptions(options) {
-  if (!options) return {};
+  if (options === undefined || options === null) return {};
+  if (isBinaryInput(options) || typeof options === 'string') {
+    options = normalizePayloadInput(options);
+  }
   return {
     multi: options.multi !== undefined ? options.multi : null,
     atomic: options.atomic !== undefined ? options.atomic : null,
@@ -654,4 +1031,14 @@ function normalizeOrderDirection(orderDirection) {
   return directions[orderDirection.toLowerCase()] || orderDirection;
 }
 
-module.exports = { DEFAULT_NETWORK_PORT, PACKAGE_NAME, PACKAGE_VERSION, WardrobeClient, classifyConnectionTarget, relationshipRequest };
+module.exports = {
+  DEFAULT_NETWORK_PORT,
+  PACKAGE_NAME,
+  PACKAGE_VERSION,
+  WardrobeClient,
+  classifyConnectionTarget,
+  normalizeFilter,
+  normalizeFilterBytesInput,
+  normalizePayloadInput,
+  relationshipRequest
+};

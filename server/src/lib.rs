@@ -1198,7 +1198,7 @@ where
         }
 
         let deserialization_started = Instant::now();
-        let command = match serde_json::from_slice::<Command>(&frame.payload) {
+        let command = match Command::from_bytes(&frame.payload) {
             Ok(command) => command,
             Err(error) => {
                 server_log(

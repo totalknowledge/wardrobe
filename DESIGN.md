@@ -33,10 +33,9 @@ The current workspace is organized around the following deliverables and support
 | `@wardrobe/client` / `@wardrobe/embedded` | JavaScript and TypeScript server and embedded packages |
 | `wardrobe-client` / `wardrobe-embedded` | Python server and embedded packages |
 | `wardrobe-c` | C ABI bridge |
-| `armoire` | Angular and Tauri administration application under `utilities/armoire` |
 | `wardrobe-benchmark` | Cross-engine performance and storage comparison harness |
 
-The GUI and language bindings build on the same engine and command surface rather than introducing separate storage authorities.
+The language bindings build on the same engine and command surface rather than introducing separate storage authorities.
 
 ---
 
@@ -340,8 +339,6 @@ Both JavaScript/TypeScript packages expose `WardrobeClient`. Python exposes `War
 
 The embedded JavaScript, TypeScript, and Python samples run the same publishing-house workflow against repository-root `./wardrobe` storage, using separate `public_js`, `public_ts`, and `public_py` bays.
 
-Armoire is a utility rather than a sample. It lives under `utilities/armoire`, uses the Rust client/engine through Tauri commands, and supports source-location lifecycle, connection persistence, structural discovery, drawer creation, record reads, and record creation.
-
 ---
 
 ## Licensing Boundaries
@@ -350,7 +347,6 @@ The workspace does not use one repository-wide license:
 
 - `wardrobe-embedded`, `wardrobe-client`, `wardrobe-cli`, language bindings, and samples use MIT.
 - `wardrobe-server` uses Business Source License 1.1 with a July 22, 2030 change date to GPL version 2 or later.
-- Armoire uses the Armoire Source-Available Evaluation License and requires a paid commercial license for production or non-evaluation commercial use.
 
 Each component's license file is authoritative.
 

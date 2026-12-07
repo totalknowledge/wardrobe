@@ -29,10 +29,10 @@ mod database_execution;
 pub use crate::wrdb_lib::command::{
     AlterRequest, BackupArchive, BackupArchiveFile, CheckEntry, CheckReport, Command,
     CommandResult, CompactMode, CompactRequest, CreateRequest, CreateResult, DeleteResult,
-    DrawerInspectionMetrics, DropRequest, InspectResult, OperationFilter, OperationOptions,
-    PaginatedReadResult, PaginationMetadata, PermissionRequest, PermissionScopeDescriptor,
-    ReadResult, RestoreReport, ReturnShape, StatusRequest, StatusRequestOutput, StorageDiagnosis,
-    TypedStatusRequest, UpsertResult,
+    DrawerInspectionMetrics, DropRequest, FilterInput, InspectResult, OperationFilter,
+    OperationOptions, PaginatedReadResult, PaginationMetadata, PayloadInput, PermissionRequest,
+    PermissionScopeDescriptor, ReadResult, RestoreReport, ReturnShape, StatusRequest,
+    StatusRequestOutput, StorageDiagnosis, TypedStatusRequest, UpsertResult,
 };
 pub use crate::wrdb_lib::query::{OrderDirection, QueryModifiers};
 pub use crate::wrdb_lib::storage::{
@@ -660,25 +660,38 @@ impl WardrobeEngine {
 
     pub fn upsert<P, F, O>(&self, payload: P, filter: F, options: O) -> Result<UpsertResult>
     where
-        P: Into<DocumentValue>,
-        F: Into<OperationFilter>,
+        P: PayloadInput,
+        F: FilterInput,
         O: Into<OperationOptions>,
     {
         CommandAccess::UPSERT.validate(self.access_mode)?;
         let options = options.into();
-        let context = UpsertContext::from_filter(filter.into())?;
-        let pointers = self.upsert_normalized_payload(payload.into(), context, &options)?;
+        let context = UpsertContext::from_filter(filter.into_operation_filter()?)?;
+        let pointers =
+            self.upsert_normalized_payload(payload.into_document_value()?, context, &options)?;
         Ok(UpsertResult::Pointers(pointers))
+    }
+
+    pub fn upsert_json<F, O>(&self, payload_json: &str, filter: F, options: O) -> Result<UpsertResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        let payload = DocumentValue::from_json_value(wardrobe_client::parse_json_str(
+            payload_json,
+            false,
+        )?)?;
+        self.upsert(payload, filter, options)
     }
 
     pub fn read<F, O>(&self, filter: F, options: O) -> Result<ReadResult>
     where
-        F: Into<OperationFilter>,
+        F: FilterInput,
         O: Into<OperationOptions>,
     {
         CommandAccess::READ.validate(self.access_mode)?;
         let options = options.into();
-        let selection = OperationSelection::from_filter(filter.into())?;
+        let selection = OperationSelection::from_filter(filter.into_operation_filter()?)?;
         let mut query_records = self.read_selection_records(&selection, &options)?;
         if let Some(ref projection) = options.projection {
             if !projection.is_empty() {
@@ -716,14 +729,22 @@ impl WardrobeEngine {
         }
     }
 
+    pub fn read_json<O>(&self, filter_json: &str, options: O) -> Result<ReadResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.read(filter, options)
+    }
+
     pub fn count<F, O>(&self, filter: F, options: O) -> Result<usize>
     where
-        F: Into<OperationFilter>,
+        F: FilterInput,
         O: Into<OperationOptions>,
     {
         CommandAccess::COUNT.validate(self.access_mode)?;
         let options = options.into();
-        let selection = OperationSelection::from_filter(filter.into())?;
+        let selection = OperationSelection::from_filter(filter.into_operation_filter()?)?;
         if !selection.pointers.is_empty() {
             let modifiers = options.query_modifiers();
             if modifiers.is_none() {
@@ -754,14 +775,22 @@ impl WardrobeEngine {
         )
     }
 
+    pub fn count_json<O>(&self, filter_json: &str, options: O) -> Result<usize>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.count(filter, options)
+    }
+
     pub fn delete<F, O>(&self, filter: F, options: O) -> Result<DeleteResult>
     where
-        F: Into<OperationFilter>,
+        F: FilterInput,
         O: Into<OperationOptions>,
     {
         CommandAccess::DELETE.validate(self.access_mode)?;
         let _options = options.into();
-        let selection = OperationSelection::from_filter(filter.into())?;
+        let selection = OperationSelection::from_filter(filter.into_operation_filter()?)?;
         if !selection.pointers.is_empty() {
             let mut deleted = 0;
             for pointer in selection.resolved_pointers()? {
@@ -787,6 +816,14 @@ impl WardrobeEngine {
             ExecutionContext::root(),
         )
         .map(|deleted| DeleteResult { deleted })
+    }
+
+    pub fn delete_json<O>(&self, filter_json: &str, options: O) -> Result<DeleteResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.delete(filter, options)
     }
 
     pub fn compact<C>(&self, request: C) -> Result<VacuumReport>
@@ -855,13 +892,21 @@ impl WardrobeEngine {
 
     pub fn inspect<F, O>(&self, filter: F, _options: O) -> Result<InspectResult>
     where
-        F: Into<OperationFilter>,
+        F: FilterInput,
         O: Into<OperationOptions>,
     {
         CommandAccess::INSPECT.validate(self.access_mode)?;
-        let selection = OperationSelection::from_filter(filter.into())?;
+        let selection = OperationSelection::from_filter(filter.into_operation_filter()?)?;
         let drawer_name = selection.required_drawer("inspect")?;
         diagnostics::inspect_drawer(self, &drawer_name).map(InspectResult::Drawer)
+    }
+
+    pub fn inspect_json<O>(&self, filter_json: &str, options: O) -> Result<InspectResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.inspect(filter, options)
     }
 
     fn upsert_normalized_payload(
@@ -1549,8 +1594,18 @@ impl WardrobeEngine {
         boundary_execution::execute_command(self, command)
     }
 
+    pub fn execute_bytes(&self, command_bytes: &[u8]) -> Result<CommandResult> {
+        let command = Command::from_bytes(command_bytes)?;
+        self.execute_command(command)
+    }
+
+    pub fn execute_json(&self, command_json: &str) -> Result<CommandResult> {
+        let command = Command::from_json_str(command_json)?;
+        self.execute_command(command)
+    }
+
     pub fn execute_bson(&self, command_bson: &[u8]) -> Result<Vec<u8>> {
-        let command = Command::from_bson_slice(command_bson)?;
+        let command = Command::from_bytes(command_bson)?;
         self.execute_command(command)?.to_bson_vec()
     }
 

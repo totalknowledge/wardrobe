@@ -441,3 +441,72 @@ fn issue_19_four_path_serialization_matrix_and_result_variants() {
         overflow_result
     );
 }
+
+#[test]
+fn dual_bson_and_json_normalizer_decodes_123_byte_0x7b_bson_extjson_and_standard_json_identically() {
+    let mut base = doc! {
+        "_id": "doc-123",
+        "title": "BSON 0x7B",
+        "count": 42_i64,
+        "pad": "",
+    };
+    let base_len = doc_to_bson_bytes(&base).len();
+    let pad = "a".repeat(123 - base_len);
+    base.insert("pad", pad.clone());
+    let bson_123 = doc_to_bson_bytes(&base);
+    assert_eq!(bson_123.len(), 123);
+    assert_eq!(bson_123[0], 0x7B);
+
+    let standard_json = serde_json::to_vec(&json!({
+        "_id": "doc-123",
+        "title": "BSON 0x7B",
+        "count": 42,
+        "pad": pad,
+    }))
+    .unwrap();
+
+    let mut ext_json_with_bom = vec![0xEF, 0xBB, 0xBF, b'\n', b' '];
+    ext_json_with_bom.extend_from_slice(
+        serde_json::to_vec(&json!({
+            "_id": "doc-123",
+            "title": "BSON 0x7B",
+            "count": { "$numberLong": "42" },
+            "pad": pad,
+        }))
+        .unwrap()
+        .as_slice(),
+    );
+
+    let from_bson = DocumentValue::from_bytes(&bson_123).expect("123-byte BSON");
+    let from_std = DocumentValue::from_bytes(&standard_json).expect("standard JSON");
+    let from_ext = DocumentValue::from_bytes(&ext_json_with_bom).expect("extended JSON");
+
+    assert_eq!(from_bson, from_std);
+    assert_eq!(from_bson, from_ext);
+
+    let bin_bytes = vec![0x00, 0x7B, 0xFF, 0x10];
+    let bson_with_bin = doc_to_bson_bytes(&doc! {
+        "_id": "bin-1",
+        "ratio": 1.5_f64,
+        "small": 9_i32,
+        "blob": Binary {
+            subtype: BinarySubtype::UserDefined(0x80),
+            bytes: bin_bytes.clone(),
+        }
+    });
+    let ext_with_bin = br#"{"_id":"bin-1","ratio":{"$numberDouble":"1.5"},"small":{"$numberInt":"9"},"blob":{"$binary":{"base64":"AHv/EA==","subType":"80"}}}"#;
+    assert_eq!(
+        DocumentValue::from_bytes(&bson_with_bin).expect("bson binary"),
+        DocumentValue::from_bytes(ext_with_bin).expect("extjson binary")
+    );
+
+    let cmd = Command::Upsert {
+        payload: from_bson.clone(),
+        filter: OperationFilter::drawer("books"),
+        options: OperationOptions::default(),
+    };
+    let cmd_bson = cmd.to_bson_vec().expect("cmd bson");
+    let cmd_json = cmd.to_json_vec().expect("cmd json");
+    assert_eq!(Command::from_bytes(&cmd_bson).expect("from bson"), cmd);
+    assert_eq!(Command::from_bytes(&cmd_json).expect("from json"), cmd);
+}

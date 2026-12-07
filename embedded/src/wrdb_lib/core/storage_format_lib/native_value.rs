@@ -239,8 +239,8 @@ impl DocumentValue {
                 Ok(Self::Array(converted))
             }
             Value::Object(map) => {
-                if let Some(binary) = parse_extended_binary_json_map(&map)? {
-                    return Ok(Self::Binary(binary));
+                if let Some(extended) = parse_extended_json_map(&map)? {
+                    return Ok(extended);
                 }
                 let mut converted = DocumentMap::new();
                 for (key, item) in map {
@@ -248,6 +248,52 @@ impl DocumentValue {
                 }
                 Ok(Self::Object(converted))
             }
+        }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> std::io::Result<Self> {
+        match wardrobe_client::normalize_payload_bytes(bytes)? {
+            wardrobe_client::NormalizedPayload::Bson(document) => {
+                Self::from_bson_document(document)
+            }
+            wardrobe_client::NormalizedPayload::Json(value) => Self::from_json_value(value),
+        }
+    }
+
+    pub fn from_filter_bytes(bytes: &[u8]) -> std::io::Result<Self> {
+        match wardrobe_client::normalize_filter_bytes(bytes)? {
+            wardrobe_client::NormalizedPayload::Bson(document) => {
+                Self::from_bson_document(document)
+            }
+            wardrobe_client::NormalizedPayload::Json(value) => Self::from_json_value(value),
+        }
+    }
+
+    pub fn from_json_str(json: &str) -> std::io::Result<Self> {
+        let value = wardrobe_client::parse_json_str(json, true)?;
+        Self::from_json_value(value)
+    }
+
+    pub fn normalize_extended_json(self) -> std::io::Result<Self> {
+        match self {
+            Self::Array(items) => {
+                let mut converted = Vec::with_capacity(items.len());
+                for item in items {
+                    converted.push(item.normalize_extended_json()?);
+                }
+                Ok(Self::Array(converted))
+            }
+            Self::Object(map) => {
+                let mut converted = DocumentMap::new();
+                for (key, value) in map {
+                    converted.insert(key, value.normalize_extended_json()?);
+                }
+                if let Some(extended) = parse_extended_json_document_map(&converted)? {
+                    return Ok(extended);
+                }
+                Ok(Self::Object(converted))
+            }
+            other => Ok(other),
         }
     }
 
@@ -397,6 +443,130 @@ fn parse_binary_subtype_hex(subtype_hex: &str) -> std::io::Result<BinarySubtype>
         )
     })?;
     Ok(BinarySubtype::from(subtype_byte))
+}
+
+fn parse_extended_json_map(
+    map: &serde_json::Map<String, Value>,
+) -> std::io::Result<Option<DocumentValue>> {
+    if map.len() != 1 {
+        return Ok(None);
+    }
+    if let Some(binary) = parse_extended_binary_json_map(map)? {
+        return Ok(Some(DocumentValue::Binary(binary)));
+    }
+    if let Some(raw) = map.get("$numberInt") {
+        let text = raw.as_str().ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                "Extended JSON $numberInt requires a string value",
+            )
+        })?;
+        let parsed = text.parse::<i32>().map_err(|err| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("Invalid Extended JSON $numberInt '{text}': {err}"),
+            )
+        })?;
+        return Ok(Some(DocumentValue::Int64(i64::from(parsed))));
+    }
+    if let Some(raw) = map.get("$numberLong") {
+        let text = raw.as_str().ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                "Extended JSON $numberLong requires a string value",
+            )
+        })?;
+        let parsed = text.parse::<i64>().map_err(|err| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("Invalid Extended JSON $numberLong '{text}': {err}"),
+            )
+        })?;
+        return Ok(Some(DocumentValue::Int64(parsed)));
+    }
+    if let Some(raw) = map.get("$numberDouble") {
+        let text = raw.as_str().ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                "Extended JSON $numberDouble requires a string value",
+            )
+        })?;
+        let parsed = text.parse::<f64>().map_err(|err| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("Invalid Extended JSON $numberDouble '{text}': {err}"),
+            )
+        })?;
+        if !parsed.is_finite() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Non-finite floating-point value is not supported",
+            ));
+        }
+        return Ok(Some(DocumentValue::Double(parsed)));
+    }
+    Ok(None)
+}
+
+fn parse_extended_json_document_map(map: &DocumentMap) -> std::io::Result<Option<DocumentValue>> {
+    if map.len() != 1 {
+        return Ok(None);
+    }
+    if let Some(binary) = parse_extended_binary_document_map(map)? {
+        return Ok(Some(DocumentValue::Binary(binary)));
+    }
+    if let Some(raw) = map.get("$numberInt") {
+        let text = raw.as_str().ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                "Extended JSON $numberInt requires a string value",
+            )
+        })?;
+        let parsed = text.parse::<i32>().map_err(|err| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("Invalid Extended JSON $numberInt '{text}': {err}"),
+            )
+        })?;
+        return Ok(Some(DocumentValue::Int64(i64::from(parsed))));
+    }
+    if let Some(raw) = map.get("$numberLong") {
+        let text = raw.as_str().ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                "Extended JSON $numberLong requires a string value",
+            )
+        })?;
+        let parsed = text.parse::<i64>().map_err(|err| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("Invalid Extended JSON $numberLong '{text}': {err}"),
+            )
+        })?;
+        return Ok(Some(DocumentValue::Int64(parsed)));
+    }
+    if let Some(raw) = map.get("$numberDouble") {
+        let text = raw.as_str().ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                "Extended JSON $numberDouble requires a string value",
+            )
+        })?;
+        let parsed = text.parse::<f64>().map_err(|err| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("Invalid Extended JSON $numberDouble '{text}': {err}"),
+            )
+        })?;
+        if !parsed.is_finite() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Non-finite floating-point value is not supported",
+            ));
+        }
+        return Ok(Some(DocumentValue::Double(parsed)));
+    }
+    Ok(None)
 }
 
 fn parse_extended_binary_json_map(
@@ -709,8 +879,8 @@ impl From<Value> for DocumentValue {
             Value::String(s) => Self::String(s),
             Value::Array(items) => Self::Array(items.into_iter().map(Self::from).collect()),
             Value::Object(map) => {
-                if let Ok(Some(binary)) = parse_extended_binary_json_map(&map) {
-                    return Self::Binary(binary);
+                if let Ok(Some(extended)) = parse_extended_json_map(&map) {
+                    return extended;
                 }
                 Self::Object(
                     map.into_iter()
@@ -859,10 +1029,10 @@ impl<'de> Visitor<'de> for DocumentValueVisitor {
         while let Some((key, value)) = access.next_entry::<String, DocumentValue>()? {
             map.insert(key, value);
         }
-        if let Some(binary) =
-            parse_extended_binary_document_map(&map).map_err(serde::de::Error::custom)?
+        if let Some(extended) =
+            parse_extended_json_document_map(&map).map_err(serde::de::Error::custom)?
         {
-            return Ok(DocumentValue::Binary(binary));
+            return Ok(extended);
         }
         Ok(DocumentValue::Object(map))
     }

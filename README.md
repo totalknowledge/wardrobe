@@ -34,7 +34,6 @@ wardrobe/
   server/                Standalone TCP and Unix-socket daemon
   bindings/              C, JavaScript/TypeScript, and Python bindings
   samples/               Rust, C ABI, JavaScript, TypeScript, and Python examples
-  utilities/armoire/     Angular and Tauri database administration application
   utilities/benchmark/   Cross-engine performance benchmark
   utilities/scripts/     Scripted CLI workflow
 ```
@@ -213,7 +212,6 @@ Licensing is component-specific:
 
 - Embedded engine, client, CLI, language bindings, and samples: MIT
 - Wardrobe server: Business Source License 1.1, changing to GPL version 2 or later on July 22, 2030
-- Armoire: Armoire Source-Available Evaluation License (ASEL); production or non-evaluation commercial use requires a paid commercial license
 
 The license file within each component is authoritative.
 
