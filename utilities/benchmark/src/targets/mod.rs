@@ -30,7 +30,7 @@ use crate::engine::{PhaseRecorder, ProgressReporter};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{self, Error, ErrorKind};
-use ::wardrobe_embedded::{Command, CommandResult, ReadResult, UpsertResult};
+use ::wardrobe_embedded::{Command, CommandResult, DocumentValue, ReadResult, UpsertResult};
 
 pub(crate) trait BenchmarkTarget {
     fn name(&self) -> &str;
@@ -187,7 +187,7 @@ pub(crate) fn expect_pointers(result: CommandResult) -> io::Result<()> {
     }
 }
 
-pub(crate) fn expect_records(result: CommandResult) -> io::Result<Vec<Value>> {
+pub(crate) fn expect_records(result: CommandResult) -> io::Result<Vec<DocumentValue>> {
     match result {
         CommandResult::Read(ReadResult::Records(records)) => Ok(records),
         CommandResult::Read(ReadResult::Page(page)) => Ok(page.records),
@@ -195,14 +195,14 @@ pub(crate) fn expect_records(result: CommandResult) -> io::Result<Vec<Value>> {
     }
 }
 
-pub(crate) fn expect_record(result: CommandResult) -> io::Result<Value> {
+pub(crate) fn expect_record(result: CommandResult) -> io::Result<DocumentValue> {
     match result {
         CommandResult::Read(ReadResult::Record(Some(record))) => Ok(record),
         CommandResult::Read(ReadResult::Records(records)) if records.len() == 1 => {
-            Ok(records.into_iter().next().unwrap_or(Value::Null))
+            Ok(records.into_iter().next().unwrap_or(DocumentValue::Null))
         }
         CommandResult::Read(ReadResult::Page(page)) if page.records.len() == 1 => {
-            Ok(page.records.into_iter().next().unwrap_or(Value::Null))
+            Ok(page.records.into_iter().next().unwrap_or(DocumentValue::Null))
         }
         other => unexpected_wardrobe_result("single record", other),
     }
@@ -239,10 +239,14 @@ pub(crate) fn expect_vacuumed(result: CommandResult) -> io::Result<()> {
 }
 
 pub(crate) fn verify_record_id(record: &Value, expected_id: &str) -> io::Result<()> {
-    let actual = ["_id", "book_id", "entity_id", "id"]
-        .into_iter()
-        .find_map(|field| record.get(field).and_then(Value::as_str));
-    match actual {
+    verify_actual_record_id(|field| record.get(field).and_then(Value::as_str), expected_id)
+}
+
+fn verify_actual_record_id<'a>(
+    get: impl Fn(&str) -> Option<&'a str>,
+    expected_id: &str,
+) -> io::Result<()> {
+    match ["_id", "book_id", "entity_id", "id"].into_iter().find_map(get) {
         Some(actual_id) if actual_id == expected_id => Ok(()),
         Some(actual_id) => Err(Error::new(
             ErrorKind::InvalidData,
@@ -261,10 +265,12 @@ pub(crate) fn verify_record_range(
     low: i64,
     high: i64,
 ) -> io::Result<()> {
-    let actual = record
-        .get(field)
-        .and_then(Value::as_i64)
-        .ok_or_else(|| Error::new(ErrorKind::InvalidData, format!("record is missing {field}")))?;
+    verify_actual_record_range(record.get(field).and_then(Value::as_i64), field, low, high)
+}
+
+fn verify_actual_record_range(actual: Option<i64>, field: &str, low: i64, high: i64) -> io::Result<()> {
+    let actual =
+        actual.ok_or_else(|| Error::new(ErrorKind::InvalidData, format!("record is missing {field}")))?;
     if actual < low || actual > high {
         return Err(Error::new(
             ErrorKind::InvalidData,

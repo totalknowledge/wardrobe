@@ -6576,7 +6576,7 @@ dependencies = [
  "rustls-pemfile 2.2.0",
  "serde_json",
  "tokio",
- "wardrobe-embedded 0.26.725 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wardrobe-embedded 0.26.725",
  "wardrobe-server",
 ]
 

@@ -19,7 +19,6 @@ mod tests {
     use crate::targets::mysql::*;
     use crate::targets::neo4j::*;
     use crate::targets::sqlite::*;
-    use crate::targets::wardrobe_embedded::*;
     use crate::targets::wardrobe_remote::*;
     use crate::targets::*;
     use crate::utils::*;
@@ -1529,12 +1528,12 @@ VALUES ('book_00000000', 'isbn-0', 'SQLite Join Book', 'entity_00000000', 'entit
                     "_id": "book_00000000",
                     "author_id": "entity_00000000",
                     "editor_id": "entity_00000000",
-                })])),
+                }).into()])),
                 CommandResult::Read(ReadResult::Records(vec![json!({
                     "_id": "book_00000001",
                     "author_id": "entity_00000000",
                     "editor_id": "entity_00000000",
-                })])),
+                }).into()])),
             ]),
         }));
 
@@ -1606,7 +1605,7 @@ VALUES ('book_00000000', 'isbn-0', 'SQLite Join Book', 'entity_00000000', 'entit
                     .map(|id| {
                         CommandResult::Read(ReadResult::Record(Some(json!({
                             "book_id": id,
-                        }))))
+                        }).into())))
                     })
                     .collect::<Vec<_>>(),
             ),

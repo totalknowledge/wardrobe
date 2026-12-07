@@ -2,12 +2,12 @@ use super::wardrobe_remote::TcpWardrobeRunner;
 use super::{
     BenchmarkTarget, WardrobeCommandRunner, expect_admin, expect_count, expect_delete,
     expect_inventory, expect_missing_record, expect_pointers, expect_record, expect_records,
-    expect_vacuumed, verify_deleted_count, verify_record_id, verify_record_range,
+    expect_vacuumed, verify_actual_record_id, verify_actual_record_range, verify_deleted_count,
 };
 use crate::config::{BOOK_DRAWER, ENTITY_DRAWER, LibraryProfile};
 use crate::engine::{PhaseRecorder, ProgressReporter, WardrobeNamespace, report_record_progress};
 use crate::utils::{chunk_ranges, directory_size, fsync_tree, optional_count};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::fs;
 use std::io::{self, Error, ErrorKind};
 use std::net::TcpListener;
@@ -15,10 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use wardrobe_embedded::{
-    AlterRequest, Command, CommandResult, CompactRequest, CreateRequest, DurabilityPolicy,
-    OperationFilter, OperationOptions, ReturnShape, SecurityConfig, SecurityMode, StatusRequest,
-    StorageDiagnosis, StorageInventory, StorageScope, WardrobeEngine, initialize_managed_pki,
-    issue_managed_client_certificate,
+    AlterRequest, Command, CommandResult, CompactRequest, CreateRequest, DocumentValue,
+    DurabilityPolicy, OperationFilter, OperationOptions, ReturnShape, SecurityConfig, SecurityMode,
+    StatusRequest, StorageDiagnosis, StorageInventory, StorageScope, WardrobeEngine,
+    initialize_managed_pki, issue_managed_client_certificate,
 };
 
 pub(crate) struct WardrobeTarget {
@@ -474,11 +474,11 @@ impl BenchmarkTarget for WardrobeTarget {
     ) -> io::Result<u64> {
         for (start, end) in chunk_ranges(profile.entity_records, profile.chunk_size) {
             let records = (start..end)
-                .map(|index| profile.entity_payload(index))
+                .map(|index| DocumentValue::from(profile.entity_payload(index)))
                 .collect::<Vec<_>>();
             recorder.measure((end - start) as u64, || {
                 expect_pointers(self.execute_scoped(Command::Upsert {
-                    payload: Value::Array(records),
+                    payload: DocumentValue::Array(records),
                     filter: OperationFilter::drawer(ENTITY_DRAWER),
                     options: OperationOptions::new().atomic(true),
                 })?)
@@ -492,11 +492,11 @@ impl BenchmarkTarget for WardrobeTarget {
         }
         for (start, end) in chunk_ranges(profile.book_records, profile.chunk_size) {
             let records = (start..end)
-                .map(|index| profile.book_payload(index))
+                .map(|index| DocumentValue::from(profile.book_payload(index)))
                 .collect::<Vec<_>>();
             recorder.measure((end - start) as u64, || {
                 expect_pointers(self.execute_scoped(Command::Upsert {
-                    payload: Value::Array(records),
+                    payload: DocumentValue::Array(records),
                     filter: OperationFilter::drawer(BOOK_DRAWER),
                     options: OperationOptions::new().atomic(true),
                 })?)
@@ -561,7 +561,10 @@ impl BenchmarkTarget for WardrobeTarget {
                     filter: OperationFilter::pointer(format!("@{BOOK_DRAWER}:{id}")),
                     options: OperationOptions::new().return_shape(ReturnShape::Record),
                 })?)?;
-                verify_record_id(&record, id)
+                verify_actual_record_id(
+                    |field| record.get(field).and_then(DocumentValue::as_str),
+                    id,
+                )
             })?;
             report_record_progress(
                 progress,
@@ -595,7 +598,12 @@ impl BenchmarkTarget for WardrobeTarget {
                     options: OperationOptions::new().return_shape(ReturnShape::Records),
                 })?)?;
                 for record in records {
-                    verify_record_range(&record, "quantity", *low, *high)?;
+                    verify_actual_record_range(
+                        record.get("quantity").and_then(DocumentValue::as_i64),
+                        "quantity",
+                        *low,
+                        *high,
+                    )?;
                 }
                 Ok(())
             })?;
