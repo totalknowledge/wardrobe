@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind};
 
 const WIDX_FRAME_MAGIC: [u8; 4] = *b"WIDX";
-const WIDX_FRAME_VERSION: u8 = 1;
+const WIDX_LEGACY_FRAME_VERSION: u8 = 1;
+const WIDX_FRAME_VERSION: u8 = 2;
 const WIDX_FLAG_TOMBSTONE: u8 = 0b0000_0001;
 const WIDX_FRAME_HEADER_LEN: usize = 16;
 
@@ -22,7 +23,7 @@ impl NativeBinaryIndexFormat {
     pub fn is_tombstone(bytes: &[u8]) -> bool {
         if bytes.len() >= WIDX_FRAME_HEADER_LEN && bytes[..4] == WIDX_FRAME_MAGIC {
             let version = bytes[4];
-            if version == WIDX_FRAME_VERSION {
+            if matches!(version, WIDX_LEGACY_FRAME_VERSION | WIDX_FRAME_VERSION) {
                 let flags = bytes[5];
                 return flags & WIDX_FLAG_TOMBSTONE != 0;
             }
@@ -36,7 +37,7 @@ impl NativeBinaryIndexFormat {
         }
 
         let version = bytes[4];
-        if version != WIDX_FRAME_VERSION {
+        if !matches!(version, WIDX_LEGACY_FRAME_VERSION | WIDX_FRAME_VERSION) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "Unsupported WIDX version",
@@ -119,17 +120,14 @@ impl NativeBinaryIndexFormat {
             && obj.get("x").is_some()
             && obj.get("s").is_some();
 
-        let field_id = field_name_map
-            .keys()
-            .position(|k| k == field_token)
-            .or_else(|| field_name_map.iter().position(|(_k, v)| v == field_token))
+        let field_token = field_name_map
+            .get_key_value(field_token)
+            .or_else(|| field_name_map.iter().find(|(_, name)| *name == field_token))
+            .map(|(token, _)| token)
             .ok_or_else(|| {
                 Error::new(
                     ErrorKind::InvalidInput,
-                    format!(
-                        "Field token/name '{}' not registered in metadata",
-                        field_token
-                    ),
+                    format!("Field token/name '{field_token}' not registered in metadata"),
                 )
             })?;
 
@@ -139,17 +137,6 @@ impl NativeBinaryIndexFormat {
         }
         if has_block_meta {
             entry_header |= 0b0000_0010;
-        }
-
-        let mut field_id_bytes = Vec::new();
-        if field_id < 16 {
-            entry_header |= (field_id as u8) << 4;
-        } else if field_id < 256 {
-            entry_header |= 0b0000_0100;
-            field_id_bytes.push(field_id as u8);
-        } else {
-            entry_header |= 0b0001_0100;
-            field_id_bytes.extend_from_slice(&(field_id as u16).to_be_bytes());
         }
 
         let key_bytes = key.as_bytes();
@@ -169,7 +156,8 @@ impl NativeBinaryIndexFormat {
 
         let mut payload = Vec::new();
         payload.push(entry_header);
-        payload.extend_from_slice(&field_id_bytes);
+        write_varint(field_token.len() as u64, &mut payload);
+        payload.extend_from_slice(field_token.as_bytes());
         payload.extend_from_slice(&key_len_bytes);
         payload.extend_from_slice(key_bytes);
 
@@ -250,6 +238,18 @@ impl NativeBinaryIndexFormat {
         bytes: &[u8],
         field_name_map: &BTreeMap<String, String>,
     ) -> std::io::Result<Option<Value>> {
+        Self::deserialize_index_entry_with_primary_token(bytes, field_name_map, None)
+    }
+
+    pub(crate) fn is_legacy_index_entry(bytes: &[u8]) -> bool {
+        Self::is_binary_frame(bytes) && bytes[4] == WIDX_LEGACY_FRAME_VERSION
+    }
+
+    pub(crate) fn deserialize_index_entry_with_primary_token(
+        bytes: &[u8],
+        field_name_map: &BTreeMap<String, String>,
+        primary_token: Option<&str>,
+    ) -> std::io::Result<Option<Value>> {
         if bytes.is_empty() {
             return Ok(None);
         }
@@ -262,7 +262,7 @@ impl NativeBinaryIndexFormat {
         }
 
         let version = bytes[4];
-        if version != WIDX_FRAME_VERSION {
+        if !matches!(version, WIDX_LEGACY_FRAME_VERSION | WIDX_FRAME_VERSION) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "Unsupported WIDX version",
@@ -300,43 +300,71 @@ impl NativeBinaryIndexFormat {
 
         let is_secondary = (entry_header & 0b0000_0001) != 0;
         let has_block_meta = (entry_header & 0b0000_0010) != 0;
-        let has_field_id_extra = (entry_header & 0b0000_0100) != 0;
         let key_encoding = (entry_header & 0b0000_1000) != 0;
 
-        let field_id = if !has_field_id_extra {
-            ((entry_header >> 4) & 0x0F) as usize
-        } else {
-            let is_u16 = (entry_header & 0b0001_0000) != 0;
-            if !is_u16 {
-                if cursor >= payload.len() {
-                    return Err(Error::new(
-                        ErrorKind::UnexpectedEof,
-                        "EOF reading field ID byte",
-                    ));
-                }
-                let id = payload[cursor] as usize;
-                cursor += 1;
-                id
+        let field_token = if version == WIDX_LEGACY_FRAME_VERSION {
+            let has_field_id_extra = (entry_header & 0b0000_0100) != 0;
+            let field_id = if !has_field_id_extra {
+                ((entry_header >> 4) & 0x0F) as usize
             } else {
-                if cursor + 2 > payload.len() {
+                let is_u16 = (entry_header & 0b0001_0000) != 0;
+                if !is_u16 {
+                    if cursor >= payload.len() {
+                        return Err(Error::new(
+                            ErrorKind::UnexpectedEof,
+                            "EOF reading field ID byte",
+                        ));
+                    }
+                    let id = payload[cursor] as usize;
+                    cursor += 1;
+                    id
+                } else {
+                    if cursor + 2 > payload.len() {
+                        return Err(Error::new(
+                            ErrorKind::UnexpectedEof,
+                            "EOF reading field ID word",
+                        ));
+                    }
+                    let id = u16::from_be_bytes(payload[cursor..cursor + 2].try_into().unwrap())
+                        as usize;
+                    cursor += 2;
+                    id
+                }
+            };
+
+            let token = field_name_map.keys().nth(field_id).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::InvalidData,
+                    format!("Field ID {field_id} out of range in metadata"),
+                )
+            })?;
+            if let Some(primary_token) = primary_token.filter(|_| !is_secondary && has_block_meta) {
+                if !field_name_map.contains_key(primary_token) || token.as_str() > primary_token {
                     return Err(Error::new(
-                        ErrorKind::UnexpectedEof,
-                        "EOF reading field ID word",
+                        ErrorKind::InvalidData,
+                        "Invalid legacy primary field ID",
                     ));
                 }
-                let id =
-                    u16::from_be_bytes(payload[cursor..cursor + 2].try_into().unwrap()) as usize;
-                cursor += 2;
-                id
+                primary_token
+            } else {
+                token
             }
+        } else {
+            let length = read_varint(payload, &mut cursor)? as usize;
+            let token_bytes = payload[cursor..]
+                .get(..length)
+                .ok_or_else(|| Error::new(ErrorKind::UnexpectedEof, "EOF reading field token"))?;
+            cursor += length;
+            let token = std::str::from_utf8(token_bytes)
+                .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
+            if !field_name_map.contains_key(token) {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    format!("Field token '{token}' not registered in metadata"),
+                ));
+            }
+            token
         };
-
-        let field_token = field_name_map.keys().nth(field_id).ok_or_else(|| {
-            Error::new(
-                ErrorKind::InvalidData,
-                format!("Field ID {} out of range in metadata", field_id),
-            )
-        })?;
 
         let key_len = if !key_encoding {
             if cursor >= payload.len() {
@@ -387,7 +415,7 @@ impl NativeBinaryIndexFormat {
         };
 
         let mut obj = serde_json::Map::new();
-        obj.insert("f".to_string(), Value::String(field_token.clone()));
+        obj.insert("f".to_string(), Value::String(field_token.to_string()));
         obj.insert("k".to_string(), Value::String(key.to_string()));
         obj.insert("o".to_string(), offset_value);
 
@@ -424,6 +452,33 @@ impl NativeBinaryIndexFormat {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn legacy_primary_field_position_can_precede_its_current_position() {
+        let fields = BTreeMap::from([
+            ("A".to_string(), "probeC".to_string()),
+            ("_".to_string(), "_id".to_string()),
+        ]);
+        let payload = [0b10, 3, b'o', b'n', b'e', 0, 20, 32, 0, 0, 0, 0, 1];
+        let frame_len = (WIDX_FRAME_HEADER_LEN + payload.len()) as u32;
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&WIDX_FRAME_MAGIC);
+        frame.extend_from_slice(&[WIDX_LEGACY_FRAME_VERSION, 0, 0, 0]);
+        frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        frame.extend_from_slice(&frame_len.to_be_bytes());
+        frame.extend_from_slice(&payload);
+
+        let entry = NativeBinaryIndexFormat::deserialize_index_entry_with_primary_token(
+            &frame,
+            &fields,
+            Some("_"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(entry["f"], "_");
+        assert_eq!(entry["k"], "one");
+        assert_eq!(entry["o"], 0);
+    }
 
     #[test]
     fn widx_frame_roundtrip_serialize_and_deserialize() {

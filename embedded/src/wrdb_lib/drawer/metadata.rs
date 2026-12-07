@@ -420,6 +420,14 @@ impl Drawer {
             index_entries.push((offset, is_dead, line.to_vec()));
         })?;
 
+        let primary_token = field_name_map
+            .iter()
+            .find_map(|(token, field)| (field == primary_key).then_some(token.as_str()));
+        let legacy_field_ids_may_have_shifted = field_name_map
+            .keys()
+            .any(|token| !matches!(token.as_bytes(), [b'_' | b'a'..=b'z']));
+        let mut skipped_legacy_secondary_entries = false;
+
         let total_index_file_len = index_writer.current_length()?;
         for i in 0..index_entries.len() {
             let (current_offset, is_dead, ref line_content) = index_entries[i];
@@ -438,7 +446,11 @@ impl Drawer {
                         .map(|record| record.to_json_value())
                         .transpose()?
                 } else if NativeBinaryIndexFormat::is_binary_frame(line_content) {
-                    NativeBinaryIndexFormat::deserialize_index_entry(line_content, &field_name_map)?
+                    NativeBinaryIndexFormat::deserialize_index_entry_with_primary_token(
+                        line_content,
+                        &field_name_map,
+                        primary_token,
+                    )?
                 } else {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,
@@ -447,6 +459,13 @@ impl Drawer {
                 };
 
                 if let Some(index_entry) = index_entry_opt {
+                    if legacy_field_ids_may_have_shifted
+                        && NativeBinaryIndexFormat::is_legacy_index_entry(line_content)
+                        && index_entry.get(INDEX_OFFSET_KEY).is_some_and(Value::is_array)
+                    {
+                        skipped_legacy_secondary_entries = true;
+                        continue;
+                    }
                     if let Some((data_offset, block_entry)) =
                         DataBlockIndexEntry::from_index_entry(&index_entry)
                     {
@@ -592,6 +611,12 @@ impl Drawer {
         };
 
         if writable && !drawer_needs_format_migration {
+            if skipped_legacy_secondary_entries {
+                for field in &drawer.unique_constraints {
+                    let index = drawer.build_secondary_index(field, true)?;
+                    drawer.secondary_memory_index.insert(field.clone(), index);
+                }
+            }
             drawer.persist_metadata()?;
         } else if !writable {
             drawer.validate_read_only_data()?;

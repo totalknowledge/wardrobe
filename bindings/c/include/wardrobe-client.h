@@ -84,6 +84,7 @@ int wardrobe_cabi_execute_bson(WardrobeCClient *client,
  * database contents. NULL is accepted as a no-op.
  */
 void wardrobe_cabi_close(WardrobeCClient *client);
+int wardrobe_cabi_close_checked(WardrobeCClient *client, char **out_error);
 
 /* Treat owned strings as read-only and release each exactly once with this
  * function, using the same library instance that returned it. Pass an

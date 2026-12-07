@@ -78,19 +78,70 @@ where
     flush_checkpoint(database_core)
 }
 
+pub(crate) fn finalize_database(database_core: &RwLock<Database>) -> Result<()> {
+    let database = database_core
+        .read()
+        .map_err(|_| Error::other("Lock poisoned"))?;
+    let path = database.storage_directory_path();
+    if !path.try_exists()? {
+        return Ok(());
+    }
+
+    let wal_path = path.join(WAL_FILE_NAME);
+    let needs_checkpoint = match fs::metadata(&wal_path) {
+        Ok(metadata) => metadata.len() != 0,
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
+    read_only_pending_operations(&path)?;
+
+    database.flush_all_drawers_metadata()?;
+    drop(database);
+
+    for entry in fs::read_dir(&path)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file()
+            && entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "drw")
+        {
+            OpenOptions::new()
+                .write(true)
+                .open(entry.path())?
+                .sync_all()?;
+        }
+    }
+    #[cfg(unix)]
+    File::open(&path)?.sync_all()?;
+
+    if needs_checkpoint {
+        flush_checkpoint(database_core)?;
+        #[cfg(unix)]
+        File::open(path)?.sync_all()?;
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_read_only(database_path: &Path) -> Result<()> {
+    if !read_only_pending_operations(database_path)?.is_empty() {
+        return Err(Error::other(RecoveryRequiredError {
+            database_path: database_path.to_path_buf(),
+        }));
+    }
+    Ok(())
+}
+
+fn read_only_pending_operations(
+    database_path: &Path,
+) -> Result<Vec<(u64, TransactionWalOperation)>> {
     let checkpoint = checkpoint_sequence(
         &database_path.join(WAL_CHECKPOINT_FILE_NAME),
         AccessMode::ReadOnly,
     )?;
     let entries =
         super::format::read_entries(&database_path.join(WAL_FILE_NAME), AccessMode::ReadOnly)?;
-    if !pending_committed_operations(entries, checkpoint, AccessMode::ReadOnly)?.is_empty() {
-        return Err(Error::other(RecoveryRequiredError {
-            database_path: database_path.to_path_buf(),
-        }));
-    }
-    Ok(())
+    pending_committed_operations(entries, checkpoint, AccessMode::ReadOnly)
 }
 
 fn pending_committed_operations(

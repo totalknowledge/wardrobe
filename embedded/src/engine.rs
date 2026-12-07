@@ -482,7 +482,7 @@ impl WardrobeEngine {
         durability_policy: DurabilityPolicy,
     ) -> Result<Self> {
         let root_directory = PathBuf::from(directory);
-        let server_lock = storage_lock::acquire_server_lock(&root_directory)?;
+        let server_lock = storage_lock::acquire_server_lock(&root_directory, AccessMode::ReadWrite)?;
         Self::open_with_optional_limits_and_durability_and_lock(
             &root_directory,
             None,
@@ -495,15 +495,14 @@ impl WardrobeEngine {
 
     pub fn open_for_server_with_config(config: WardrobeConfig) -> Result<Self> {
         config.validate()?;
-        config.validate_server_access_mode()?;
         let root_directory = config.data.directory.clone();
-        let server_lock = storage_lock::acquire_server_lock(&root_directory)?;
+        let server_lock = storage_lock::acquire_server_lock(&root_directory, config.data.access_mode)?;
         Self::open_with_optional_limits_and_durability_and_lock(
             &root_directory,
             config.cache.max_cached_drawers,
             Some((config.wal.checkpoint_size_bytes, config.wal.checkpoint_ops)),
             config.wal.durability,
-            AccessMode::ReadWrite,
+            config.data.access_mode,
             Some(server_lock),
         )
     }
@@ -539,17 +538,7 @@ impl WardrobeEngine {
         let directory = root_directory.as_path();
         let server_lock = match server_lock {
             Some(lock) => lock,
-            None => {
-                if access_mode == AccessMode::ReadWrite {
-                    fs::create_dir_all(directory)?;
-                } else if !fs::metadata(directory)?.is_dir() {
-                    return Err(Error::new(
-                        ErrorKind::NotADirectory,
-                        "Wardrobe storage root is not a directory",
-                    ));
-                }
-                storage_lock::acquire_embedded_lock(directory)?
-            }
+            None => storage_lock::acquire_embedded_lock(directory, access_mode)?,
         };
         let registry = match access_mode {
             AccessMode::ReadOnly => {
@@ -631,6 +620,16 @@ impl WardrobeEngine {
             server_lock,
             logical_wal_journals: RwLock::new(HashMap::new()),
         })
+    }
+
+    pub fn close_checked(self) -> Result<()> {
+        if self.access_mode == AccessMode::ReadWrite {
+            wal::finalize_database(&self.database_core)?;
+            for database in Self::read_lock(&self.routed_databases)?.values() {
+                wal::finalize_database(database)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn logical_wal_journal(&self, database_path: &Path) -> Result<WalJournal> {

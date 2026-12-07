@@ -7471,6 +7471,37 @@ fn read_only_open_reports_missing_and_inconsistent_storage_without_repairing_it(
 }
 
 #[test]
+fn read_only_opens_checkpointed_drawer_after_nested_field_names_grow() -> io::Result<()> {
+    let database = TempDatabase::new("read_only_shader_field_tokens");
+    let writer = WardrobeEngine::builder()
+        .directory(&database.path)
+        .wal_checkpoint_thresholds(u64::MAX, 2)
+        .open()?;
+    let attributes: serde_json::Map<_, _> = (0..24)
+        .map(|index| (format!("field{index:02}"), json!(index)))
+        .collect();
+    let original = json!({"_id": "original", "attributes": attributes});
+    writer.upsert(original.clone(), "shader", None::<OperationOptions>)?;
+
+    let mut expanded = attributes;
+    expanded.extend([
+        ("probeA".to_string(), json!(1)),
+        ("probeB".to_string(), json!(2)),
+        ("probeC".to_string(), json!(3)),
+    ]);
+    let added = json!({"_id": "added", "attributes": expanded});
+    writer.upsert(added.clone(), "shader", None::<OperationOptions>)?;
+    drop(writer);
+
+    let reader = open_read_only(&database.path)?;
+    for (id, expected) in [("original", original), ("added", added)] {
+        let record = read_record(&reader, OperationFilter::pointer(format!("@shader:{id}")))?.unwrap();
+        assert_eq!(record["attributes"], expected["attributes"]);
+    }
+    Ok(())
+}
+
+#[test]
 fn read_only_checks_wal_recovery_and_reopens_after_read_write_replay() {
     let database = TempDatabase::new("read_only_recovery");
     let writer = WardrobeEngine::builder()
@@ -7554,11 +7585,14 @@ fn read_only_checks_wal_recovery_and_reopens_after_read_write_replay() {
 #[test]
 fn read_only_storage_lock_excludes_readers_writers_and_server() {
     const CHILD_ROOT: &str = "WARDROBE_ENGINE_READ_ONLY_LOCK_TEST_ROOT";
+    const CHILD_EXPECT_SHARED: &str = "WARDROBE_ENGINE_READ_ONLY_LOCK_TEST_SHARED";
     if let Some(path) = std::env::var_os(CHILD_ROOT) {
-        assert_eq!(
-            open_read_only(Path::new(&path)).err().unwrap().kind(),
-            ErrorKind::WouldBlock
-        );
+        let reader = open_read_only(Path::new(&path));
+        if std::env::var_os(CHILD_EXPECT_SHARED).is_some() {
+            assert_eq!(reader.unwrap().access_mode(), AccessMode::ReadOnly);
+        } else {
+            assert_eq!(reader.err().unwrap().kind(), ErrorKind::WouldBlock);
+        }
         assert_eq!(
             WardrobeEngine::builder()
                 .directory(&path)
@@ -7573,6 +7607,26 @@ fn read_only_storage_lock_excludes_readers_writers_and_server() {
 
     let database = TempDatabase::new("read_only_lock");
     let directory = database.path.to_str().unwrap();
+    let run_child = |shared: bool| {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "read_only_storage_lock_excludes_readers_writers_and_server",
+            ])
+            .env(CHILD_ROOT, &database.path)
+            .env_remove(CHILD_EXPECT_SHARED);
+        if shared {
+            command.env(CHILD_EXPECT_SHARED, "1");
+        }
+        let child = command.output().unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stdout)
+        );
+    };
+
     let writer = WardrobeEngine::open(directory).unwrap();
     assert_eq!(
         open_read_only(&database.path).err().unwrap().kind(),
@@ -7582,21 +7636,22 @@ fn read_only_storage_lock_excludes_readers_writers_and_server() {
         WardrobeEngine::open(directory).err().unwrap().kind(),
         ErrorKind::WouldBlock
     );
+    run_child(false);
     drop(writer);
 
     let config = WardrobeConfig::from_toml_str(&format!(
         "[data]\ndirectory = {directory:?}\naccess_mode = 'read_only'"
     ))
     .unwrap();
-    assert_eq!(
-        config.validate_for_server().unwrap_err().kind(),
-        ErrorKind::InvalidInput
-    );
-    let reader = WardrobeEngine::open_with_config(config).unwrap();
+    config.validate_for_server().unwrap();
+    let before = snapshot_storage(&database.path);
+    let modified = fs::metadata(&database.path).unwrap().modified().unwrap();
+    let reader = WardrobeEngine::open_for_server_with_config(config.clone()).unwrap();
+    let other_reader = open_read_only(&database.path).unwrap();
     assert_eq!(reader.access_mode(), AccessMode::ReadOnly);
-    assert_eq!(
-        open_read_only(&database.path).err().unwrap().kind(),
-        ErrorKind::WouldBlock
+    assert_read_only_rejection(
+        reader.execute_command(upsert_command(json!({"_id": "blocked"}), "book")),
+        "upsert",
     );
     assert_eq!(
         WardrobeEngine::open(directory).err().unwrap().kind(),
@@ -7609,31 +7664,24 @@ fn read_only_storage_lock_excludes_readers_writers_and_server() {
             .kind(),
         ErrorKind::WouldBlock
     );
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "read_only_storage_lock_excludes_readers_writers_and_server",
-        ])
-        .env(CHILD_ROOT, &database.path)
-        .output()
-        .unwrap();
-    assert!(
-        child.status.success(),
-        "{}",
-        String::from_utf8_lossy(&child.stdout)
-    );
+    run_child(true);
     drop(reader);
+    assert_eq!(
+        WardrobeEngine::open(directory).err().unwrap().kind(),
+        ErrorKind::WouldBlock
+    );
+    drop(other_reader);
+    assert_eq!(snapshot_storage(&database.path), before);
+    assert_eq!(fs::metadata(&database.path).unwrap().modified().unwrap(), modified);
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let permissions = fs::metadata(&database.path).unwrap().permissions();
         fs::set_permissions(&database.path, fs::Permissions::from_mode(0o555)).unwrap();
-        let result = open_read_only(&database.path);
+        let reader = open_read_only(&database.path);
         fs::set_permissions(&database.path, permissions).unwrap();
-        if let Err(error) = result {
-            assert_eq!(error.kind(), ErrorKind::PermissionDenied);
-        }
+        assert_eq!(reader.unwrap().access_mode(), AccessMode::ReadOnly);
     }
 
     let server = WardrobeEngine::open_for_server(directory).unwrap();
@@ -7641,12 +7689,15 @@ fn read_only_storage_lock_excludes_readers_writers_and_server() {
         open_read_only(&database.path).err().unwrap().kind(),
         ErrorKind::WouldBlock
     );
+    assert_eq!(
+        WardrobeEngine::open_for_server_with_config(config)
+            .err()
+            .unwrap()
+            .kind(),
+        ErrorKind::WouldBlock
+    );
     drop(server);
-    let writer = WardrobeEngine::builder()
-        .directory(&database.path)
-        .access_mode(AccessMode::ReadWrite)
-        .open()
-        .unwrap();
+    let writer = WardrobeEngine::open(directory).unwrap();
     assert_eq!(writer.access_mode(), AccessMode::ReadWrite);
 }
 
@@ -7697,14 +7748,7 @@ fn client_keeps_local_storage_open_until_close() {
             .unwrap(),
         CommandResult::Status(json!([]))
     );
-    writer.close();
-
-    let reopened = WardrobeClient::open(root).unwrap();
-    assert_eq!(
-        reopened.execute_command(query.clone()).unwrap(),
-        CommandResult::Count(1)
-    );
-    reopened.close();
+    writer.close_checked().unwrap();
 
     let contents = snapshot_storage(&database.path);
     let reader = WardrobeClient::open_with_mode(&uri, AccessMode::ReadOnly).unwrap();
@@ -7717,6 +7761,46 @@ fn client_keeps_local_storage_open_until_close() {
     assert!(WardrobeClient::open(root).is_err());
     reader.close();
     assert_eq!(snapshot_storage(&database.path), contents);
+}
+
+#[test]
+fn checked_close_checkpoints_root_and_routed_transactions() -> io::Result<()> {
+    let database = TempDatabase::new("checked_close_routed");
+    let writer = WardrobeEngine::builder()
+        .directory(&database.path)
+        .max_cached_drawers(1)
+        .wal_checkpoint_thresholds(u64::MAX, u64::MAX)
+        .open()?;
+    writer.create(CreateRequest::database("catalog"))?;
+    writer.create(CreateRequest::schema("catalog", "public"))?;
+    for drawer in ["books", "titles"] {
+        writer.upsert(json!({"_id": "one"}), drawer, None::<OperationOptions>)?;
+        writer.execute_in_scope(
+            StorageScope::schema("catalog", "public"),
+            upsert_command(json!({"_id": "two", "attributes": {"title": "Wardrobe"}}), drawer),
+        )?;
+    }
+    for path in [&database.path, &database.path.join("catalog/public")] {
+        assert!(fs::metadata(path.join(WAL_FILE_NAME))?.len() > 0);
+    }
+
+    writer.close_checked()?;
+
+    let reader = open_read_only(&database.path)?;
+    for path in [&database.path, &database.path.join("catalog/public")] {
+        assert_eq!(fs::metadata(path.join(WAL_FILE_NAME))?.len(), 0);
+    }
+    for drawer in ["books", "titles"] {
+        assert_eq!(reader.count(drawer, None::<OperationOptions>)?, 1);
+        assert_eq!(
+            reader.execute_in_scope(
+                StorageScope::schema("catalog", "public"),
+                count_command(drawer),
+            )?,
+            CommandResult::Count(1)
+        );
+    }
+    Ok(())
 }
 
 #[test]

@@ -83,9 +83,11 @@ A rejected command returns a `std::io::Error` carrying `AccessModeError`. Use `e
 
 Read-only open requires an existing catalog and consistent data and index files. Nonempty drawers also require current-format metadata. Missing required files report `NotFound`. Inconsistent storage or unsupported formats report storage validation errors. A WAL with committed operations beyond its checkpoint returns a typed `RecoveryRequiredError`. Open and close the root with a `ReadWrite` engine to replay and checkpoint it. For WALs below the root, open the affected route with the write engine before closing it. Complete logical WAL records alone do not require replay. Malformed or incomplete WAL state can require separate storage inspection.
 
-Both modes acquire the existing exclusive root lock. A second engine, including another reader, receives `WouldBlock` while the first has the root open. The root directory must allow creation and removal of the transient `.wardrobe-storage.lock` marker. Database files can be read-only at the filesystem level. Dropping a read-only engine releases its files, caches, and lock without database writeback. Filesystem-managed access times can change, and the transient lock can change the root directory's modification time.
+Local clients and servers share an operating-system lock on the storage root. Multiple `ReadOnly` handles can hold it across threads and processes. `ReadWrite` takes an exclusive lock. Conflicting opens fail with `WouldBlock`. Read-only open and close leave database files unchanged and work on read-only storage.
 
-Access mode enforcement is available on the local engine and through the client lifecycle. Operating-system permissions and existing scope restrictions still apply. Remote `ReadOnly` opens are rejected. Remote authorization stays with the server.
+On Unix, Wardrobe locks the root directory. On Windows, open the database once with the updated writable engine to install the permanent `.wardrobe-shared.lock` file, and include that file when packaging the database. Upgrade all processes using a root together so they use the same lock protocol.
+
+Access mode enforcement is available on the local engine and through the client lifecycle. Operating-system permissions and existing scope restrictions still apply. Network clients use the default client mode. The server enforces its configured storage access mode and the existing authorization rules.
 
 New `Command` and `StatusRequest` variants need an explicit classification. Review all execution paths for persistent side effects before assigning `ReadOnly`. Unknown serialized command variants fail deserialization.
 
@@ -109,7 +111,7 @@ fn inventory(client: &WardrobeClient) -> std::io::Result<()> {
 fn main() -> std::io::Result<()> {
     let writer = WardrobeClient::open("./wardrobe")?;
     inventory(&writer)?;
-    writer.close();
+    writer.close_checked()?;
 
     let reader = WardrobeClient::open_with_mode("file://./wardrobe", AccessMode::ReadOnly)?;
     inventory(&reader)?;
@@ -127,7 +129,9 @@ fn main() -> std::io::Result<()> {
 
 Use `WardrobeClient::open("wardrobe+unix:///tmp/wardrobe.sock")` for a Unix socket or `WardrobeClient::open("wardrobe://127.0.0.1:24842")` for explicitly unsecured loopback TCP. With a certificate profile, certificate paths are relative to the profile file and the profile's server name is used for verification. The server remains responsible for authenticating and authorizing each connection.
 
-`ReadWrite` is the default. A local `ReadOnly` client requires an initialized root. If the engine reports pending WAL recovery, open and close a local `ReadWrite` client to recover the root before opening it in `ReadOnly`. Rust's consuming `close` releases the same resources as dropping the client. Python supports context managers, and JavaScript and TypeScript provide an asynchronous `close`. [Binding examples](bindings/README.md)
+`ReadWrite` is the default. Use `WardrobeClient::close_checked` or `WardrobeEngine::close_checked` to finalize a writable local database before reopening it read-only or packaging it. Checked close consumes the handle, syncs drawer files and metadata, and checkpoints committed WAL entries for the root and routes opened by the writer before releasing its lock. A returned error means finalization failed, and the handle has closed. For native clients, `wardrobe_cabi_close_checked` provides the same checked close.
+
+Rust's `close` and dropping the client release resources. For an existing database that reports pending recovery, open the affected routes with a writable engine to replay their WALs. Python supports context managers, and JavaScript and TypeScript provide an asynchronous `close`. [Binding examples](bindings/README.md)
 
 ## Shared Operation Shape
 

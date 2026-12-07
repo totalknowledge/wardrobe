@@ -310,7 +310,6 @@ impl WardrobeConfig {
 
     pub fn validate_for_server(&self) -> Result<()> {
         self.validate()?;
-        self.validate_server_access_mode()?;
         if !self.network.tcp_enabled && !self.network.unix_socket_enabled {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -331,16 +330,6 @@ impl WardrobeConfig {
             return Err(Error::new(
                 ErrorKind::PermissionDenied,
                 "disabled authentication may bind TCP only to localhost; set security.unsafe_allow_remote_disabled = true to override",
-            ));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn validate_server_access_mode(&self) -> Result<()> {
-        if self.data.access_mode == AccessMode::ReadOnly {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "ReadOnly access is configured through the embedded engine entry points",
             ));
         }
         Ok(())

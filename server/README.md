@@ -65,6 +65,8 @@ CLI flags override values from the config file:
 cargo run -p wardrobe-server -- ./wardrobe.server.toml --data-dir ./override --tcp-bind 127.0.0.1:24843
 ```
 
+Set `access_mode = "read_only"` under `[data]` to serve an initialized, checkpointed storage root. The daemon can share the root with other read-only servers and local clients. A read-write daemon or client needs exclusive access. Configure writable operational paths such as a Unix socket or file logs outside the read-only storage root.
+
 Minimal config:
 
 ```toml
