@@ -1,5 +1,6 @@
 #![deny(unsafe_code)]
 
+use serde_json::Value;
 use std::io::{Error, ErrorKind, Result};
 use std::path::Path;
 
@@ -56,12 +57,25 @@ pub use wrdb_lib::wal::{
 };
 
 pub struct WardrobeClient {
+    target: ConnectionTarget,
     backend: ClientBackend,
 }
 
 enum ClientBackend {
     Local(Box<WardrobeEngine>),
     Remote(Box<wardrobe_client::WardrobeClient>),
+}
+
+macro_rules! expect_client_result {
+    ($result:expr, $variant:ident) => {
+        match $result? {
+            CommandResult::$variant(value) => Ok(value),
+            _ => Err(Error::new(
+                ErrorKind::InvalidData,
+                concat!("Wardrobe returned an unexpected result for ", stringify!($variant)),
+            )),
+        }
+    };
 }
 
 impl WardrobeClient {
@@ -86,7 +100,8 @@ impl WardrobeClient {
         access_mode: AccessMode,
         tls: Option<ClientTlsConfig>,
     ) -> Result<Self> {
-        let backend = match ConnectionTarget::parse(target.as_ref())? {
+        let target = ConnectionTarget::parse(target.as_ref())?;
+        let backend = match &target {
             ConnectionTarget::EmbeddedPath(path) => {
                 if tls.is_some() {
                     return Err(Error::new(
@@ -110,19 +125,19 @@ impl WardrobeClient {
                             tls.client_key,
                         );
                         wardrobe_client::WardrobeClient::open_target(
-                            target,
+                            target.clone(),
                             access_mode,
                             Some((&config, &tls.server_name)),
                         )?
                     }
                     None => {
-                        wardrobe_client::WardrobeClient::open_target(target, access_mode, None)?
+                        wardrobe_client::WardrobeClient::open_target(target.clone(), access_mode, None)?
                     }
                 };
                 ClientBackend::Remote(Box::new(remote))
             }
         };
-        Ok(Self { backend })
+        Ok(Self { target, backend })
     }
 
     pub fn access_mode(&self) -> AccessMode {
@@ -130,6 +145,145 @@ impl WardrobeClient {
             ClientBackend::Local(engine) => engine.access_mode(),
             ClientBackend::Remote(client) => client.access_mode(),
         }
+    }
+
+    pub fn connection_target(&self) -> &ConnectionTarget {
+        &self.target
+    }
+
+    pub fn driver_kind(&self) -> DriverKind {
+        self.target.driver_kind()
+    }
+
+    pub fn requires_embedded_engine(&self) -> bool {
+        self.target.requires_embedded_engine()
+    }
+
+    pub fn uses_socket_transport(&self) -> bool {
+        self.target.uses_socket_transport()
+    }
+
+    pub fn upsert<P, F, O>(&self, payload: P, filter: F, options: O) -> Result<UpsertResult>
+    where
+        P: Into<DocumentValue>,
+        F: Into<OperationFilter>,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Upsert {
+                payload: payload.into(),
+                filter: filter.into(),
+                options: options.into(),
+            }),
+            Upsert
+        )
+    }
+
+    pub fn read<F, O>(&self, filter: F, options: O) -> Result<ReadResult>
+    where
+        F: Into<OperationFilter>,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Read {
+                filter: filter.into(),
+                options: options.into(),
+            }),
+            Read
+        )
+    }
+
+    pub fn count<F, O>(&self, filter: F, options: O) -> Result<usize>
+    where
+        F: Into<OperationFilter>,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Count {
+                filter: filter.into(),
+                options: options.into(),
+            }),
+            Count
+        )
+    }
+
+    pub fn delete<F, O>(&self, filter: F, options: O) -> Result<DeleteResult>
+    where
+        F: Into<OperationFilter>,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Delete {
+                filter: filter.into(),
+                options: options.into(),
+            }),
+            Delete
+        )
+    }
+
+    pub fn inspect<F, O>(&self, filter: F, options: O) -> Result<InspectResult>
+    where
+        F: Into<OperationFilter>,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Inspect {
+                filter: filter.into(),
+                options: options.into(),
+            }),
+            Inspect
+        )
+    }
+
+    pub fn compact(&self, request: impl Into<CompactRequest>) -> Result<VacuumReport> {
+        expect_client_result!(self.execute_command(Command::Compact(request.into())), Compact)
+    }
+
+    pub fn create(&self, request: impl Into<CreateRequest>) -> Result<CreateResult> {
+        expect_client_result!(self.execute_command(Command::Create(request.into())), Create)
+    }
+
+    pub fn alter(&self, request: impl Into<AlterRequest>) -> Result<Value> {
+        expect_client_result!(self.execute_command(Command::Alter(request.into())), Alter)
+    }
+
+    pub fn drop(&self, request: impl Into<DropRequest>) -> Result<Value> {
+        expect_client_result!(self.execute_command(Command::Drop(request.into())), Drop)
+    }
+
+    pub fn backup(&self, source_path: &str) -> Result<BackupArchive> {
+        expect_client_result!(
+            self.execute_command(Command::Backup {
+                source_path: source_path.into(),
+            }),
+            Backup
+        )
+    }
+
+    pub fn restore(&self, destination_path: &str, archive: BackupArchive) -> Result<RestoreReport> {
+        expect_client_result!(
+            self.execute_command(Command::Restore {
+                destination_path: destination_path.into(),
+                archive,
+            }),
+            Restore
+        )
+    }
+
+    pub fn grant(&self, request: PermissionRequest) -> Result<Value> {
+        expect_client_result!(self.execute_command(Command::Grant(request)), Grant)
+    }
+
+    pub fn revoke(&self, request: PermissionRequest) -> Result<Value> {
+        expect_client_result!(self.execute_command(Command::Revoke(request)), Revoke)
+    }
+
+    pub fn status<S: StatusRequestOutput>(&self, request: S) -> Result<S::Output> {
+        let payload = expect_client_result!(
+            self.execute_command(Command::Status(request.into_status_request())),
+            Status
+        )?;
+        S::decode_status_payload(payload)
     }
 
     pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
@@ -170,4 +324,11 @@ impl WardrobeClient {
     }
 
     pub fn close(self) {}
+
+    pub fn close_checked(self) -> Result<()> {
+        match self.backend {
+            ClientBackend::Local(engine) => engine.close_checked(),
+            ClientBackend::Remote(_) => Ok(()),
+        }
+    }
 }

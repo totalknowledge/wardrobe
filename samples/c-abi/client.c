@@ -68,13 +68,10 @@ int main(int argc, char **argv)
     }
 
     int ok = mode == WARDROBE_READ_WRITE ? write_database(client) : read_database(client);
-    wardrobe_cabi_close(client);
-    if (ok && mode == WARDROBE_READ_WRITE) {
-        WardrobeCStatus status = wardrobe_cabi_status_databases(argv[2]);
-        ok = status.ok == 1 && status.database_count == 1;
-        if (!ok) {
-            fputs("Wardrobe status failed after reopening the database\n", stderr);
-        }
+    if (!wardrobe_cabi_close_checked(client, &error)) {
+        fprintf(stderr, "Wardrobe close failed: %s\n", error ? error : "no details");
+        wardrobe_cabi_free_string(error);
+        return 1;
     }
     return ok ? 0 : 1;
 }

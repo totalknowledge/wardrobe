@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use wardrobe_embedded::{
-    AlterRequest, Command, CommandResult, CompactRequest, CreateRequest, CreateResult,
+    AccessMode, AlterRequest, Command, CommandResult, CompactRequest, CreateRequest, CreateResult,
     DurabilityPolicy, InspectResult, OperationFilter, OperationOptions, PermissionRequest,
     ProtocolFrame, ProtocolOpcode, ReadResult, StatusRequest, StorageCoordinate, WardrobeClient,
     WardrobeEngine,
@@ -45,7 +45,7 @@ fn read_result(stream: &mut TcpStream) -> CommandResult {
     serde_json::from_slice(&response.payload).expect("result should deserialize")
 }
 
-fn read_records(client: &WardrobeClient, filter: OperationFilter) -> Vec<serde_json::Value> {
+fn read_records(client: &WardrobeClient, filter: OperationFilter) -> Vec<wardrobe_embedded::DocumentValue> {
     match client
         .read(filter, None::<OperationOptions>)
         .expect("read should route")
@@ -56,7 +56,7 @@ fn read_records(client: &WardrobeClient, filter: OperationFilter) -> Vec<serde_j
     }
 }
 
-fn engine_read_records(engine: &WardrobeEngine, filter: OperationFilter) -> Vec<serde_json::Value> {
+fn engine_read_records(engine: &WardrobeEngine, filter: OperationFilter) -> Vec<wardrobe_embedded::DocumentValue> {
     match engine
         .read(filter, None::<OperationOptions>)
         .expect("read should succeed")
@@ -111,6 +111,41 @@ fn daemon_check_initializes_storage_directory_and_exits() {
     assert!(stdout.contains("Wardrobe daemon check completed"));
 
     let _ = std::fs::remove_dir_all(storage_directory);
+}
+
+#[test]
+fn daemon_check_shares_read_only_storage_with_local_client() {
+    let storage_directory = temp_storage_directory("check_shared_read_only");
+    let directory = storage_directory.to_str().unwrap();
+    WardrobeEngine::open(directory).unwrap().close_checked().unwrap();
+    let config = storage_directory.with_extension("toml");
+    std::fs::write(
+        &config,
+        format!("[data]\ndirectory = {directory:?}\naccess_mode = 'read_only'"),
+    )
+    .unwrap();
+
+    let reader = WardrobeClient::open_with_mode(directory, AccessMode::ReadOnly).unwrap();
+    let shared = ProcessCommand::new(env!("CARGO_BIN_EXE_wardrobe-server"))
+        .arg("--config")
+        .arg(&config)
+        .arg("--check")
+        .output()
+        .unwrap();
+    assert!(shared.status.success(), "{:?}", shared);
+
+    let writer = ProcessCommand::new(env!("CARGO_BIN_EXE_wardrobe-server"))
+        .arg("--data-dir")
+        .arg(&storage_directory)
+        .arg("--check")
+        .output()
+        .unwrap();
+    assert!(!writer.status.success());
+    assert!(String::from_utf8_lossy(&writer.stderr).contains("storage root is locked"));
+    drop(reader);
+
+    std::fs::remove_file(config).unwrap();
+    std::fs::remove_dir_all(storage_directory).unwrap();
 }
 
 #[test]
@@ -290,7 +325,7 @@ fn tcp_connection_pool_limit_does_not_terminate_listener() {
     write_command(
         &mut first,
         &Command::Upsert {
-            payload: json!({ "_id": "first", "element": "Fire" }),
+            payload: json!({ "_id": "first", "element": "Fire" }).into(),
             filter: OperationFilter::drawer("gem"),
             options: OperationOptions::default(),
         },
@@ -304,7 +339,7 @@ fn tcp_connection_pool_limit_does_not_terminate_listener() {
     write_command(
         &mut second,
         &Command::Upsert {
-            payload: json!({ "_id": "second", "element": "Water" }),
+            payload: json!({ "_id": "second", "element": "Water" }).into(),
             filter: OperationFilter::drawer("gem"),
             options: OperationOptions::default(),
         },
@@ -405,7 +440,7 @@ fn tcp_daemon_routes_scoped_commands_and_maintenance_frames() {
             payload: json!({
                 "_id": "scoped_fire",
                 "element": "Fire"
-            }),
+            }).into(),
             filter: OperationFilter::drawer("gem"),
             options: OperationOptions::default(),
         }),
@@ -639,6 +674,7 @@ fn handle_protocol_stream_tolerates_unexpected_eof_and_returns_ok() {
 fn run_returns_error_when_no_listeners_enabled() {
     let cfg = ServerConfig {
         data_dir: "./wardrobe".to_string(),
+        access_mode: AccessMode::ReadWrite,
         check_only: false,
         tcp_bind: None,
         unix_socket: None,
@@ -711,6 +747,7 @@ fn run_execution_with_check_only_flag() {
     let storage_directory = temp_storage_directory("run_check_only");
     let cfg = ServerConfig {
         data_dir: storage_directory.to_string_lossy().to_string(),
+        access_mode: AccessMode::ReadWrite,
         check_only: true,
         tcp_bind: None,
         unix_socket: None,
@@ -732,6 +769,7 @@ fn run_execution_with_check_only_flag() {
 fn run_execution_unsupported_unix_platform_guard() {
     let cfg = ServerConfig {
         data_dir: "./wardrobe".to_string(),
+        access_mode: AccessMode::ReadWrite,
         check_only: false,
         tcp_bind: None,
         unix_socket: Some(std::path::PathBuf::from("unsupported.sock")),

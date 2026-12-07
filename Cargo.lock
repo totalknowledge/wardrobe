@@ -6576,7 +6576,7 @@ dependencies = [
  "rustls-pemfile 2.2.0",
  "serde_json",
  "tokio",
- "wardrobe-embedded 0.26.725 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wardrobe-embedded 0.26.725",
  "wardrobe-server",
 ]
 
@@ -6595,7 +6595,7 @@ dependencies = [
  "atty",
  "serde",
  "serde_json",
- "wardrobe-embedded 0.26.725 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wardrobe-embedded 0.26.725",
 ]
 
 [[package]]
@@ -6683,7 +6683,7 @@ dependencies = [
  "rustls 0.23.41",
  "rustls-pemfile 2.2.0",
  "serde_json",
- "wardrobe-embedded 0.26.725 (registry+https://github.com/rust-lang/crates.io-index)",
+ "wardrobe-embedded 0.26.725",
 ]
 
 [[package]]

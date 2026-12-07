@@ -61,7 +61,7 @@ fn assert_manage_user_command(args: &[&str], action: &str, payload: serde_json::
     let expected_action = action.to_string();
     let target = spawn_protocol_server(move |mut stream| {
         let request =
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+            wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
                 .expect("read");
         let command: Command = serde_json::from_slice(&request.payload).expect("command");
         let expected_command = match expected_action.as_str() {
@@ -112,8 +112,8 @@ fn assert_manage_user_command(args: &[&str], action: &str, payload: serde_json::
             other => panic!("unsupported manage-user result fixture {other}"),
         };
         let payload = serde_json::to_vec(&result).expect("ser");
-        wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+        wardrobe_embedded::ProtocolFrame::new(
+            wardrobe_embedded::ProtocolOpcode::Result,
             payload,
         )
         .write_to_stream(&mut stream)
@@ -296,7 +296,10 @@ fn test_normalize_record_ids_link_stripping() {
         json!({ "_id": "@gem:lnk_ruby", "val": 1 }),
         json!({ "_id": "@weapon:steel_blade", "val": 2 }),
         json!({ "no_id": true }),
-    ];
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect::<Vec<_>>();
     pub_normalize_record_ids(&mut records);
     assert_eq!(records[0]["_id"], "ruby");
     assert_eq!(records[1]["_id"], "steel_blade");
@@ -377,7 +380,7 @@ fn test_embedded_inspect_and_records_execution() {
 #[test]
 fn test_network_show_commands_via_library() {
     let target = spawn_protocol_server(|mut stream| {
-        let _req = wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+        let _req = wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
             .expect("read");
         let payload = serde_json::to_vec(&CommandResult::Status(json!([StorageInventory {
             name: "net_db".to_string(),
@@ -386,8 +389,8 @@ fn test_network_show_commands_via_library() {
             register_file_count: 1,
         },])))
         .expect("ser");
-        wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+        wardrobe_embedded::ProtocolFrame::new(
+            wardrobe_embedded::ProtocolOpcode::Result,
             payload,
         )
         .write_to_stream(&mut stream)
@@ -1198,11 +1201,11 @@ fn test_removed_data_command_aliases_are_rejected() {
 #[test]
 fn test_network_metadata_commands_routing() {
     let target = spawn_protocol_server(|mut stream| {
-        let _req = wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+        let _req = wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
             .expect("read");
         let payload = serde_json::to_vec(&CommandResult::Status(json!(["public"]))).expect("ser");
-        wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+        wardrobe_embedded::ProtocolFrame::new(
+            wardrobe_embedded::ProtocolOpcode::Result,
             payload,
         )
         .write_to_stream(&mut stream)
@@ -1219,7 +1222,7 @@ fn test_network_metadata_commands_routing() {
     assert!(run_command(&client, &schema_args, true).is_ok());
 
     let target_drawers = spawn_protocol_server(|mut stream| {
-        let _req = wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+        let _req = wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
             .expect("read");
         let payload = serde_json::to_vec(&CommandResult::Status(json!([StorageInventory {
             name: "weapon".to_string(),
@@ -1228,8 +1231,8 @@ fn test_network_metadata_commands_routing() {
             register_file_count: 2,
         },])))
         .expect("ser");
-        wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+        wardrobe_embedded::ProtocolFrame::new(
+            wardrobe_embedded::ProtocolOpcode::Result,
             payload,
         )
         .write_to_stream(&mut stream)
@@ -1249,7 +1252,7 @@ fn test_network_metadata_commands_routing() {
 fn test_network_administrative_commands_routing() {
     let target = spawn_protocol_server(|mut stream| {
         let request =
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+            wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
                 .expect("read");
         let command: Command = serde_json::from_slice(&request.payload).expect("command");
         assert_eq!(
@@ -1265,8 +1268,8 @@ fn test_network_administrative_commands_routing() {
             },
         )))
         .expect("ser");
-        wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+        wardrobe_embedded::ProtocolFrame::new(
+            wardrobe_embedded::ProtocolOpcode::Result,
             payload,
         )
         .write_to_stream(&mut stream)
@@ -1283,7 +1286,7 @@ fn test_network_administrative_commands_routing() {
 
     let target_manage = spawn_protocol_server(|mut stream| {
         let request =
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+            wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
                 .expect("read");
         let command: Command = serde_json::from_slice(&request.payload).expect("command");
         assert_eq!(
@@ -1297,8 +1300,8 @@ fn test_network_administrative_commands_routing() {
         );
         let payload = serde_json::to_vec(&CommandResult::Grant(serde_json::json!({"ok": true})))
             .expect("ser");
-        wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+        wardrobe_embedded::ProtocolFrame::new(
+            wardrobe_embedded::ProtocolOpcode::Result,
             payload,
         )
         .write_to_stream(&mut stream)
@@ -1501,7 +1504,7 @@ fn test_documented_user_admin_validation_errors() {
 fn test_network_diagnostic_and_recovery_commands_routing() {
     let target_drawers = spawn_protocol_server(|mut stream| {
         let request =
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+            wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
                 .expect("read");
         let command: Command = serde_json::from_slice(&request.payload).expect("command");
         assert_eq!(
@@ -1510,8 +1513,8 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
         );
         let payload =
             serde_json::to_vec(&CommandResult::Status(json!(["armory/public/gem"]))).expect("ser");
-        wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+        wardrobe_embedded::ProtocolFrame::new(
+            wardrobe_embedded::ProtocolOpcode::Result,
             payload,
         )
         .write_to_stream(&mut stream)
@@ -1529,7 +1532,7 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
 
     let target_diagnose = spawn_protocol_server(|mut stream| {
         let request =
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+            wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
                 .expect("read");
         let command: Command = serde_json::from_slice(&request.payload).expect("command");
         assert_eq!(
@@ -1552,8 +1555,8 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
             }
         )))
         .expect("ser");
-        wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+        wardrobe_embedded::ProtocolFrame::new(
+            wardrobe_embedded::ProtocolOpcode::Result,
             payload,
         )
         .write_to_stream(&mut stream)
@@ -1571,7 +1574,7 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
 
     let target_inspect = spawn_protocol_server(|mut stream| {
         let request =
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+            wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
                 .expect("read");
         let command: Command = serde_json::from_slice(&request.payload).expect("command");
         assert_eq!(
@@ -1594,8 +1597,8 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
             },
         )))
         .expect("ser");
-        wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+        wardrobe_embedded::ProtocolFrame::new(
+            wardrobe_embedded::ProtocolOpcode::Result,
             payload,
         )
         .write_to_stream(&mut stream)
@@ -1613,7 +1616,7 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
 
     let target_check = spawn_protocol_server(|mut stream| {
         let request =
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+            wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
                 .expect("read");
         let command: Command = serde_json::from_slice(&request.payload).expect("command");
         assert_eq!(
@@ -1632,8 +1635,8 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
                 }],
             })))
             .expect("ser");
-        wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+        wardrobe_embedded::ProtocolFrame::new(
+            wardrobe_embedded::ProtocolOpcode::Result,
             payload,
         )
         .write_to_stream(&mut stream)
@@ -1667,7 +1670,7 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
         let archive = archive.clone();
         spawn_protocol_server(move |mut stream| {
             let request =
-                wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+                wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
                     .expect("read");
             let command: Command = serde_json::from_slice(&request.payload).expect("command");
             assert_eq!(
@@ -1677,8 +1680,8 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
                 }
             );
             let payload = serde_json::to_vec(&CommandResult::Backup(archive.clone())).expect("ser");
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-                wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+            wardrobe_embedded::ProtocolFrame::new(
+                wardrobe_embedded::ProtocolOpcode::Result,
                 payload,
             )
             .write_to_stream(&mut stream)
@@ -1704,7 +1707,7 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
         let archive = archive.clone();
         spawn_protocol_server(move |mut stream| {
             let request =
-                wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::read_from_stream(&mut stream)
+                wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
                     .expect("read");
             let command: Command = serde_json::from_slice(&request.payload).expect("command");
             assert_eq!(
@@ -1722,8 +1725,8 @@ fn test_network_diagnostic_and_recovery_commands_routing() {
                     byte_count: 1,
                 }))
                 .expect("ser");
-            wardrobe_embedded::wrdb_lib::protocol::ProtocolFrame::new(
-                wardrobe_embedded::wrdb_lib::protocol::ProtocolOpcode::Result,
+            wardrobe_embedded::ProtocolFrame::new(
+                wardrobe_embedded::ProtocolOpcode::Result,
                 payload,
             )
             .write_to_stream(&mut stream)

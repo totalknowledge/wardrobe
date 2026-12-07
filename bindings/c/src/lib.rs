@@ -254,6 +254,33 @@ pub unsafe extern "C" fn wardrobe_cabi_close(handle: *mut WardrobeCClient) {
     }));
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_cabi_close_checked(
+    handle: *mut WardrobeCClient,
+    out_error: *mut *mut c_char,
+) -> c_int {
+    if !out_error.is_null() {
+        unsafe { out_error.write(ptr::null_mut()) };
+    }
+    if handle.is_null() {
+        return 1;
+    }
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let WardrobeCClient { client } = *unsafe { Box::from_raw(handle) };
+        client.close_checked()
+    }));
+    let error = match result {
+        Ok(Ok(())) => return 1,
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => String::from("Wardrobe client panicked"),
+    };
+    if !out_error.is_null() {
+        unsafe { out_error.write(error_json(error)) };
+    }
+    0
+}
+
 /// # Safety
 /// A non-null pointer must reference a readable NUL-terminated string.
 #[unsafe(no_mangle)]
@@ -371,6 +398,44 @@ mod tests {
             assert!(!reader.is_null());
             assert!(error.is_null());
             wardrobe_cabi_close(reader);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn checked_close_finalizes_native_client_and_reports_invalid_wal() {
+        let root = temporary_storage_path("checked_close");
+        let target = CString::new(root.to_str().unwrap()).unwrap();
+        let mut error = ptr::null_mut();
+        unsafe {
+            let writer = wardrobe_cabi_open(target.as_ptr(), 0, ptr::null(), &mut error);
+            assert!(!writer.is_null());
+            let command = c"{\"upsert\":{\"payload\":{\"_id\":\"one\"},\"filter\":{\"Drawer\":\"book\"},\"options\":{}}}";
+            let response = wardrobe_cabi_execute(writer, command.as_ptr());
+            let json: serde_json::Value =
+                serde_json::from_slice(CStr::from_ptr(response).to_bytes()).unwrap();
+            assert!(json.get("upsert").is_some(), "{json}");
+            wardrobe_cabi_free_string(response);
+            assert_eq!(wardrobe_cabi_close_checked(writer, &mut error), 1);
+            assert!(error.is_null());
+
+            let reader = wardrobe_cabi_open(target.as_ptr(), 1, ptr::null(), &mut error);
+            assert!(!reader.is_null());
+            assert_eq!(wardrobe_cabi_close_checked(reader, &mut error), 1);
+            assert!(error.is_null());
+
+            let writer = wardrobe_cabi_open(target.as_ptr(), 0, ptr::null(), &mut error);
+            assert!(!writer.is_null());
+            let wal = root.join(wardrobe_embedded::WAL_FILE_NAME);
+            std::fs::write(&wal, b"WD").unwrap();
+            assert_eq!(wardrobe_cabi_close_checked(writer, &mut error), 0);
+            assert!(!error.is_null());
+            wardrobe_cabi_free_string(error);
+            assert_eq!(std::fs::read(wal).unwrap(), b"WD");
+            let reader = wardrobe_cabi_open(target.as_ptr(), 1, ptr::null(), &mut error);
+            assert!(reader.is_null());
+            assert!(!CStr::from_ptr(error).to_string_lossy().contains("locked"));
+            wardrobe_cabi_free_string(error);
         }
         std::fs::remove_dir_all(root).unwrap();
     }

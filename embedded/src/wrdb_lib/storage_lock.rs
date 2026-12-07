@@ -1,71 +1,102 @@
-use std::fs::{self, File, OpenOptions};
-use std::io::{Error, ErrorKind, Result, Write};
-use std::path::{Path, PathBuf};
+use crate::AccessMode;
+#[cfg(any(not(unix), all(test, target_os = "linux")))]
+use std::fs::OpenOptions;
+use std::fs::{self, File, TryLockError};
+#[cfg(all(test, target_os = "linux"))]
+use std::io::Write;
+use std::io::{Error, ErrorKind, Result};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::time::{Duration, SystemTime};
 
-pub(crate) const STORAGE_ROOT_LOCK_FILE_NAME: &str = ".wardrobe-storage.lock";
+const STORAGE_ROOT_LOCK_FILE_NAME: &str = ".wardrobe-storage.lock";
+#[cfg(not(unix))]
+const SHARED_STORAGE_ROOT_LOCK_FILE_NAME: &str = ".wardrobe-shared.lock";
 const SERVER_OWNER: &str = "wardrobe-server";
 const LOCAL_ADMIN_OWNER: &str = "wardrobe-local-admin";
 const EMBEDDED_OWNER: &str = "wardrobe-embedded";
 
 #[derive(Debug)]
 pub(crate) struct StorageRootLockGuard {
-    path: PathBuf,
-    _file: File,
+    file: File,
 }
 
 impl Drop for StorageRootLockGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        let _ = self.file.unlock();
     }
 }
 
-pub(crate) fn acquire_server_lock(root_directory: &Path) -> Result<StorageRootLockGuard> {
-    acquire_lock(root_directory, SERVER_OWNER)
+pub(crate) fn acquire_server_lock(
+    root_directory: &Path,
+    access_mode: AccessMode,
+) -> Result<StorageRootLockGuard> {
+    acquire_lock(root_directory, SERVER_OWNER, access_mode)
 }
 
 #[cfg(test)]
 pub(crate) fn acquire_local_admin_lock(root_directory: &Path) -> Result<StorageRootLockGuard> {
-    acquire_lock(root_directory, LOCAL_ADMIN_OWNER)
+    acquire_lock(root_directory, LOCAL_ADMIN_OWNER, AccessMode::ReadWrite)
 }
 
-pub(crate) fn acquire_embedded_lock(root_directory: &Path) -> Result<StorageRootLockGuard> {
-    acquire_lock(root_directory, EMBEDDED_OWNER)
+pub(crate) fn acquire_embedded_lock(
+    root_directory: &Path,
+    access_mode: AccessMode,
+) -> Result<StorageRootLockGuard> {
+    acquire_lock(root_directory, EMBEDDED_OWNER, access_mode)
 }
 
-fn acquire_lock(root_directory: &Path, owner: &str) -> Result<StorageRootLockGuard> {
-    if owner != EMBEDDED_OWNER {
+fn acquire_lock(
+    root_directory: &Path,
+    owner: &str,
+    access_mode: AccessMode,
+) -> Result<StorageRootLockGuard> {
+    if access_mode == AccessMode::ReadWrite {
         fs::create_dir_all(root_directory)?;
     }
-    let path = root_directory.join(STORAGE_ROOT_LOCK_FILE_NAME);
-
-    loop {
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                if let Err(error) = write_lock_owner(&mut file, owner) {
-                    let _ = fs::remove_file(&path);
-                    return Err(error);
-                }
-                return Ok(StorageRootLockGuard { path, _file: file });
-            }
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                if owner != EMBEDDED_OWNER && should_reclaim_existing_lock(&path, owner)? {
-                    match fs::remove_file(&path) {
-                        Ok(()) => continue,
-                        Err(remove_error) if remove_error.kind() == ErrorKind::NotFound => {
-                            continue;
-                        }
-                        Err(remove_error) => return Err(remove_error),
-                    }
-                }
-                return Err(storage_locked_error(&path, owner));
-            }
-            Err(error) => return Err(error),
-        }
+    if !fs::metadata(root_directory)?.is_dir() {
+        return Err(Error::new(
+            ErrorKind::NotADirectory,
+            "Wardrobe storage root is not a directory",
+        ));
     }
+
+    #[cfg(unix)]
+    let file = File::open(root_directory)?;
+    #[cfg(not(unix))]
+    let file = {
+        let path = root_directory.join(SHARED_STORAGE_ROOT_LOCK_FILE_NAME);
+        match access_mode {
+            AccessMode::ReadOnly => File::open(path)?,
+            AccessMode::ReadWrite => OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)?,
+        }
+    };
+
+    let result = match access_mode {
+        AccessMode::ReadOnly => file.try_lock_shared(),
+        AccessMode::ReadWrite => file.try_lock(),
+    };
+    match result {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(storage_locked_error(root_directory, owner)),
+        Err(TryLockError::Error(error)) => return Err(error),
+    }
+
+    let legacy_path = root_directory.join(STORAGE_ROOT_LOCK_FILE_NAME);
+    if legacy_path.try_exists()? && !should_reclaim_existing_lock(&legacy_path, owner)? {
+        return Err(storage_locked_error(&legacy_path, owner));
+    }
+    Ok(StorageRootLockGuard { file })
 }
 
+#[cfg(all(test, target_os = "linux"))]
 fn write_lock_owner(file: &mut File, owner: &str) -> Result<()> {
     writeln!(file, "{owner}")?;
     writeln!(file, "pid={}", std::process::id())?;
@@ -212,7 +243,7 @@ fn process_start_time_ticks(pid: u32) -> Option<u64> {
 fn storage_locked_error(path: &Path, requester: &str) -> Error {
     let message = if requester == SERVER_OWNER {
         format!(
-            "Wardrobe storage root is locked at {}; another Wardrobe process appears to own this storage root. Stop the existing process or remove the stale lock file after verifying no daemon is running",
+            "Wardrobe storage root is locked at {}; another Wardrobe process appears to own this storage root",
             path.display()
         )
     } else if requester == LOCAL_ADMIN_OWNER {
@@ -242,7 +273,8 @@ mod tests {
     #[test]
     fn storage_root_lock_blocks_competing_local_admin_access() {
         let root = temp_root("contention");
-        let server_lock = acquire_server_lock(&root).expect("server should lock storage root");
+        let server_lock = acquire_server_lock(&root, AccessMode::ReadWrite)
+            .expect("server should lock storage root");
 
         let blocked =
             acquire_local_admin_lock(&root).expect_err("local admin should be blocked by server");
@@ -270,8 +302,8 @@ mod tests {
         )
         .expect("stale marker should write");
 
-        let _server_lock =
-            acquire_server_lock(&root).expect("server should reclaim stale unheld marker");
+        let _server_lock = acquire_server_lock(&root, AccessMode::ReadWrite)
+            .expect("server should reclaim stale unheld marker");
 
         let _ = fs::remove_dir_all(root);
     }
@@ -287,8 +319,8 @@ mod tests {
         )
         .expect("legacy marker should write");
 
-        let _server_lock =
-            acquire_server_lock(&root).expect("server should reclaim legacy reused-pid marker");
+        let _server_lock = acquire_server_lock(&root, AccessMode::ReadWrite)
+            .expect("server should reclaim legacy reused-pid marker");
 
         let _ = fs::remove_dir_all(root);
     }
@@ -311,7 +343,8 @@ mod tests {
         write_lock_owner(&mut file, SERVER_OWNER).expect("lock marker identity should write");
         drop(file);
 
-        let blocked = acquire_server_lock(&root).expect_err("matching live marker should block");
+        let blocked = acquire_server_lock(&root, AccessMode::ReadWrite)
+            .expect_err("matching live marker should block");
         assert_eq!(blocked.kind(), ErrorKind::WouldBlock);
         assert!(blocked.to_string().contains("another Wardrobe process"));
 

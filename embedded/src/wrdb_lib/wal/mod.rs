@@ -31,7 +31,7 @@ pub use replay::RecoveryRequiredError;
 pub use verification::WalVerification;
 
 pub(crate) use durability::append_command;
-pub(crate) use replay::{WalReplayExecutor, recover_database, validate_read_only};
+pub(crate) use replay::{WalReplayExecutor, finalize_database, recover_database, validate_read_only};
 pub(crate) use transaction::{
     TransactionCoordinator, run_bulk_upsert_transaction, run_delete_by_filter_transaction,
     run_delete_transaction, run_upsert_transaction,

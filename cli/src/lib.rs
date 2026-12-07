@@ -1,13 +1,12 @@
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Error, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use wardrobe_embedded::{
     AlterRequest, ApplicationLogEvent, ApplicationLogLevel, ApplicationLoggingConfig,
-    CompactRequest, ConnectionTarget, CreateRequest, CreateResult, Database, DropRequest,
+    CompactRequest, ConnectionTarget, CreateRequest, CreateResult, DocumentValue, DropRequest,
     InspectResult, OperationFilter, OperationOptions, PermissionRequest, ReadResult, StatusRequest,
     StorageDiagnosis, StorageInventory, VacuumReport, WardrobeClient, emit_application_log,
     init_application_logging, issue_managed_client_certificate, list_managed_certificates,
@@ -470,7 +469,7 @@ fn create_inventory(
 fn drawer_delete_filter(drawer_name: impl Into<String>, query: Value) -> OperationFilter {
     OperationFilter::many(vec![
         OperationFilter::drawer(drawer_name.into()),
-        OperationFilter::Query(query),
+        OperationFilter::Query(query.into()),
     ])
 }
 
@@ -1963,24 +1962,20 @@ pub fn print_json<T: serde::Serialize>(v: &T, pretty: bool) -> io::Result<()> {
 
 pub fn load_drawer_names(data_dir: &Path) -> io::Result<Vec<String>> {
     let data_dir = data_dir.to_string_lossy().to_string();
-    let mut database = Database::initialize(&data_dir)?;
-    database.load_existing_drawers("_id", HashMap::new())?;
-    let mut drawer_names = database.get_all_drawers().into_keys().collect::<Vec<_>>();
-    drawer_names.sort();
-    Ok(drawer_names)
+    WardrobeClient::open(&data_dir)?.status(StatusRequest::drawer_names())
 }
 
-pub fn pub_normalize_record_ids(records: &mut Vec<Value>) {
+pub fn pub_normalize_record_ids(records: &mut [DocumentValue]) {
     for record in records.iter_mut() {
-        if let Value::Object(map) = record {
-            if let Some(Value::String(id)) = map.get("_id") {
+        if let DocumentValue::Object(map) = record {
+            if let Some(DocumentValue::String(id)) = map.get("_id") {
                 if id.starts_with('@') {
                     if let Some(pos) = id.find(':') {
                         let mut id_part = id[pos + 1..].to_string();
                         if let Some(stripped) = id_part.strip_prefix("lnk_") {
                             id_part = stripped.to_string();
                         }
-                        map.insert("_id".to_string(), Value::String(id_part));
+                        map.insert("_id".to_string(), DocumentValue::String(id_part));
                     }
                 }
             }
@@ -2157,14 +2152,14 @@ mod tests {
             operation_filter("armory/public/gem", Some(json!({"power": 42}))),
             OperationFilter::Many(vec![
                 OperationFilter::Drawer("armory/public/gem".to_string()),
-                OperationFilter::Query(json!({"power": 42})),
+                OperationFilter::Query(json!({"power": 42}).into()),
             ])
         );
         assert_eq!(
             drawer_delete_filter("armory/public/gem", json!({})),
             OperationFilter::Many(vec![
                 OperationFilter::Drawer("armory/public/gem".to_string()),
-                OperationFilter::Query(json!({})),
+                OperationFilter::Query(json!({}).into()),
             ])
         );
 
@@ -2442,6 +2437,7 @@ mod tests {
         assert!(run_command(&client, &["status".into(), "path".into()], false).is_err());
         assert!(run_command(&client, &["status".into(), "unknown".into()], false).is_err());
 
+        drop(client);
         fs::write(storage.join("gem.drw"), b"data").expect("write data");
         assert_eq!(drawer_files(&storage, "gem").data, storage.join("gem.drw"));
         assert!(print_file_status("data", &storage.join("gem.drw")).is_ok());

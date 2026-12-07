@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use wardrobe_embedded::{
-    ApplicationLogEvent, ApplicationLogLevel, ApplicationLoggingConfig, Command, CreateRequest,
+    AccessMode, ApplicationLogEvent, ApplicationLogLevel, ApplicationLoggingConfig, Command, CreateRequest,
     DurabilityPolicy, ProtocolFrame, ProtocolOpcode, SecurityConfig, SecurityMode, WardrobeConfig,
     WardrobeEngine, certificate_identity_from_der, certificate_identity_from_pem,
     certificate_is_revoked, emit_application_log, init_application_logging, initialize_managed_pki,
@@ -24,6 +24,7 @@ use std::os::unix::net::UnixListener;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     pub data_dir: String,
+    pub access_mode: AccessMode,
     pub check_only: bool,
     pub tcp_bind: Option<String>,
     pub unix_socket: Option<PathBuf>,
@@ -249,6 +250,7 @@ impl ServerConfig {
 
         Ok(Self {
             data_dir: wardrobe_config.data.directory.display().to_string(),
+            access_mode: wardrobe_config.data.access_mode,
             check_only,
             tcp_bind,
             unix_socket,
@@ -266,6 +268,7 @@ impl ServerConfig {
     fn engine_config(&self) -> WardrobeConfig {
         let mut config = WardrobeConfig::default();
         config.data.directory = PathBuf::from(&self.data_dir);
+        config.data.access_mode = self.access_mode;
         config.network.tcp_enabled = self.tcp_bind.is_some();
         if let Some(tcp_bind) = &self.tcp_bind {
             config.network.tcp_bind = tcp_bind.clone();
@@ -2094,7 +2097,7 @@ mod tests {
             ),
             (
                 Command::Upsert {
-                    payload: json!({"_id": "one"}),
+                    payload: json!({"_id": "one"}).into(),
                     filter: OperationFilter::drawer("gem"),
                     options: OperationOptions::default(),
                 },
