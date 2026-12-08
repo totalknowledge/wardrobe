@@ -1,6 +1,6 @@
 const path = require('path');
 const fs = require('fs');
-const { WardrobeClient: Client, relationshipRequest } = require('@wardrobe/client');
+const { WardrobeClient: Client, WardrobeTransaction, relationshipRequest } = require('@wardrobe/client');
 
 const PACKAGE_NAME = '@wardrobe/embedded';
 const PACKAGE_VERSION = '0.26.725';
@@ -33,4 +33,4 @@ class WardrobeClient extends Client {
   }
 }
 
-module.exports = { PACKAGE_NAME, PACKAGE_VERSION, WardrobeClient, relationshipRequest };
+module.exports = { PACKAGE_NAME, PACKAGE_VERSION, WardrobeClient, WardrobeTransaction, relationshipRequest };

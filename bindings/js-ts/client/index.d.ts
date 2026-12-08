@@ -208,4 +208,62 @@ export class WardrobeClient {
   }): Promise<StorageInventory[]>;
   status(request: 'CachedDrawerCount'): Promise<number>;
   status(request?: StatusRequest): Promise<unknown>;
+  batch(commands: object[]): Promise<{ results: unknown[] }>;
+  beginTransaction(scope?: unknown): Promise<WardrobeTransaction>;
+  transaction<T>(fn: (tx: WardrobeTransaction) => Promise<T>, scope?: unknown): Promise<T>;
+}
+
+export interface TransactionResult {
+  transaction_id: string;
+  status: 'active' | 'committed' | 'rolled_back';
+}
+
+export class WardrobeTransaction {
+  readonly id: string;
+  readonly finished: boolean;
+  execute(command: object | WardrobeBinaryInput | string): Promise<unknown>;
+  upsert(
+    payload: any,
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  upsertJSON(
+    payloadJson: string,
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  read(
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  readJSON(
+    filterJson?: string,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  delete(
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  deleteJSON(
+    filterJson?: string,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  inspect(
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  inspectJSON(
+    filterJson?: string,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<any>;
+  count(
+    filter?: OperationFilter,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<number>;
+  countJSON(
+    filterJson?: string,
+    options?: OperationOptions | WardrobeBinaryInput | string
+  ): Promise<number>;
+  commit(): Promise<TransactionResult>;
+  rollback(): Promise<TransactionResult>;
 }

@@ -9283,6 +9283,9 @@ fn issue_2_embedded_and_client_compile_against_identical_public_api_types_and_si
 
     assert_eq!(TypeId::of::<wardrobe_client::Command>(), TypeId::of::<wardrobe_embedded::Command>());
     assert_eq!(TypeId::of::<wardrobe_client::CommandResult>(), TypeId::of::<wardrobe_embedded::CommandResult>());
+    assert_eq!(TypeId::of::<wardrobe_client::BatchResult>(), TypeId::of::<wardrobe_embedded::BatchResult>());
+    assert_eq!(TypeId::of::<wardrobe_client::TransactionResult>(), TypeId::of::<wardrobe_embedded::TransactionResult>());
+    assert_eq!(TypeId::of::<wardrobe_client::TransactionStatus>(), TypeId::of::<wardrobe_embedded::TransactionStatus>());
     assert_eq!(TypeId::of::<wardrobe_client::OperationFilter>(), TypeId::of::<wardrobe_embedded::OperationFilter>());
     assert_eq!(TypeId::of::<wardrobe_client::OperationOptions>(), TypeId::of::<wardrobe_embedded::OperationOptions>());
     assert_eq!(TypeId::of::<wardrobe_client::DocumentValue>(), TypeId::of::<wardrobe_embedded::DocumentValue>());
@@ -9361,6 +9364,9 @@ fn issue_2_embedded_and_client_compile_against_identical_public_api_types_and_si
                 let _: CommandResult = $target.execute_command(Command::Status(StatusRequest::Wardrobes))?;
                 let _: CommandResult = $target.execute_bytes(br#"{"status":"Wardrobes"}"#)?;
                 let _: CommandResult = $target.execute_json(r#"{"status":"Wardrobes"}"#)?;
+                let _: wardrobe_client::BatchResult = $target.batch(Vec::new())?;
+                let tx = $target.begin_transaction()?;
+                let _: wardrobe_client::TransactionResult = tx.rollback()?;
             }};
         }
 
@@ -9401,4 +9407,723 @@ fn issue_2_embedded_and_client_compile_against_identical_public_api_types_and_si
     assert_eq!(client_drawers.len(), 1);
     assert_eq!(client_drawers[0].name, "book");
     client.close();
+}
+
+#[test]
+fn issue_32_single_command_atomicity_rolls_back_nested_objects_on_parent_failure() {
+    let database = TempDatabase::new("issue_32_single_cmd_nested_rollback");
+    let engine =
+        WardrobeEngine::open(&database.path.to_string_lossy()).expect("engine should initialize");
+
+    engine
+        .upsert(
+            json!({ "_id": "u1", "email": "alice@example.com" }),
+            OperationFilter::drawer("users"),
+            None::<OperationOptions>,
+        )
+        .expect("seed user should upsert");
+    engine
+        .alter(AlterRequest::schema_rule(
+            "users",
+            "add",
+            "constraint",
+            "email",
+            json!({ "type": "unique" }),
+        ))
+        .expect("unique constraint should be added");
+
+    let error = engine
+        .upsert(
+            json!({
+                "_id": "u2",
+                "email": "alice@example.com",
+                "profile": {
+                    "_id": "@profiles:p2",
+                    "bio": "should be rolled back"
+                }
+            }),
+            OperationFilter::drawer("users"),
+            None::<OperationOptions>,
+        )
+        .expect_err("duplicate email should fail parent upsert");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("users"), None::<OperationOptions>)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        engine
+            .count(
+                OperationFilter::drawer("profiles"),
+                None::<OperationOptions>
+            )
+            .unwrap(),
+        0
+    );
+    assert!(!database.path.join("profiles.drw").exists());
+}
+
+#[test]
+fn issue_32_atomic_command_batch_commits_and_rolls_back_across_drawers() {
+    let database = TempDatabase::new("issue_32_atomic_batch");
+    let storage_dir = database.path.to_string_lossy().into_owned();
+    let engine = WardrobeEngine::open(&storage_dir).expect("engine should initialize");
+
+    engine
+        .upsert(
+            json!({ "_id": "u1", "email": "seed@example.com", "role": "member" }),
+            OperationFilter::drawer("users"),
+            None::<OperationOptions>,
+        )
+        .expect("seed user should upsert");
+    engine
+        .alter(AlterRequest::schema_rule(
+            "users",
+            "add",
+            "constraint",
+            "email",
+            json!({ "type": "unique" }),
+        ))
+        .expect("unique constraint should register");
+
+    let empty = engine.batch(Vec::new()).expect("empty batch should succeed");
+    assert!(empty.results.is_empty());
+
+    let committed = engine
+        .batch(vec![
+            Command::Upsert {
+                payload: json!({
+                    "_id": "u2",
+                    "email": "bob@example.com",
+                    "profile": { "_id": "@profiles:p2", "bio": "builder" }
+                })
+                .into(),
+                filter: OperationFilter::drawer("users"),
+                options: OperationOptions::default(),
+            },
+            Command::Read {
+                filter: OperationFilter::pointer("@users:u2"),
+                options: OperationOptions::default(),
+            },
+            Command::Count {
+                filter: OperationFilter::drawer("users"),
+                options: OperationOptions::default(),
+            },
+            Command::Inspect {
+                filter: OperationFilter::drawer("profiles"),
+                options: OperationOptions::default(),
+            },
+            Command::Upsert {
+                payload: json!({
+                    "_id": "ord1",
+                    "owner": "@users:u2",
+                    "total": 42
+                })
+                .into(),
+                filter: OperationFilter::drawer("orders"),
+                options: OperationOptions::default(),
+            },
+        ])
+        .expect("valid atomic batch should commit");
+
+    assert_eq!(committed.results.len(), 5);
+    assert!(matches!(committed.results[0], CommandResult::Upsert(_)));
+    let CommandResult::Read(ReadResult::Record(Some(ref read_u2))) = committed.results[1] else {
+        panic!("expected hydrated user read inside batch");
+    };
+    assert_eq!(read_u2["email"], "bob@example.com");
+    assert_eq!(read_u2["profile"]["bio"], "builder");
+    assert_eq!(committed.results[2], CommandResult::Count(2));
+    assert!(matches!(committed.results[3], CommandResult::Inspect(_)));
+    assert!(matches!(committed.results[4], CommandResult::Upsert(_)));
+
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("users"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("orders"), None::<OperationOptions>)
+            .unwrap(),
+        1
+    );
+
+    let failed = engine
+        .batch(vec![
+            Command::Upsert {
+                payload: json!({
+                    "_id": "u1",
+                    "email": "seed@example.com",
+                    "role": "mutated-before-rollback"
+                })
+                .into(),
+                filter: OperationFilter::drawer("users"),
+                options: OperationOptions::default(),
+            },
+            Command::Upsert {
+                payload: json!({
+                    "_id": "n1",
+                    "label": "transient-drawer-record"
+                })
+                .into(),
+                filter: OperationFilter::drawer("ephemeral"),
+                options: OperationOptions::default(),
+            },
+            Command::Delete {
+                filter: OperationFilter::pointer("@orders:ord1"),
+                options: OperationOptions::default(),
+            },
+            Command::Upsert {
+                payload: json!({
+                    "_id": "u3",
+                    "email": "bob@example.com"
+                })
+                .into(),
+                filter: OperationFilter::drawer("users"),
+                options: OperationOptions::default(),
+            },
+        ])
+        .expect_err("duplicate email in 4th command must roll back entire batch");
+    assert_eq!(failed.kind(), std::io::ErrorKind::InvalidData);
+
+    let seed_after = read_record(&engine, OperationFilter::pointer("@users:u1"))
+        .unwrap()
+        .expect("u1 must remain intact");
+    assert_eq!(seed_after["role"], "member");
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("users"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("orders"), None::<OperationOptions>)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        engine
+            .count(
+                OperationFilter::drawer("ephemeral"),
+                None::<OperationOptions>
+            )
+            .unwrap(),
+        0
+    );
+    assert!(!database.path.join("ephemeral.drw").exists());
+
+    let nested_err = engine
+        .batch(vec![Command::Batch {
+            commands: Vec::new(),
+        }])
+        .expect_err("nested batch must be rejected");
+    assert_eq!(nested_err.kind(), std::io::ErrorKind::InvalidInput);
+
+    let admin_err = engine
+        .batch(vec![Command::Create(CreateRequest::wardrobe("nope"))])
+        .expect_err("non-data command inside batch must be rejected");
+    assert_eq!(admin_err.kind(), std::io::ErrorKind::InvalidInput);
+
+    engine.close_checked().expect("engine should finalize cleanly");
+
+    let ro_engine = WardrobeEngine::builder()
+        .directory(&storage_dir)
+        .access_mode(AccessMode::ReadOnly)
+        .open()
+        .expect("read-only engine should open");
+
+    let ro_batch = ro_engine
+        .batch(vec![
+            Command::Count {
+                filter: OperationFilter::drawer("users"),
+                options: OperationOptions::default(),
+            },
+            Command::Read {
+                filter: OperationFilter::pointer("@users:u2"),
+                options: OperationOptions::default(),
+            },
+        ])
+        .expect("read-only batch should succeed on ReadOnly handle");
+    assert_eq!(ro_batch.results[0], CommandResult::Count(2));
+
+    let ro_write_err = ro_engine
+        .batch(vec![Command::Upsert {
+            payload: json!({ "_id": "u9", "email": "ro@example.com" }).into(),
+            filter: OperationFilter::drawer("users"),
+            options: OperationOptions::default(),
+        }])
+        .expect_err("mutating batch must be rejected on ReadOnly handle");
+    assert!(ro_write_err.to_string().contains("ReadWrite"));
+
+    let ro_tx_err = ro_engine
+        .begin_transaction()
+        .err()
+        .expect("write transaction must be rejected on ReadOnly handle");
+    assert!(ro_tx_err.to_string().contains("ReadWrite"));
+}
+
+#[test]
+fn issue_32_batch_bson_and_wal_crash_recovery_replays_committed_multi_op_transaction() {
+    use wardrobe_embedded::{Binary, BinarySubtype, DocumentMap, DocumentValue};
+
+    let database = TempDatabase::new("issue_32_wal_batch_recovery");
+    let storage_dir = database.path.to_string_lossy().into_owned();
+
+    let mut blob_doc = DocumentMap::new();
+    blob_doc.insert("_id".to_string(), DocumentValue::String("b1".to_string()));
+    blob_doc.insert(
+        "raw".to_string(),
+        DocumentValue::Binary(Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: vec![0xDE, 0xAD, 0xBE, 0xEF],
+        }),
+    );
+
+    let batch_cmd = Command::Batch {
+        commands: vec![
+            Command::Upsert {
+                payload: DocumentValue::Object(blob_doc),
+                filter: OperationFilter::drawer("blobs"),
+                options: OperationOptions::default(),
+            },
+            Command::Upsert {
+                payload: json!({ "_id": "m1", "blob": "@blobs:b1", "tag": "durable" }).into(),
+                filter: OperationFilter::drawer("manifests"),
+                options: OperationOptions::default(),
+            },
+        ],
+    };
+
+    let bson_bytes = batch_cmd.to_bson_vec().expect("batch should encode to BSON");
+    let roundtrip = Command::from_bson_slice(&bson_bytes).expect("batch should decode from BSON");
+    assert_eq!(roundtrip, batch_cmd);
+
+    {
+        let engine = WardrobeEngine::builder()
+            .directory(&storage_dir)
+            .wal_checkpoint_thresholds(64 * 1024 * 1024, 10_000)
+            .open()
+            .expect("engine should open");
+        let result = engine
+            .execute_bytes(&bson_bytes)
+            .expect("BSON batch should commit");
+        let CommandResult::Batch(batch_res) = result else {
+            panic!("expected Batch result");
+        };
+        assert_eq!(batch_res.results.len(), 2);
+        drop(engine);
+    }
+
+    assert!(database.path.join(".wal").exists());
+    for file in [
+        "blobs.drw",
+        "blobs_index.drw",
+        "blobs_meta.drw",
+        "manifests.drw",
+        "manifests_index.drw",
+        "manifests_meta.drw",
+    ] {
+        let path = database.path.join(file);
+        if path.exists() {
+            fs::remove_file(path).expect("simulate missing drawer files before crash recovery");
+        }
+    }
+
+    let recovered = WardrobeEngine::open(&storage_dir).expect("WAL recovery should succeed");
+    let ReadResult::Record(Some(manifest)) = recovered
+        .read(
+            OperationFilter::pointer("@manifests:m1"),
+            None::<OperationOptions>,
+        )
+        .unwrap()
+    else {
+        panic!("manifest must be recovered from committed batch WAL");
+    };
+    assert_eq!(manifest["tag"], "durable");
+    assert_eq!(
+        manifest["blob"]["raw"].as_binary().unwrap().bytes,
+        vec![0xDE, 0xAD, 0xBE, 0xEF]
+    );
+}
+
+#[test]
+fn issue_32_interactive_transactions_isolation_commit_rollback_drop_and_conflict() {
+    use wardrobe_embedded::InspectResult;
+    let database = TempDatabase::new("issue_32_interactive_tx");
+    let storage_dir = database.path.to_string_lossy().into_owned();
+    let engine = WardrobeEngine::open(&storage_dir).expect("engine should initialize");
+
+    engine
+        .upsert(
+            json!({ "_id": "acct1", "balance": 100 }),
+            OperationFilter::drawer("accounts"),
+            None::<OperationOptions>,
+        )
+        .expect("seed account should upsert");
+    engine
+        .alter(AlterRequest::schema_rule(
+            "accounts",
+            "add",
+            "constraint",
+            "code",
+            json!({ "type": "unique" }),
+        ))
+        .expect("unique constraint should add");
+
+    let tx = engine
+        .begin_transaction()
+        .expect("begin_transaction should succeed");
+    let tx_id = tx.transaction_id().to_string();
+
+    tx.upsert(
+        json!({
+            "_id": "acct2",
+            "code": "A2",
+            "balance": 250,
+            "owner": { "_id": "@owners:o2", "name": "Cara" }
+        }),
+        OperationFilter::drawer("accounts"),
+        None::<OperationOptions>,
+    )
+    .expect("tx upsert should succeed");
+    tx.upsert(
+        json!({ "_id": "acct1", "code": "A1", "balance": 50 }),
+        OperationFilter::drawer("accounts"),
+        None::<OperationOptions>,
+    )
+    .expect("tx update should succeed");
+
+    let inside_read = tx
+        .read(OperationFilter::pointer("@accounts:acct2"), None::<OperationOptions>)
+        .expect("read-your-own-writes inside tx should succeed");
+    let ReadResult::Record(Some(acct2)) = inside_read else {
+        panic!("expected acct2 inside tx");
+    };
+    assert_eq!(acct2["balance"], 250);
+    assert_eq!(acct2["owner"]["name"], "Cara");
+    assert_eq!(
+        tx.count(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+            .unwrap(),
+        1
+    );
+    let outside_acct1 = read_record(&engine, OperationFilter::pointer("@accounts:acct1"))
+        .unwrap()
+        .expect("acct1 exists outside tx");
+    assert_eq!(outside_acct1["balance"], 100);
+
+    let failed_step = tx
+        .upsert(
+            json!({
+                "_id": "acct3",
+                "code": "A2",
+                "owner": { "_id": "@owners:o3", "name": "should-undo-in-staging" }
+            }),
+            OperationFilter::drawer("accounts"),
+            None::<OperationOptions>,
+        )
+        .expect_err("duplicate code inside tx should fail cleanly");
+    assert_eq!(failed_step.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(
+        tx.count(OperationFilter::drawer("owners"), None::<OperationOptions>)
+            .unwrap(),
+        1
+    );
+
+    let committed = tx.commit().expect("tx commit should succeed");
+    assert_eq!(committed.transaction_id, tx_id);
+    assert_eq!(committed.status, wardrobe_embedded::TransactionStatus::Committed);
+
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+    let committed_acct1 = read_record(&engine, OperationFilter::pointer("@accounts:acct1"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(committed_acct1["balance"], 50);
+
+    let reuse_err = engine
+        .execute_command(Command::CommitTransaction {
+            transaction_id: tx_id.clone(),
+        })
+        .expect_err("re-committing closed transaction must fail");
+    assert_eq!(reuse_err.kind(), std::io::ErrorKind::NotFound);
+
+    let tx_rollback = engine.begin_transaction().unwrap();
+    tx_rollback
+        .upsert(
+            json!({ "_id": "acct_rb", "code": "RB", "balance": 999 }),
+            OperationFilter::drawer("accounts"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    let rb = tx_rollback.rollback().expect("rollback should succeed");
+    assert_eq!(rb.status, wardrobe_embedded::TransactionStatus::RolledBack);
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+
+    {
+        let tx_drop = engine.begin_transaction().unwrap();
+        tx_drop
+            .delete(OperationFilter::pointer("@accounts:acct2"), None::<OperationOptions>)
+            .unwrap();
+        assert_eq!(
+            tx_drop
+                .count(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+                .unwrap(),
+            1
+        );
+    }
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+
+    let tx_a = engine.begin_transaction().unwrap();
+    let tx_b = engine.begin_transaction().unwrap();
+    tx_a.upsert(
+        json!({ "_id": "acct_a", "code": "CA", "balance": 10 }),
+        OperationFilter::drawer("accounts"),
+        None::<OperationOptions>,
+    )
+    .unwrap();
+    tx_b.upsert(
+        json!({ "_id": "acct_b", "code": "CB", "balance": 20 }),
+        OperationFilter::drawer("accounts"),
+        None::<OperationOptions>,
+    )
+    .unwrap();
+    tx_a.commit().expect("first concurrent tx commits");
+    let conflict = tx_b
+        .commit()
+        .expect_err("second concurrent tx must fail with conflict");
+    assert_eq!(conflict.kind(), std::io::ErrorKind::WouldBlock);
+    assert_eq!(
+        engine
+            .count(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+            .unwrap(),
+        3
+    );
+
+    let scoped_tx = engine
+        .begin_transaction_in_scope(StorageScope::drawer("tenant_tx"))
+        .expect("scoped tx should start");
+    scoped_tx
+        .upsert(
+            json!({ "_id": "item1", "name": "Scoped" }),
+            OperationFilter::drawer("items"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    scoped_tx.commit().expect("scoped tx should commit");
+
+    let scoped_count = engine
+        .execute_in_scope(
+            StorageScope::drawer("tenant_tx"),
+            Command::Count {
+                filter: OperationFilter::drawer("items"),
+                options: OperationOptions::default(),
+            },
+        )
+        .unwrap();
+    assert_eq!(scoped_count, CommandResult::Count(1));
+
+    drop(engine);
+
+    let client =
+        wardrobe_embedded::WardrobeClient::open(&storage_dir).expect("embedded client opens");
+    let client_tx = client.begin_transaction().expect("client tx starts");
+    assert!(!client_tx.transaction_id().is_empty());
+    client_tx
+        .upsert_json(
+            r#"{"_id":"acct_c","code":"CC","balance":77}"#,
+            OperationFilter::drawer("accounts"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    let read_c = client_tx
+        .read_json(r#""@accounts:acct_c""#, None::<OperationOptions>)
+        .unwrap();
+    assert!(matches!(read_c, ReadResult::Record(Some(_))));
+    let read_all = client_tx
+        .read(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+        .unwrap();
+    assert!(matches!(read_all, ReadResult::Records(ref recs) if recs.len() == 4));
+    assert_eq!(
+        client_tx
+            .count_json(r#"{"Drawer":"accounts"}"#, None::<OperationOptions>)
+            .unwrap(),
+        4
+    );
+    let insp = client_tx
+        .inspect(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+        .unwrap();
+    assert!(matches!(insp, InspectResult::Drawer(_)));
+    let insp_j = client_tx
+        .inspect_json(r#"{"Drawer":"accounts"}"#, None::<OperationOptions>)
+        .unwrap();
+    assert!(matches!(insp_j, InspectResult::Drawer(_)));
+    client_tx
+        .upsert(
+            json!([
+                {"_id": "bulk1", "code": "B1", "balance": 1},
+                {"_id": "bulk2", "code": "B2", "balance": 2}
+            ]),
+            OperationFilter::drawer("accounts"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    client_tx
+        .delete_json(r#""@accounts:bulk2""#, None::<OperationOptions>)
+        .unwrap();
+    client_tx
+        .delete(
+            OperationFilter::query_in("accounts", json!({"code": "B1"})),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    client_tx.commit().expect("client tx commits");
+    assert_eq!(
+        client
+            .count(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+            .unwrap(),
+        4
+    );
+
+    let client_tx_rb = client
+        .begin_transaction_in_scope(StorageScope::drawer("client_ns"))
+        .unwrap();
+    client_tx_rb
+        .upsert(
+            json!({"_id": "x1", "name": "discard"}),
+            OperationFilter::drawer("things"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    let rb_res = client_tx_rb.rollback().unwrap();
+    assert_eq!(rb_res.status, wardrobe_embedded::TransactionStatus::RolledBack);
+
+    {
+        let client_tx_drop = client.begin_transaction().unwrap();
+        client_tx_drop
+            .upsert(
+                json!({"_id": "drop1", "code": "DR1", "balance": 0}),
+                OperationFilter::drawer("accounts"),
+                None::<OperationOptions>,
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        client
+            .count(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+            .unwrap(),
+        4
+    );
+    client.close_checked().unwrap();
+
+    let engine2 = WardrobeEngine::open(&storage_dir).unwrap();
+    let tx_json = engine2.begin_transaction().unwrap();
+    tx_json
+        .upsert_json(
+            r#"{"_id":"acct_j","code":"JJ","balance":5}"#,
+            OperationFilter::drawer("accounts"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    assert!(matches!(
+        tx_json
+            .read_json(r#""@accounts:acct_j""#, None::<OperationOptions>)
+            .unwrap(),
+        ReadResult::Record(Some(_))
+    ));
+    assert_eq!(
+        tx_json
+            .count_json(r#"{"Drawer":"accounts"}"#, None::<OperationOptions>)
+            .unwrap(),
+        5
+    );
+    assert!(matches!(
+        tx_json
+            .inspect(OperationFilter::drawer("accounts"), None::<OperationOptions>)
+            .unwrap(),
+        InspectResult::Drawer(_)
+    ));
+    assert!(matches!(
+        tx_json
+            .inspect_json(r#"{"Drawer":"accounts"}"#, None::<OperationOptions>)
+            .unwrap(),
+        InspectResult::Drawer(_)
+    ));
+    assert_eq!(
+        tx_json
+            .delete_json(r#""@accounts:acct_j""#, None::<OperationOptions>)
+            .unwrap()
+            .deleted,
+        1
+    );
+    tx_json.commit().unwrap();
+
+    engine2
+        .create(CreateRequest::wardrobe("tx_db"))
+        .expect("create wardrobe");
+    engine2
+        .create(CreateRequest::bay("tx_db", "tx_bay"))
+        .expect("create bay");
+    let db_tx = engine2
+        .begin_transaction_in_scope(StorageScope::wardrobe("tx_db"))
+        .unwrap();
+    db_tx
+        .upsert(
+            json!({"_id": "d1", "val": 1}),
+            OperationFilter::drawer("docs"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    db_tx.commit().unwrap();
+
+    let schema_tx = engine2
+        .begin_transaction_in_scope(StorageScope::bay("tx_db", "tx_bay"))
+        .unwrap();
+    schema_tx
+        .upsert(
+            json!({"_id": "s1", "val": 2}),
+            OperationFilter::drawer("docs"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    schema_tx.commit().unwrap();
+    assert_eq!(
+        engine2
+            .execute_in_scope(
+                StorageScope::bay("tx_db", "tx_bay"),
+                Command::Count {
+                    filter: OperationFilter::drawer("docs"),
+                    options: OperationOptions::default(),
+                },
+            )
+            .unwrap(),
+        CommandResult::Count(1)
+    );
+    engine2.close_checked().unwrap();
 }

@@ -1,6 +1,9 @@
-use super::{QueryModifiers, StorageLocator, WardrobeEngine};
+use super::{
+    BatchResult, Command, CommandResult, DrawerInspectionMetrics, InspectResult, OperationSelection,
+    QueryModifiers, StorageLocator, WardrobeEngine,
+};
 use crate::wrdb_lib::command::dispatch as command_dispatch;
-use crate::OperationOptions;
+use crate::{AccessMode, OperationOptions};
 use crate::wrdb_lib::core::storage_format::{DocumentMap, DocumentValue};
 use crate::wrdb_lib::database::Database;
 use crate::wrdb_lib::drawer::{
@@ -9,7 +12,7 @@ use crate::wrdb_lib::drawer::{
 use crate::wrdb_lib::pointer;
 use crate::wrdb_lib::query;
 use crate::wrdb_lib::routing::{self, DatabaseRoute, ExecutionContext};
-use crate::wrdb_lib::wal;
+use crate::wrdb_lib::wal::{self, TransactionSession, TransactionWalOperation, UndoEntry};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{Error, ErrorKind, Result};
@@ -83,7 +86,13 @@ impl WardrobeEngine {
         unique_constraints: Vec<String>,
     ) -> Result<Arc<RwLock<Drawer>>> {
         let mut database = Self::write_lock(database_core)?;
+        let existed = database.drawer_exists_on_disk(drawer_name);
         database.load_drawer(drawer_name, primary_key, unique_constraints)?;
+        if !existed {
+            database.record_undo_entry(UndoEntry::DrawerCreated {
+                drawer_name: drawer_name.to_string(),
+            });
+        }
         database.use_drawer(drawer_name).ok_or_else(|| {
             Error::new(
                 ErrorKind::NotFound,
@@ -201,9 +210,23 @@ impl WardrobeEngine {
                 &map,
                 &mut relationship_constraints,
                 |field_name, rule| {
+                    let snapshot = Self::read_lock(&drawer_handle)?.metadata_snapshot();
                     Self::write_lock(&drawer_handle)?
-                        .register_relationship_constraint(field_name, rule)
-                        .map_err(|error| Error::new(ErrorKind::InvalidData, error))
+                        .register_relationship_constraint(field_name, rule.clone())
+                        .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
+                    let db = Self::read_lock(database_core)?;
+                    db.record_undo_entry(UndoEntry::Metadata {
+                        drawer_name: physical_drawer_name.clone(),
+                        snapshot,
+                    });
+                    db.record_mutation_operation(
+                        TransactionWalOperation::RegisterRelationshipConstraint {
+                            drawer_name: physical_drawer_name.clone(),
+                            field_name: field_name.to_string(),
+                            rule,
+                        },
+                    );
+                    Ok(())
                 },
             )?;
             let processed_map = nested_decomposition::decompose_nested_objects(
@@ -237,19 +260,31 @@ impl WardrobeEngine {
             let mut drawer = Self::write_lock(&drawer_handle)?;
             let relationship_constraints = drawer.relationship_constraints();
             let delete_rules = drawer.delete_rules();
-            let upsert_result = drawer.upsert_records_atomic(full_records)?;
+            let upsert_result = drawer.upsert_records_atomic_returning_stored(full_records)?;
             (relationship_constraints, delete_rules, upsert_result)
         };
 
         match upsert_result {
-            Ok(_) => {
+            Ok(written) => {
                 Self::write_lock(database_core)?.replace_reverse_relationships_for_records(
                     &physical_drawer_name,
                     &reverse_records,
                     &relationship_constraints,
                     &delete_rules,
                 )?;
-                Self::read_lock(database_core)?.mark_drawer_mutated(&physical_drawer_name);
+                let db = Self::read_lock(database_core)?;
+                for (record_key, previous, stored) in written {
+                    db.record_undo_entry(UndoEntry::Record {
+                        drawer_name: physical_drawer_name.clone(),
+                        record_key,
+                        previous,
+                    });
+                    db.record_mutation_operation(TransactionWalOperation::PutRecord {
+                        drawer_name: physical_drawer_name.clone(),
+                        record: stored,
+                    });
+                }
+                db.mark_drawer_mutated(&physical_drawer_name);
                 Ok(pointers)
             }
             Err(validation_error) => Err(Error::new(ErrorKind::InvalidData, validation_error)),
@@ -271,7 +306,19 @@ impl WardrobeEngine {
             routing::scoped_drawer_name(drawer_name, context.drawer_namespace);
         let drawer_handle =
             Self::load_drawer_handle(database_core, &physical_drawer_name, "_id", Vec::new())?;
-        Self::write_lock(&drawer_handle)?.mark_hidden_field(hidden_field)?;
+        {
+            let snapshot = Self::read_lock(&drawer_handle)?.metadata_snapshot();
+            Self::write_lock(&drawer_handle)?.mark_hidden_field(hidden_field)?;
+            let db = Self::read_lock(database_core)?;
+            db.record_undo_entry(UndoEntry::Metadata {
+                drawer_name: physical_drawer_name.clone(),
+                snapshot,
+            });
+            db.record_mutation_operation(TransactionWalOperation::MarkHiddenField {
+                drawer_name: physical_drawer_name.clone(),
+                field_name: hidden_field.to_string(),
+            });
+        }
 
         let mut payload = payload;
         if let DocumentValue::Object(map) = &payload {
@@ -335,9 +382,23 @@ impl WardrobeEngine {
                 &map,
                 &mut relationship_constraints,
                 |field_name, rule| {
+                    let snapshot = Self::read_lock(&drawer_handle)?.metadata_snapshot();
                     Self::write_lock(&drawer_handle)?
-                        .register_relationship_constraint(field_name, rule)
-                        .map_err(|error| Error::new(ErrorKind::InvalidData, error))
+                        .register_relationship_constraint(field_name, rule.clone())
+                        .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
+                    let db = Self::read_lock(database_core)?;
+                    db.record_undo_entry(UndoEntry::Metadata {
+                        drawer_name: physical_drawer_name.clone(),
+                        snapshot,
+                    });
+                    db.record_mutation_operation(
+                        TransactionWalOperation::RegisterRelationshipConstraint {
+                            drawer_name: physical_drawer_name.clone(),
+                            field_name: field_name.to_string(),
+                            rule,
+                        },
+                    );
+                    Ok(())
                 },
             )?;
             let processed_map = nested_decomposition::decompose_nested_objects(
@@ -368,20 +429,30 @@ impl WardrobeEngine {
                 let mut drawer = Self::write_lock(&drawer_handle)?;
                 let relationship_constraints = drawer.relationship_constraints();
                 let delete_rules = drawer.delete_rules();
-                let upsert_result = drawer.upsert_record(full_record_value.clone())?;
+                let upsert_result = drawer.upsert_record_returning_stored(full_record_value.clone())?;
                 (relationship_constraints, delete_rules, upsert_result)
             };
 
             match upsert_result {
-                Ok(_) => {
+                Ok((previous, stored)) => {
                     Self::write_lock(database_core)?.replace_reverse_relationships_for_record(
                         &physical_drawer_name,
                         &record_key,
-                        &full_record_value,
+                        &stored,
                         &relationship_constraints,
                         &delete_rules,
                     )?;
-                    Self::read_lock(database_core)?.mark_drawer_mutated(&physical_drawer_name);
+                    let db = Self::read_lock(database_core)?;
+                    db.record_undo_entry(UndoEntry::Record {
+                        drawer_name: physical_drawer_name.clone(),
+                        record_key,
+                        previous,
+                    });
+                    db.record_mutation_operation(TransactionWalOperation::PutRecord {
+                        drawer_name: physical_drawer_name.clone(),
+                        record: stored,
+                    });
+                    db.mark_drawer_mutated(&physical_drawer_name);
                     Ok(record_pointer)
                 }
                 Err(validation_error) => Err(Error::new(ErrorKind::InvalidData, validation_error)),
@@ -788,14 +859,27 @@ impl WardrobeEngine {
         unique_target_keys.sort();
         unique_target_keys.dedup();
 
-        let deleted_count =
-            Self::write_lock(&drawer)?.delete_by_primary_keys_set_based(target_keys)?;
+        let deleted_records =
+            Self::write_lock(&drawer)?.delete_by_primary_keys_set_based_returning_deleted(target_keys)?;
+        let deleted_count = deleted_records.len();
         if deleted_count > 0 {
             Self::write_lock(database_core)?.remove_reverse_relationships_for_record_keys(
                 &physical_drawer_name,
                 &unique_target_keys,
             )?;
-            Self::read_lock(database_core)?.mark_drawer_mutated(&physical_drawer_name);
+            let db = Self::read_lock(database_core)?;
+            for (record_key, deleted_record) in deleted_records {
+                db.record_undo_entry(UndoEntry::Record {
+                    drawer_name: physical_drawer_name.clone(),
+                    record_key: record_key.clone(),
+                    previous: Some(deleted_record),
+                });
+                db.record_mutation_operation(TransactionWalOperation::RemoveRecord {
+                    drawer_name: physical_drawer_name.clone(),
+                    record_key,
+                });
+            }
+            db.mark_drawer_mutated(&physical_drawer_name);
         }
 
         Ok(deleted_count)
@@ -884,13 +968,24 @@ impl WardrobeEngine {
         };
 
         let deleted_record = Self::write_lock(&drawer)?.delete_by_primary_key(&record_key)?;
-        if deleted_record.is_some() {
+        if let Some(deleted_record) = deleted_record {
             Self::write_lock(database_core)?
-                .remove_reverse_relationships_for_record_keys(&drawer_name, &[record_key])?;
-            Self::read_lock(database_core)?.mark_drawer_mutated(&drawer_name);
+                .remove_reverse_relationships_for_record_keys(&drawer_name, std::slice::from_ref(&record_key))?;
+            let db = Self::read_lock(database_core)?;
+            db.record_undo_entry(UndoEntry::Record {
+                drawer_name: drawer_name.clone(),
+                record_key: record_key.clone(),
+                previous: Some(deleted_record),
+            });
+            db.record_mutation_operation(TransactionWalOperation::RemoveRecord {
+                drawer_name: drawer_name.clone(),
+                record_key,
+            });
+            db.mark_drawer_mutated(&drawer_name);
+            return Ok(true);
         }
 
-        Ok(deleted_record.is_some())
+        Ok(false)
     }
 
     fn apply_delete_rule_side_effects(
@@ -993,25 +1088,35 @@ impl WardrobeEngine {
                     };
 
                     let child_key = Self::primary_key_from_record_for_delete(&child_record)?;
-                    let child_record_value = child_record.clone();
                     let (relationship_constraints, delete_rules, upsert_result) = {
                         let mut drawer = Self::write_lock(&drawer)?;
                         let relationship_constraints = drawer.relationship_constraints();
                         let delete_rules = drawer.delete_rules();
-                        let upsert_result = drawer.upsert_record(child_record)?;
+                        let upsert_result = drawer.upsert_record_returning_stored(child_record)?;
                         (relationship_constraints, delete_rules, upsert_result)
                     };
 
                     match upsert_result {
-                        Ok(_) => {
+                        Ok((previous, stored)) => {
                             Self::write_lock(database_core)?
                                 .replace_reverse_relationships_for_record(
                                     physical_target_drawer,
                                     &child_key,
-                                    &child_record_value,
+                                    &stored,
                                     &relationship_constraints,
                                     &delete_rules,
                                 )?;
+                            let db = Self::read_lock(database_core)?;
+                            db.record_undo_entry(UndoEntry::Record {
+                                drawer_name: physical_target_drawer.to_string(),
+                                record_key: child_key,
+                                previous,
+                            });
+                            db.record_mutation_operation(TransactionWalOperation::PutRecord {
+                                drawer_name: physical_target_drawer.to_string(),
+                                record: stored,
+                            });
+                            db.mark_drawer_mutated(physical_target_drawer);
                             Ok(())
                         }
                         Err(validation_error) => {
@@ -1331,6 +1436,510 @@ impl WardrobeEngine {
 
         Ok(Self::read_lock(&drawer)?.hidden_output_fields())
     }
+    pub(super) fn apply_put_record(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        record: DocumentValue,
+    ) -> Result<()> {
+        let record_key = record
+            .get("_id")
+            .and_then(DocumentValue::as_str)
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "put_record is missing _id"))?
+            .to_string();
+        let drawer_handle =
+            Self::load_drawer_handle(database_core, drawer_name, "_id", Vec::new())?;
+        let (relationship_constraints, delete_rules, put_result) = {
+            let mut drawer = Self::write_lock(&drawer_handle)?;
+            let relationship_constraints = drawer.relationship_constraints();
+            let delete_rules = drawer.delete_rules();
+            let put_result = drawer.put_record_exact(record.clone(), true)?;
+            (relationship_constraints, delete_rules, put_result)
+        };
+        match put_result {
+            Ok(previous) => {
+                Self::write_lock(database_core)?.replace_reverse_relationships_for_record(
+                    drawer_name,
+                    &record_key,
+                    &record,
+                    &relationship_constraints,
+                    &delete_rules,
+                )?;
+                let db = Self::read_lock(database_core)?;
+                db.record_undo_entry(UndoEntry::Record {
+                    drawer_name: drawer_name.to_string(),
+                    record_key,
+                    previous,
+                });
+                db.mark_drawer_mutated(drawer_name);
+                Ok(())
+            }
+            Err(validation_error) => Err(Error::new(ErrorKind::InvalidData, validation_error)),
+        }
+    }
+
+    pub(super) fn apply_remove_record(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        record_key: &str,
+    ) -> Result<()> {
+        let Some(drawer_handle) = Self::active_drawer_handle_or_load_from_disk(
+            database_core,
+            drawer_name,
+            "_id",
+            Vec::new(),
+        )?
+        else {
+            return Ok(());
+        };
+        let deleted = Self::write_lock(&drawer_handle)?.delete_by_primary_key(record_key)?;
+        if let Some(deleted_record) = deleted {
+            let key_string = record_key.to_string();
+            Self::write_lock(database_core)?
+                .remove_reverse_relationships_for_record_keys(drawer_name, std::slice::from_ref(&key_string))?;
+            let db = Self::read_lock(database_core)?;
+            db.record_undo_entry(UndoEntry::Record {
+                drawer_name: drawer_name.to_string(),
+                record_key: key_string,
+                previous: Some(deleted_record),
+            });
+            db.mark_drawer_mutated(drawer_name);
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_mark_hidden_field(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        field_name: &str,
+    ) -> Result<()> {
+        let drawer_handle =
+            Self::load_drawer_handle(database_core, drawer_name, "_id", Vec::new())?;
+        let snapshot = Self::read_lock(&drawer_handle)?.metadata_snapshot();
+        Self::write_lock(&drawer_handle)?.mark_hidden_field(field_name)?;
+        let db = Self::read_lock(database_core)?;
+        db.record_undo_entry(UndoEntry::Metadata {
+            drawer_name: drawer_name.to_string(),
+            snapshot,
+        });
+        db.mark_drawer_mutated(drawer_name);
+        Ok(())
+    }
+
+    pub(super) fn apply_register_relationship_constraint(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        field_name: &str,
+        rule: Value,
+    ) -> Result<()> {
+        let drawer_handle =
+            Self::load_drawer_handle(database_core, drawer_name, "_id", Vec::new())?;
+        let snapshot = Self::read_lock(&drawer_handle)?.metadata_snapshot();
+        Self::write_lock(&drawer_handle)?
+            .register_relationship_constraint(field_name, rule)
+            .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
+        let db = Self::read_lock(database_core)?;
+        db.record_undo_entry(UndoEntry::Metadata {
+            drawer_name: drawer_name.to_string(),
+            snapshot,
+        });
+        db.mark_drawer_mutated(drawer_name);
+        Ok(())
+    }
+
+    pub(super) fn apply_wal_operations(
+        database_core: &RwLock<Database>,
+        operations: &[TransactionWalOperation],
+    ) -> Result<()> {
+        for operation in operations {
+            match operation {
+                TransactionWalOperation::PutRecord {
+                    drawer_name,
+                    record,
+                } => Self::apply_put_record(database_core, drawer_name, record.clone())?,
+                TransactionWalOperation::RemoveRecord {
+                    drawer_name,
+                    record_key,
+                } => Self::apply_remove_record(database_core, drawer_name, record_key)?,
+                TransactionWalOperation::MarkHiddenField {
+                    drawer_name,
+                    field_name,
+                } => Self::apply_mark_hidden_field(database_core, drawer_name, field_name)?,
+                TransactionWalOperation::RegisterRelationshipConstraint {
+                    drawer_name,
+                    field_name,
+                    rule,
+                } => Self::apply_register_relationship_constraint(
+                    database_core,
+                    drawer_name,
+                    field_name,
+                    rule.clone(),
+                )?,
+                TransactionWalOperation::Batch { operations } => {
+                    Self::apply_wal_operations(database_core, operations)?;
+                }
+                TransactionWalOperation::Upsert {
+                    drawer_name,
+                    payload,
+                    drawer_namespace,
+                } => {
+                    Self::upsert_in_database_unlogged(
+                        database_core,
+                        drawer_name,
+                        payload.clone(),
+                        ExecutionContext {
+                            drawer_namespace: drawer_namespace.as_deref(),
+                        },
+                    )?;
+                }
+                TransactionWalOperation::BulkUpsert {
+                    drawer_name,
+                    records,
+                    drawer_namespace,
+                } => {
+                    Self::bulk_upsert_in_database_unlogged(
+                        database_core,
+                        drawer_name,
+                        records.clone(),
+                        ExecutionContext {
+                            drawer_namespace: drawer_namespace.as_deref(),
+                        },
+                    )?;
+                }
+                TransactionWalOperation::DeleteById {
+                    pointer,
+                    drawer_namespace,
+                } => {
+                    Self::delete_by_id_in_database_unlogged(
+                        database_core,
+                        pointer,
+                        ExecutionContext {
+                            drawer_namespace: drawer_namespace.as_deref(),
+                        },
+                    )?;
+                }
+                TransactionWalOperation::DeleteByFilter {
+                    drawer_name,
+                    filter,
+                    drawer_namespace,
+                } => {
+                    Self::delete_by_filter_in_database_unlogged(
+                        database_core,
+                        drawer_name,
+                        filter.clone(),
+                        ExecutionContext {
+                            drawer_namespace: drawer_namespace.as_deref(),
+                        },
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_transactional_command(command: &Command) -> Result<()> {
+        match command {
+            Command::Upsert { .. }
+            | Command::Read { .. }
+            | Command::Delete { .. }
+            | Command::Count { .. }
+            | Command::Inspect { .. } => Ok(()),
+            Command::Batch { .. } => Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Nested batch commands are not supported inside a batch or transaction",
+            )),
+            Command::BeginTransaction { .. }
+            | Command::ExecuteInTransaction { .. }
+            | Command::CommitTransaction { .. }
+            | Command::RollbackTransaction { .. } => Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Nested transaction control commands are not supported inside a batch or transaction",
+            )),
+            _ => Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Only data commands (read, upsert, delete, count, inspect) are supported inside a batch or transaction",
+            )),
+        }
+    }
+
+    pub(super) fn inspect_drawer_in_database(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        context: ExecutionContext<'_>,
+    ) -> Result<DrawerInspectionMetrics> {
+        let physical_drawer_name =
+            routing::scoped_drawer_name(drawer_name, context.drawer_namespace);
+        {
+            let db = Self::read_lock(database_core)?;
+            let _ = db.flush_all_drawers_metadata();
+        }
+        let storage_dir = Self::read_lock(database_core)?.storage_directory_path();
+        let data_path = storage_dir.join(format!("{physical_drawer_name}.drw"));
+        let index_path = storage_dir.join(format!("{physical_drawer_name}_index.drw"));
+        let meta_path = storage_dir.join(format!("{physical_drawer_name}_meta.drw"));
+        let file_size = |path: &std::path::Path| -> Result<u64> {
+            match std::fs::metadata(path) {
+                Ok(meta) => Ok(meta.len()),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(0),
+                Err(error) => Err(error),
+            }
+        };
+        let data_bytes = file_size(&data_path)?;
+        let index_bytes = file_size(&index_path)?;
+        let meta_bytes = file_size(&meta_path)?;
+        let total_bytes = data_bytes
+            .saturating_add(index_bytes)
+            .saturating_add(meta_bytes);
+        let register_file_count = [&data_path, &index_path, &meta_path]
+            .iter()
+            .filter(|path| path.is_file())
+            .count();
+        let record_count = Self::count_in_database(database_core, drawer_name, None, None, context)?;
+
+        Ok(DrawerInspectionMetrics {
+            path: drawer_name.to_string(),
+            data_bytes,
+            index_bytes,
+            meta_bytes,
+            total_bytes,
+            record_count,
+            register_file_count,
+            tombstone_fragmentation_percent: None,
+        })
+    }
+
+    pub(super) fn execute_command_in_session(
+        session: &mut TransactionSession,
+        command: Command,
+        drawer_namespace: Option<&str>,
+    ) -> Result<CommandResult> {
+        Self::validate_transactional_command(&command)?;
+        let access_mode = Self::read_lock(&session.staging_db)?.access_mode();
+        command.validate_access_mode(access_mode)?;
+
+        session.run_staged_step(|staging_db| match command {
+            Command::Inspect { filter, options } => {
+                let selection = OperationSelection::from_filter(filter)?;
+                let drawer_name = selection.required_drawer("inspect")?;
+                let _ = options;
+                Self::inspect_drawer_in_database(
+                    staging_db,
+                    &drawer_name,
+                    ExecutionContext { drawer_namespace },
+                )
+                .map(InspectResult::Drawer)
+                .map(CommandResult::Inspect)
+            }
+            command => command_dispatch::execute_in_database::<SessionDatabaseExecutor>(
+                staging_db,
+                command,
+                drawer_namespace,
+            ),
+        })
+    }
+
+    pub(super) fn execute_batch_in_database(
+        database_core: &RwLock<Database>,
+        commands: Vec<Command>,
+        drawer_namespace: Option<&str>,
+    ) -> Result<BatchResult> {
+        let access_mode = Self::read_lock(database_core)?.access_mode();
+        for command in &commands {
+            Self::validate_transactional_command(command)?;
+            command.validate_access_mode(access_mode)?;
+        }
+        if commands.is_empty() {
+            return Ok(BatchResult {
+                results: Vec::new(),
+            });
+        }
+
+        let has_mutations = commands
+            .iter()
+            .any(|command| command.access_requirement().required_mode() == AccessMode::ReadWrite);
+
+        if has_mutations {
+            let tx_lock = Self::read_lock(database_core)?.write_tx_lock();
+            let _tx_guard = tx_lock
+                .lock()
+                .map_err(|_| Error::other("Wardrobe write transaction lock poisoned"))?;
+            let mut session = TransactionSession::begin(database_core)?;
+            let mut results = Vec::with_capacity(commands.len());
+            for command in commands {
+                results.push(Self::execute_command_in_session(
+                    &mut session,
+                    command,
+                    drawer_namespace,
+                )?);
+            }
+            session.commit_locked_to(database_core, Self::apply_wal_operations)?;
+            Ok(BatchResult { results })
+        } else {
+            let mut session = TransactionSession::begin(database_core)?;
+            let mut results = Vec::with_capacity(commands.len());
+            for command in commands {
+                results.push(Self::execute_command_in_session(
+                    &mut session,
+                    command,
+                    drawer_namespace,
+                )?);
+            }
+            Ok(BatchResult { results })
+        }
+    }
+}
+
+struct SessionDatabaseExecutor;
+
+impl command_dispatch::DatabaseCommandExecutor for SessionDatabaseExecutor {
+    fn upsert_in_database(
+        database: &RwLock<Database>,
+        drawer_name: &str,
+        payload: DocumentValue,
+        context: ExecutionContext<'_>,
+    ) -> Result<String> {
+        WardrobeEngine::upsert_in_database_unlogged(database, drawer_name, payload, context)
+    }
+
+    fn bulk_upsert_in_database(
+        database: &RwLock<Database>,
+        drawer_name: &str,
+        records: Vec<DocumentValue>,
+        atomic: bool,
+        context: ExecutionContext<'_>,
+    ) -> Result<Vec<String>> {
+        if !atomic {
+            let mut pointers = Vec::with_capacity(records.len());
+            for record in records {
+                pointers.push(WardrobeEngine::upsert_in_database_unlogged(
+                    database,
+                    drawer_name,
+                    record,
+                    context,
+                )?);
+            }
+            return Ok(pointers);
+        }
+        WardrobeEngine::bulk_upsert_in_database_unlogged(database, drawer_name, records, context)
+    }
+
+    fn find_all_in_database(
+        database: &RwLock<Database>,
+        drawer_name: &str,
+        context: ExecutionContext<'_>,
+        options: &OperationOptions,
+        hydrate: bool,
+    ) -> Result<Vec<DocumentValue>> {
+        WardrobeEngine::find_all_in_database(database, drawer_name, context, options, hydrate)
+    }
+
+    fn find_by_id_in_database(
+        database: &RwLock<Database>,
+        pointer: &str,
+        context: ExecutionContext<'_>,
+        options: &OperationOptions,
+        hydrate: bool,
+    ) -> Result<Option<DocumentValue>> {
+        WardrobeEngine::find_by_id_in_database(database, pointer, context, options, hydrate)
+    }
+
+    fn find_by_filter_in_database(
+        database: &RwLock<Database>,
+        drawer_name: &str,
+        filter: DocumentValue,
+        modifiers: Option<QueryModifiers>,
+        context: ExecutionContext<'_>,
+        options: &OperationOptions,
+        hydrate: bool,
+    ) -> Result<query::QueryRecords> {
+        WardrobeEngine::find_by_filter_in_database(
+            database,
+            drawer_name,
+            filter,
+            modifiers,
+            context,
+            options,
+            hydrate,
+        )
+    }
+
+    fn count_in_database(
+        database: &RwLock<Database>,
+        drawer_name: &str,
+        filter: Option<DocumentValue>,
+        modifiers: Option<QueryModifiers>,
+        context: ExecutionContext<'_>,
+    ) -> Result<usize> {
+        WardrobeEngine::count_in_database(database, drawer_name, filter, modifiers, context)
+    }
+
+    fn delete_by_id_in_database(
+        database: &RwLock<Database>,
+        locator: StorageLocator,
+        context: ExecutionContext<'_>,
+    ) -> Result<bool> {
+        let pointer = match locator {
+            StorageLocator::Inline(pointer) => pointer,
+            StorageLocator::Explicit { drawer, id } => pointer::format_pointer(&drawer, &id),
+        };
+        WardrobeEngine::delete_by_id_in_database_unlogged(database, &pointer, context)
+    }
+
+    fn delete_by_filter_in_database(
+        database: &RwLock<Database>,
+        drawer_name: &str,
+        filter: DocumentValue,
+        context: ExecutionContext<'_>,
+    ) -> Result<usize> {
+        WardrobeEngine::delete_by_filter_in_database_unlogged(database, drawer_name, filter, context)
+    }
+
+    fn manage_schema_in_database(
+        _database: &RwLock<Database>,
+        _drawer_name: &str,
+        _action: &str,
+        _kind: &str,
+        _field_name: &str,
+        _payload: Value,
+        _context: ExecutionContext<'_>,
+    ) -> Result<Value> {
+        Err(Error::new(
+            ErrorKind::InvalidInput,
+            "Schema management is not supported inside a batch or transaction",
+        ))
+    }
+
+    fn vacuum_drawer_in_database(
+        _database: &RwLock<Database>,
+        _drawer_name: &str,
+        _context: ExecutionContext<'_>,
+    ) -> Result<VacuumReport> {
+        Err(Error::new(
+            ErrorKind::InvalidInput,
+            "Compaction is not supported inside a batch or transaction",
+        ))
+    }
+
+    fn migrate_drawer_in_database(
+        _database: &RwLock<Database>,
+        _drawer_name: &str,
+        _context: ExecutionContext<'_>,
+    ) -> Result<VacuumReport> {
+        Err(Error::new(
+            ErrorKind::InvalidInput,
+            "Migration is not supported inside a batch or transaction",
+        ))
+    }
+
+    fn execute_batch_in_database(
+        _database: &RwLock<Database>,
+        _commands: Vec<Command>,
+        _context: ExecutionContext<'_>,
+    ) -> Result<BatchResult> {
+        Err(Error::new(
+            ErrorKind::InvalidInput,
+            "Nested batch commands are not supported inside a batch or transaction",
+        ))
+    }
 }
 
 impl command_dispatch::DatabaseCommandExecutor for WardrobeEngine {
@@ -1455,6 +2064,14 @@ impl command_dispatch::DatabaseCommandExecutor for WardrobeEngine {
     ) -> Result<VacuumReport> {
         WardrobeEngine::migrate_drawer_in_database(database, drawer_name, context)
     }
+
+    fn execute_batch_in_database(
+        database: &RwLock<Database>,
+        commands: Vec<Command>,
+        context: ExecutionContext<'_>,
+    ) -> Result<BatchResult> {
+        WardrobeEngine::execute_batch_in_database(database, commands, context.drawer_namespace)
+    }
 }
 
 impl wal::WalReplayExecutor for WardrobeEngine {
@@ -1505,5 +2122,43 @@ impl wal::WalReplayExecutor for WardrobeEngine {
             context,
         )
         .map(|_| ())
+    }
+
+    fn replay_put_record(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        record: DocumentValue,
+    ) -> Result<()> {
+        WardrobeEngine::apply_put_record(database_core, drawer_name, record)
+    }
+
+    fn replay_remove_record(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        record_key: &str,
+    ) -> Result<()> {
+        WardrobeEngine::apply_remove_record(database_core, drawer_name, record_key)
+    }
+
+    fn replay_mark_hidden_field(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        field_name: &str,
+    ) -> Result<()> {
+        WardrobeEngine::apply_mark_hidden_field(database_core, drawer_name, field_name)
+    }
+
+    fn replay_register_relationship_constraint(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        field_name: &str,
+        rule: Value,
+    ) -> Result<()> {
+        WardrobeEngine::apply_register_relationship_constraint(
+            database_core,
+            drawer_name,
+            field_name,
+            rule,
+        )
     }
 }

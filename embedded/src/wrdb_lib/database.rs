@@ -50,6 +50,10 @@ pub struct Database {
     wal_ops_threshold_count: u64,
     durability_policy: DurabilityPolicy,
     pub(crate) wal_journal: Option<WalJournal>,
+    commit_version: AtomicU64,
+    write_tx_lock: Arc<Mutex<()>>,
+    active_undo: Arc<Mutex<Option<wal::TransactionUndoLog>>>,
+    mutation_recorder: Arc<Mutex<Option<Vec<wal::TransactionWalOperation>>>>,
 }
 
 impl Database {
@@ -247,11 +251,155 @@ impl Database {
             wal_ops_threshold_count,
             durability_policy,
             wal_journal,
+            commit_version: AtomicU64::new(0),
+            write_tx_lock: Arc::new(Mutex::new(())),
+            active_undo: Arc::new(Mutex::new(None)),
+            mutation_recorder: Arc::new(Mutex::new(None)),
         };
 
         database.rebuild_reverse_relationship_index_from_disk()?;
 
         Ok(database)
+    }
+
+    pub(crate) fn initialize_staging_copy(
+        source: &Database,
+        staging_directory: &Path,
+    ) -> std::io::Result<Self> {
+        std::fs::create_dir_all(staging_directory)?;
+        source.copy_drawer_files_to(staging_directory)?;
+
+        let mut database = Self {
+            storage_directory: staging_directory.to_path_buf(),
+            access_mode: source.access_mode,
+            active_drawers: HashMap::new(),
+            reverse_relationship_index: ReverseRelationshipIndex::default(),
+            mutated_drawers: Mutex::new(HashSet::new()),
+            max_cached_drawers: source.max_cached_drawers,
+            access_clock: AtomicU64::new(0),
+            wal_bytes_since_checkpoint: AtomicU64::new(0),
+            wal_ops_since_checkpoint: AtomicU64::new(0),
+            wal_size_threshold_bytes: source.wal_size_threshold_bytes,
+            wal_ops_threshold_count: source.wal_ops_threshold_count,
+            durability_policy: source.durability_policy.clone(),
+            wal_journal: None,
+            commit_version: AtomicU64::new(source.commit_version()),
+            write_tx_lock: Arc::new(Mutex::new(())),
+            active_undo: Arc::new(Mutex::new(None)),
+            mutation_recorder: Arc::new(Mutex::new(None)),
+        };
+
+        database.rebuild_reverse_relationship_index_from_disk()?;
+        Ok(database)
+    }
+
+    pub(crate) fn access_mode(&self) -> AccessMode {
+        self.access_mode
+    }
+
+    pub(crate) fn commit_version(&self) -> u64 {
+        self.commit_version.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn bump_commit_version(&self) -> u64 {
+        self.commit_version.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub(crate) fn write_tx_lock(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.write_tx_lock)
+    }
+
+    pub(crate) fn active_undo(&self) -> Arc<Mutex<Option<wal::TransactionUndoLog>>> {
+        Arc::clone(&self.active_undo)
+    }
+
+    pub(crate) fn mutation_recorder(&self) -> Arc<Mutex<Option<Vec<wal::TransactionWalOperation>>>> {
+        Arc::clone(&self.mutation_recorder)
+    }
+
+    pub(crate) fn record_undo_entry(&self, entry: wal::UndoEntry) {
+        if let Ok(mut guard) = self.active_undo.lock() {
+            if let Some(undo_log) = guard.as_mut() {
+                undo_log.push(entry);
+            }
+        }
+    }
+
+    pub(crate) fn record_mutation_operation(&self, operation: wal::TransactionWalOperation) {
+        if let Ok(mut guard) = self.mutation_recorder.lock() {
+            if let Some(ops) = guard.as_mut() {
+                ops.push(operation);
+            }
+        }
+    }
+
+    pub(crate) fn drawer_exists_on_disk(&self, drawer_name: &str) -> bool {
+        self.active_drawers.contains_key(drawer_name)
+            || self.drawer_data_file_path(drawer_name).exists()
+            || self.drawer_index_file_path(drawer_name).exists()
+            || self.drawer_meta_file_path(drawer_name).exists()
+    }
+
+    fn drawer_meta_file_path(&self, drawer_name: &str) -> PathBuf {
+        self.storage_directory
+            .join(format!("{}_meta.drw", drawer_name))
+    }
+
+    pub(crate) fn remove_drawer_and_files(&mut self, drawer_name: &str) -> std::io::Result<()> {
+        self.active_drawers.remove(drawer_name);
+        if let Ok(mut mutated) = self.mutated_drawers.lock() {
+            mutated.remove(drawer_name);
+        }
+        for path in [
+            self.drawer_data_file_path(drawer_name),
+            self.drawer_index_file_path(drawer_name),
+            self.drawer_meta_file_path(drawer_name),
+        ] {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn flush_all_drawers_for_snapshot(&self) -> std::io::Result<()> {
+        if self.access_mode != AccessMode::ReadWrite {
+            return Ok(());
+        }
+        let drawers = self.get_all_drawers();
+        for (_name, drawer) in drawers {
+            let mut guard = drawer
+                .write()
+                .map_err(|_| Error::other("Wardrobe drawer lock was poisoned during snapshot flush"))?;
+            guard.commit()?;
+        }
+        Ok(())
+    }
+
+    fn copy_drawer_files_to(&self, destination_dir: &Path) -> std::io::Result<()> {
+        if !self.storage_directory.exists() {
+            return Ok(());
+        }
+        for entry_result in std::fs::read_dir(&self.storage_directory)? {
+            let entry = entry_result?;
+            let path = entry.path();
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) != Some("drw") {
+                continue;
+            }
+            let Some(file_name) = path.file_name() else {
+                continue;
+            };
+            if file_name == ".catalog.drw" {
+                continue;
+            }
+            std::fs::copy(&path, destination_dir.join(file_name))?;
+        }
+        Ok(())
     }
 
     pub fn load_drawer(

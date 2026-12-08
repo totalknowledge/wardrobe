@@ -48,6 +48,31 @@ pub(crate) trait WalReplayExecutor {
         filter: DocumentValue,
         context: ExecutionContext<'_>,
     ) -> Result<()>;
+
+    fn replay_put_record(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        record: DocumentValue,
+    ) -> Result<()>;
+
+    fn replay_remove_record(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        record_key: &str,
+    ) -> Result<()>;
+
+    fn replay_mark_hidden_field(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        field_name: &str,
+    ) -> Result<()>;
+
+    fn replay_register_relationship_constraint(
+        database_core: &RwLock<Database>,
+        drawer_name: &str,
+        field_name: &str,
+        rule: Value,
+    ) -> Result<()>;
 }
 
 pub(crate) fn recover_database<E>(database_core: &RwLock<Database>) -> Result<()>
@@ -250,6 +275,41 @@ where
                 drawer_namespace: drawer_namespace.as_deref(),
             };
             E::replay_delete_by_filter(database_core, drawer_name, filter.clone(), context)?;
+        }
+        TransactionWalOperation::PutRecord {
+            drawer_name,
+            record,
+        } => {
+            E::replay_put_record(database_core, drawer_name, record.clone())?;
+        }
+        TransactionWalOperation::RemoveRecord {
+            drawer_name,
+            record_key,
+        } => {
+            E::replay_remove_record(database_core, drawer_name, record_key)?;
+        }
+        TransactionWalOperation::MarkHiddenField {
+            drawer_name,
+            field_name,
+        } => {
+            E::replay_mark_hidden_field(database_core, drawer_name, field_name)?;
+        }
+        TransactionWalOperation::RegisterRelationshipConstraint {
+            drawer_name,
+            field_name,
+            rule,
+        } => {
+            E::replay_register_relationship_constraint(
+                database_core,
+                drawer_name,
+                field_name,
+                rule.clone(),
+            )?;
+        }
+        TransactionWalOperation::Batch { operations } => {
+            for inner in operations {
+                replay_wal_operation::<E>(database_core, inner)?;
+            }
         }
     }
 

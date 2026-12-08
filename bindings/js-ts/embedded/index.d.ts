@@ -1,6 +1,6 @@
 import type { RelationshipRequest } from '@wardrobe/client';
 
-export { WardrobeClient } from '@wardrobe/client';
+export { WardrobeClient, WardrobeTransaction } from '@wardrobe/client';
 export type {
   AccessMode,
   ClientOptions,
@@ -12,6 +12,7 @@ export type {
   OperationFilter,
   StorageInventory,
   StatusRequest,
+  TransactionResult,
   RelationshipRequest,
   WardrobeBinaryInput,
   WardrobeDocumentValue,

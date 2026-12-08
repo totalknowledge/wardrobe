@@ -204,6 +204,17 @@ struct DrawerTestMetrics {
     persist_metadata_calls: usize,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct DrawerMetadataSnapshot {
+    pub(crate) hidden_fields: HashSet<String>,
+    pub(crate) relationship_constraints: BTreeMap<String, Value>,
+    pub(crate) delete_rules: BTreeMap<String, Value>,
+    pub(crate) cascade_delete_rules: BTreeMap<String, bool>,
+    pub(crate) schema: Option<Value>,
+    pub(crate) unique_constraints: Vec<String>,
+    pub(crate) timestamps_enabled: bool,
+}
+
 pub use wardrobe_client::VacuumReport;
 
 pub struct Drawer {

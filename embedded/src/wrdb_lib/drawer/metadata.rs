@@ -716,6 +716,32 @@ impl Drawer {
         Ok(())
     }
 
+    pub(crate) fn metadata_snapshot(&self) -> DrawerMetadataSnapshot {
+        DrawerMetadataSnapshot {
+            hidden_fields: self.hidden_fields.clone(),
+            relationship_constraints: self.relationship_constraints.clone(),
+            delete_rules: self.delete_rules.clone(),
+            cascade_delete_rules: self.cascade_delete_rules.clone(),
+            schema: self.schema.clone(),
+            unique_constraints: self.unique_constraints.clone(),
+            timestamps_enabled: self.timestamps_enabled,
+        }
+    }
+
+    pub(crate) fn restore_metadata_snapshot(
+        &mut self,
+        snapshot: DrawerMetadataSnapshot,
+    ) -> std::io::Result<()> {
+        self.hidden_fields = snapshot.hidden_fields;
+        self.relationship_constraints = snapshot.relationship_constraints;
+        self.delete_rules = snapshot.delete_rules;
+        self.cascade_delete_rules = snapshot.cascade_delete_rules;
+        self.schema = snapshot.schema;
+        self.unique_constraints = snapshot.unique_constraints;
+        self.timestamps_enabled = snapshot.timestamps_enabled;
+        self.persist_metadata()
+    }
+
     pub fn checkpoint(&mut self) -> std::io::Result<()> {
         self.commit()
     }

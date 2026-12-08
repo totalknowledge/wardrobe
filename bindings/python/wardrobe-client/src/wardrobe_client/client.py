@@ -213,3 +213,120 @@ class WardrobeClient:
 
     def status(self, request="Storage"):
         return command_result(self.execute({"status": request}), "status")
+
+    def batch(self, commands):
+        if not isinstance(commands, (list, tuple)):
+            raise TypeError("batch commands must be a list or tuple")
+        return command_result(self.execute({"batch": {"commands": list(commands)}}), "batch")
+
+    def begin_transaction(self, scope=None):
+        body = {} if scope is None else {"scope": scope}
+        result = command_result(self.execute({"begin_transaction": body}), "transaction")
+        return WardrobeTransaction(self, result["transaction_id"])
+
+
+class WardrobeTransaction:
+    def __init__(self, client, transaction_id):
+        self._client = client
+        self.id = transaction_id
+        self._finished = False
+
+    @property
+    def finished(self):
+        return self._finished
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        if not self._finished:
+            try:
+                self.rollback()
+            except Exception:
+                pass
+        return False
+
+    def execute(self, command):
+        return self._client.execute(
+            {
+                "execute_in_transaction": {
+                    "transaction_id": self.id,
+                    "command": normalize_payload_input(command),
+                }
+            }
+        )
+
+    def upsert(self, payload, filter=None, options=None):
+        result = self.execute(
+            {
+                "upsert": {
+                    "payload": normalize_payload_input(payload),
+                    "filter": normalize_filter(filter),
+                    "options": normalize_options(options),
+                }
+            }
+        )
+        return command_result(result, "upsert")
+
+    def upsert_json(self, payload_json, filter=None, options=None):
+        return self.upsert(parse_json_str(payload_json, allow_scalars=False), filter, options)
+
+    def read(self, filter=None, options=None):
+        result = self.execute(
+            {"read": {"filter": normalize_filter(filter), "options": normalize_options(options)}}
+        )
+        return command_result(result, "read")
+
+    def read_json(self, filter_json=None, options=None):
+        return self.read(_parse_optional_filter_json(filter_json), options)
+
+    def delete(self, filter=None, options=None):
+        result = self.execute(
+            {
+                "delete": {
+                    "filter": normalize_filter(filter),
+                    "options": normalize_options(options),
+                }
+            }
+        )
+        return command_result(result, "delete")
+
+    def delete_json(self, filter_json=None, options=None):
+        return self.delete(_parse_optional_filter_json(filter_json), options)
+
+    def inspect(self, filter=None, options=None):
+        result = self.execute(
+            {
+                "inspect": {
+                    "filter": normalize_filter(filter),
+                    "options": normalize_options(options),
+                }
+            }
+        )
+        return command_result(result, "inspect")
+
+    def inspect_json(self, filter_json=None, options=None):
+        return self.inspect(_parse_optional_filter_json(filter_json), options)
+
+    def count(self, filter=None, options=None):
+        result = self.execute(
+            {"count": {"filter": normalize_filter(filter), "options": normalize_options(options)}}
+        )
+        return command_result(result, "count")
+
+    def count_json(self, filter_json=None, options=None):
+        return self.count(_parse_optional_filter_json(filter_json), options)
+
+    def commit(self):
+        self._finished = True
+        return command_result(
+            self._client.execute({"commit_transaction": {"transaction_id": self.id}}),
+            "transaction",
+        )
+
+    def rollback(self):
+        self._finished = True
+        return command_result(
+            self._client.execute({"rollback_transaction": {"transaction_id": self.id}}),
+            "transaction",
+        )

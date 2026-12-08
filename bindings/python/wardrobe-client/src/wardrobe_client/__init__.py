@@ -1,4 +1,4 @@
-from .client import WardrobeClient
+from .client import WardrobeClient, WardrobeTransaction
 from .model import (
     normalize_filter,
     normalize_filter_bytes,
@@ -9,6 +9,7 @@ from .model import (
 
 __all__ = [
     "WardrobeClient",
+    "WardrobeTransaction",
     "normalize_filter",
     "normalize_filter_bytes",
     "normalize_options",

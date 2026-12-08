@@ -563,6 +563,161 @@ class WardrobeClient {
     });
     return commandResult(res, 'status');
   }
+
+  async batch(commands) {
+    if (!Array.isArray(commands)) {
+      throw new TypeError('batch commands must be an array');
+    }
+    const res = await this.execute({
+      batch: { commands }
+    });
+    return commandResult(res, 'batch');
+  }
+
+  async beginTransaction(scope) {
+    const body = scope === undefined || scope === null ? {} : { scope };
+    const res = await this.execute({
+      begin_transaction: body
+    });
+    const tx = commandResult(res, 'transaction');
+    return new WardrobeTransaction(this, tx.transaction_id);
+  }
+
+  async transaction(fn, scope) {
+    if (typeof fn !== 'function') {
+      throw new TypeError('transaction callback must be a function');
+    }
+    const tx = await this.beginTransaction(scope);
+    try {
+      const value = await fn(tx);
+      if (!tx.finished) {
+        await tx.commit();
+      }
+      return value;
+    } catch (error) {
+      if (!tx.finished) {
+        try {
+          await tx.rollback();
+        } catch {
+          // Preserve original error
+        }
+      }
+      throw error;
+    }
+  }
+}
+
+class WardrobeTransaction {
+  constructor(client, transactionId) {
+    this.client = client;
+    this.id = transactionId;
+    this.finished = false;
+  }
+
+  async execute(command) {
+    const normalizedCommand = isBinaryInput(command) || typeof command === 'string'
+      ? normalizePayloadInput(command)
+      : command;
+    return this.client.execute({
+      execute_in_transaction: {
+        transaction_id: this.id,
+        command: normalizedCommand
+      }
+    });
+  }
+
+  async upsert(payload, filter, options) {
+    const normalizedPayload = isBinaryInput(payload) || typeof payload === 'string'
+      ? normalizePayloadInput(payload)
+      : payload;
+    const res = await this.execute({
+      upsert: {
+        payload: normalizedPayload,
+        filter: normalizeFilter(filter),
+        options: normalizeOptions(options)
+      }
+    });
+    return commandResult(res, 'upsert');
+  }
+
+  async upsertJSON(payloadJson, filter, options) {
+    if (typeof payloadJson !== 'string') {
+      throw new TypeError('payloadJson must be a UTF-8 JSON string');
+    }
+    return this.upsert(parseJsonString(payloadJson, false), filter, options);
+  }
+
+  async read(filter, options) {
+    const res = await this.execute({
+      read: {
+        filter: normalizeFilter(filter),
+        options: normalizeOptions(options)
+      }
+    });
+    return unwrapReadResult(commandResult(res, 'read'));
+  }
+
+  async readJSON(filterJson, options) {
+    return this.read(parseOptionalFilterJson(filterJson), options);
+  }
+
+  async delete(filter, options) {
+    const res = await this.execute({
+      delete: {
+        filter: normalizeFilter(filter),
+        options: normalizeOptions(options)
+      }
+    });
+    return commandResult(res, 'delete');
+  }
+
+  async deleteJSON(filterJson, options) {
+    return this.delete(parseOptionalFilterJson(filterJson), options);
+  }
+
+  async inspect(filter, options) {
+    const res = await this.execute({
+      inspect: {
+        filter: normalizeFilter(filter),
+        options: normalizeOptions(options)
+      }
+    });
+    return commandResult(res, 'inspect');
+  }
+
+  async inspectJSON(filterJson, options) {
+    return this.inspect(parseOptionalFilterJson(filterJson), options);
+  }
+
+  async count(filter, options) {
+    const res = await this.execute({
+      count: {
+        filter: normalizeFilter(filter),
+        options: normalizeOptions(options)
+      }
+    });
+    return commandResult(res, 'count');
+  }
+
+  async countJSON(filterJson, options) {
+    return this.count(parseOptionalFilterJson(filterJson), options);
+  }
+
+  async commit() {
+    this.finished = true;
+    const res = await this.client.execute({
+      commit_transaction: { transaction_id: this.id }
+    });
+    return commandResult(res, 'transaction');
+  }
+
+  async rollback() {
+    this.finished = true;
+    const res = await this.client.execute({
+      rollback_transaction: { transaction_id: this.id }
+    });
+    return commandResult(res, 'transaction');
+  }
 }
 
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -1036,6 +1191,7 @@ module.exports = {
   PACKAGE_NAME,
   PACKAGE_VERSION,
   WardrobeClient,
+  WardrobeTransaction,
   classifyConnectionTarget,
   normalizeFilter,
   normalizeFilterBytesInput,

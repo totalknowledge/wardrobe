@@ -190,6 +190,10 @@ const HELP_TEXT: &str = r#"wardrobe:
         Delete documents from a drawer matching a specific structural ID or JSON filter criteria.
         Example: delete my_wardrobe/my_bay/user '{"_id": "user-02"}'
 
+    batch <json_commands_array>
+        Execute an array of canonical JSON commands atomically as a single transaction.
+        Example: batch '[{"upsert":{"payload":{"_id":"u1","name":"Alice"},"filter":{"Drawer":"users"},"options":{}}}]'
+
     ===========================================================================
     SCHEMA ENGINE & RELATIONSHIP MANAGEMENT
     ===========================================================================
@@ -894,6 +898,29 @@ fn normalized_certificate_serial(serial: &str) -> String {
         .collect()
 }
 
+fn run_batch_command(client: &WardrobeClient, parts: &[String], pretty: bool) -> io::Result<()> {
+    let raw_commands = parts.get(1).ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            "batch requires a JSON array of canonical commands",
+        )
+    })?;
+    let parsed_value = parse_json_arg(raw_commands, "batch commands")?;
+    let Value::Array(items) = parsed_value else {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "batch commands must be a JSON array",
+        ));
+    };
+    let mut commands = Vec::with_capacity(items.len());
+    for item in items {
+        let doc_value = DocumentValue::from_json_value(item)?;
+        commands.push(wardrobe_embedded::Command::from_document_value(doc_value)?);
+    }
+    let result = client.batch(commands).map_err(client_error)?;
+    print_json(&result, pretty)
+}
+
 pub fn run_command(client: &WardrobeClient, parts: &[String], pretty: bool) -> io::Result<()> {
     if parts.is_empty() {
         return Ok(());
@@ -915,6 +942,7 @@ pub fn run_command(client: &WardrobeClient, parts: &[String], pretty: bool) -> i
         "read" => run_read_command(client, parts, pretty),
         "count" => run_count_command(client, parts, pretty),
         "upsert" => run_upsert_command(client, parts, pretty),
+        "batch" => run_batch_command(client, parts, pretty),
         "create" => {
             if parts
                 .get(1)

@@ -6,8 +6,8 @@ use std::path::Path;
 
 pub use crate as wardrobe_embedded;
 pub use wardrobe_client::{
-    AccessMode, AccessModeError, AlterRequest, BackupArchive, BackupArchiveFile, Binary,
-    BinarySubtype, Bson, BsonDocument, CheckEntry, CheckReport, Command, CommandAccess,
+    AccessMode, AccessModeError, AlterRequest, BackupArchive, BackupArchiveFile, BatchResult,
+    Binary, BinarySubtype, Bson, BsonDocument, CheckEntry, CheckReport, Command, CommandAccess,
     CommandResult, CompactMode, CompactRequest, ConnectionTarget, CreateRequest, CreateResult,
     DEFAULT_NETWORK_PORT, DeleteResult, DocumentMap, DocumentValue, DrawerInspectionMetrics,
     DriverKind, DropRequest, FilterInput, InspectResult, NormalizedPayload, OperationFilter,
@@ -15,9 +15,9 @@ pub use wardrobe_client::{
     PayloadEncoding, PayloadInput, PermissionRequest, PermissionScopeDescriptor, ProtocolFrame,
     ProtocolOpcode, QueryModifiers, ReadResult, RestoreReport, ReturnShape, StatusRequest,
     StatusRequestOutput, StorageCoordinate, StorageDiagnosis, StorageInventory, StorageLocator,
-    StorageScope, TypedStatusRequest, UpsertResult, VacuumReport, WalVerification, bson,
-    detect_payload_encoding, normalize_filter_bytes, normalize_payload_bytes,
-    normalized_payload_to_json_value, parse_json_str,
+    StorageScope, TransactionResult, TransactionStatus, TypedStatusRequest, UpsertResult,
+    VacuumReport, WalVerification, bson, detect_payload_encoding, normalize_filter_bytes,
+    normalize_payload_bytes, normalized_payload_to_json_value, parse_json_str,
 };
 
 #[doc(hidden)]
@@ -25,7 +25,7 @@ pub mod wrdb_lib;
 
 pub mod engine;
 
-pub use engine::{WardrobeEngine, WardrobeEngineBuilder};
+pub use engine::{WardrobeEngine, WardrobeEngineBuilder, WardrobeTransaction};
 pub use wrdb_lib::application_logging::{
     ApplicationLogDestination, ApplicationLogEvent, ApplicationLogFormat, ApplicationLogLevel,
     ApplicationLoggingConfig, application_logging_is_configured, emit_application_log,
@@ -362,6 +362,39 @@ impl WardrobeClient {
         })
     }
 
+    pub fn batch(&self, commands: Vec<Command>) -> Result<BatchResult> {
+        expect_client_result!(
+            self.execute_command(Command::Batch { commands }),
+            Batch
+        )
+    }
+
+    pub fn begin_transaction(&self) -> Result<WardrobeClientTransaction<'_>> {
+        self.begin_transaction_internal(None)
+    }
+
+    pub fn begin_transaction_in_scope(
+        &self,
+        scope: StorageScope,
+    ) -> Result<WardrobeClientTransaction<'_>> {
+        self.begin_transaction_internal(Some(scope))
+    }
+
+    fn begin_transaction_internal(
+        &self,
+        scope: Option<StorageScope>,
+    ) -> Result<WardrobeClientTransaction<'_>> {
+        let started = expect_client_result!(
+            self.execute_command(Command::BeginTransaction { scope }),
+            Transaction
+        )?;
+        Ok(WardrobeClientTransaction {
+            client: self,
+            transaction_id: started.transaction_id,
+            finished: false,
+        })
+    }
+
     pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
         match &self.backend {
             ClientBackend::Local(engine) => engine.execute_command(command),
@@ -405,6 +438,173 @@ impl WardrobeClient {
         match self.backend {
             ClientBackend::Local(engine) => engine.close_checked(),
             ClientBackend::Remote(_) => Ok(()),
+        }
+    }
+}
+
+pub struct WardrobeClientTransaction<'a> {
+    client: &'a WardrobeClient,
+    transaction_id: String,
+    finished: bool,
+}
+
+impl<'a> WardrobeClientTransaction<'a> {
+    pub fn transaction_id(&self) -> &str {
+        &self.transaction_id
+    }
+
+    pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
+        self.client.execute_command(Command::ExecuteInTransaction {
+            transaction_id: self.transaction_id.clone(),
+            command: Box::new(command),
+        })
+    }
+
+    pub fn upsert<P, F, O>(&self, payload: P, filter: F, options: O) -> Result<UpsertResult>
+    where
+        P: PayloadInput,
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Upsert {
+                payload: payload.into_document_value()?,
+                filter: filter.into_operation_filter()?,
+                options: options.into(),
+            }),
+            Upsert
+        )
+    }
+
+    pub fn upsert_json<F, O>(
+        &self,
+        payload_json: &str,
+        filter: F,
+        options: O,
+    ) -> Result<UpsertResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        let payload = DocumentValue::from_json_value(parse_json_str(payload_json, false)?)?;
+        self.upsert(payload, filter, options)
+    }
+
+    pub fn read<F, O>(&self, filter: F, options: O) -> Result<ReadResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Read {
+                filter: filter.into_operation_filter()?,
+                options: options.into(),
+            }),
+            Read
+        )
+    }
+
+    pub fn read_json<O>(&self, filter_json: &str, options: O) -> Result<ReadResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.read(filter, options)
+    }
+
+    pub fn count<F, O>(&self, filter: F, options: O) -> Result<usize>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Count {
+                filter: filter.into_operation_filter()?,
+                options: options.into(),
+            }),
+            Count
+        )
+    }
+
+    pub fn count_json<O>(&self, filter_json: &str, options: O) -> Result<usize>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.count(filter, options)
+    }
+
+    pub fn delete<F, O>(&self, filter: F, options: O) -> Result<DeleteResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Delete {
+                filter: filter.into_operation_filter()?,
+                options: options.into(),
+            }),
+            Delete
+        )
+    }
+
+    pub fn delete_json<O>(&self, filter_json: &str, options: O) -> Result<DeleteResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.delete(filter, options)
+    }
+
+    pub fn inspect<F, O>(&self, filter: F, options: O) -> Result<InspectResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Inspect {
+                filter: filter.into_operation_filter()?,
+                options: options.into(),
+            }),
+            Inspect
+        )
+    }
+
+    pub fn inspect_json<O>(&self, filter_json: &str, options: O) -> Result<InspectResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.inspect(filter, options)
+    }
+
+    pub fn commit(mut self) -> Result<TransactionResult> {
+        self.finished = true;
+        expect_client_result!(
+            self.client.execute_command(Command::CommitTransaction {
+                transaction_id: self.transaction_id.clone(),
+            }),
+            Transaction
+        )
+    }
+
+    pub fn rollback(mut self) -> Result<TransactionResult> {
+        self.finished = true;
+        expect_client_result!(
+            self.client.execute_command(Command::RollbackTransaction {
+                transaction_id: self.transaction_id.clone(),
+            }),
+            Transaction
+        )
+    }
+}
+
+impl Drop for WardrobeClientTransaction<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.client.execute_command(Command::RollbackTransaction {
+                transaction_id: self.transaction_id.clone(),
+            });
         }
     }
 }

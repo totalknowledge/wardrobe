@@ -1,8 +1,8 @@
 use super::{
-    AlterRequest, BackupArchive, CheckReport, Command, CommandResult, CompactMode, CompactRequest,
-    CreateRequest, CreateResult, DeleteResult, DrawerInspectionMetrics, DropRequest, InspectResult,
-    OperationFilter, OperationOptions, PaginatedReadResult, ReadResult, RestoreReport,
-    StatusRequest, StorageDiagnosis, UpsertResult,
+    AlterRequest, BackupArchive, BatchResult, CheckReport, Command, CommandResult, CompactMode,
+    CompactRequest, CreateRequest, CreateResult, DeleteResult, DrawerInspectionMetrics,
+    DropRequest, InspectResult, OperationFilter, OperationOptions, PaginatedReadResult,
+    ReadResult, RestoreReport, StatusRequest, StorageDiagnosis, TransactionResult, UpsertResult,
 };
 use crate::engine::{
     OperationSelection, ReturnShapeResolution, UpsertContext, merge_payload_into_record,
@@ -74,6 +74,14 @@ pub(crate) trait BoundaryCommandExecutor {
     fn execute(&self, coordinate: StorageCoordinate, command: Command) -> Result<CommandResult>;
     fn execute_in_scope(&self, scope: StorageScope, command: Command) -> Result<CommandResult>;
     fn execute_local(&self, command: Command) -> Result<CommandResult>;
+    fn begin_transaction(&self, scope: Option<StorageScope>) -> Result<TransactionResult>;
+    fn execute_in_transaction(
+        &self,
+        transaction_id: &str,
+        command: Command,
+    ) -> Result<CommandResult>;
+    fn commit_transaction(&self, transaction_id: &str) -> Result<TransactionResult>;
+    fn rollback_transaction(&self, transaction_id: &str) -> Result<TransactionResult>;
 }
 
 pub(crate) trait DatabaseCommandExecutor {
@@ -160,6 +168,12 @@ pub(crate) trait DatabaseCommandExecutor {
         drawer_name: &str,
         context: ExecutionContext<'_>,
     ) -> Result<VacuumReport>;
+
+    fn execute_batch_in_database(
+        database: &RwLock<Database>,
+        commands: Vec<Command>,
+        context: ExecutionContext<'_>,
+    ) -> Result<BatchResult>;
 }
 
 pub(crate) fn execute_command<E>(engine: &E, command: Command) -> Result<CommandResult>
@@ -209,19 +223,33 @@ where
             command,
         } => engine.execute(coordinate, *command),
         Command::ExecuteInScope { scope, command } => engine.execute_in_scope(scope, *command),
+        Command::BeginTransaction { scope } => engine
+            .begin_transaction(scope)
+            .map(CommandResult::Transaction),
+        Command::ExecuteInTransaction {
+            transaction_id,
+            command,
+        } => engine.execute_in_transaction(&transaction_id, *command),
+        Command::CommitTransaction { transaction_id } => engine
+            .commit_transaction(&transaction_id)
+            .map(CommandResult::Transaction),
+        Command::RollbackTransaction { transaction_id } => engine
+            .rollback_transaction(&transaction_id)
+            .map(CommandResult::Transaction),
         command => engine.execute_local(command),
     }
 }
 
 fn should_append_boundary_wal(command: &Command) -> bool {
-    matches!(
-        command,
+    match command {
         Command::Upsert { .. }
-            | Command::Delete { .. }
-            | Command::Compact(_)
-            | Command::Alter(_)
-            | Command::Drop(DropRequest::SchemaRule { .. })
-    )
+        | Command::Delete { .. }
+        | Command::Compact(_)
+        | Command::Alter(_)
+        | Command::Drop(DropRequest::SchemaRule { .. }) => true,
+        Command::Batch { commands } => commands.iter().any(should_append_boundary_wal),
+        _ => false,
+    }
 }
 
 fn execute_create_command<E>(engine: &E, request: CreateRequest) -> Result<CommandResult>
@@ -380,6 +408,9 @@ where
             context,
         )
         .map(CommandResult::Drop),
+        Command::Batch { commands } => {
+            E::execute_batch_in_database(database, commands, context).map(CommandResult::Batch)
+        }
         Command::Inspect { .. }
         | Command::Backup { .. }
         | Command::Restore { .. }
@@ -388,11 +419,15 @@ where
         | Command::Grant(_)
         | Command::Revoke(_)
         | Command::Status(_)
+        | Command::BeginTransaction { .. }
+        | Command::ExecuteInTransaction { .. }
+        | Command::CommitTransaction { .. }
+        | Command::RollbackTransaction { .. }
         | Command::ExecuteForTenant { .. }
         | Command::Execute { .. }
         | Command::ExecuteInScope { .. } => Err(Error::new(
             ErrorKind::InvalidInput,
-            "Catalog, status, diagnostics, recovery, and scoped command routing is only available at the WardrobeEngine boundary",
+            "Catalog, status, diagnostics, recovery, transaction control, and scoped command routing is only available at the WardrobeEngine boundary",
         )),
     }
 }
@@ -791,6 +826,16 @@ pub(crate) fn validate_command_against_registry(
         return Ok(());
     }
 
+    if let Command::Batch { commands } = command {
+        for inner in commands {
+            if matches!(inner, Command::Upsert { .. }) && registry.contains_schema(database, schema) {
+                continue;
+            }
+            validate_command_against_registry(registry, database, schema, inner)?;
+        }
+        return Ok(());
+    }
+
     let Some(drawer_name) = command_drawer_name(command) else {
         return Ok(());
     };
@@ -820,9 +865,9 @@ pub(crate) fn command_drawer_name(command: &Command) -> Option<String> {
         Command::Compact(CompactRequest::Drawer { drawer_name, .. }) => Some(drawer_name.clone()),
         Command::Alter(AlterRequest::SchemaRule { drawer_name, .. })
         | Command::Drop(DropRequest::SchemaRule { drawer_name, .. }) => Some(drawer_name.clone()),
-        Command::Execute { command, .. } | Command::ExecuteInScope { command, .. } => {
-            command_drawer_name(command)
-        }
+        Command::Execute { command, .. }
+        | Command::ExecuteInScope { command, .. }
+        | Command::ExecuteInTransaction { command, .. } => command_drawer_name(command),
         Command::Create(_)
         | Command::Drop(_)
         | Command::Grant(_)
@@ -830,7 +875,11 @@ pub(crate) fn command_drawer_name(command: &Command) -> Option<String> {
         | Command::ExecuteForTenant { .. }
         | Command::Status(_)
         | Command::Backup { .. }
-        | Command::Restore { .. } => None,
+        | Command::Restore { .. }
+        | Command::Batch { .. }
+        | Command::BeginTransaction { .. }
+        | Command::CommitTransaction { .. }
+        | Command::RollbackTransaction { .. } => None,
     }
 }
 
@@ -1146,6 +1195,42 @@ mod tests {
             self.record(format!("execute_local:{:?}", command_drawer_name(&command)));
             Ok(CommandResult::Count(44))
         }
+
+        fn begin_transaction(&self, scope: Option<StorageScope>) -> Result<TransactionResult> {
+            self.record(format!("begin_transaction:{scope:?}"));
+            Ok(TransactionResult {
+                transaction_id: "tx-fake".to_string(),
+                status: super::super::TransactionStatus::Active,
+            })
+        }
+
+        fn execute_in_transaction(
+            &self,
+            transaction_id: &str,
+            command: Command,
+        ) -> Result<CommandResult> {
+            self.record(format!(
+                "execute_in_transaction:{transaction_id}:{:?}",
+                command_drawer_name(&command)
+            ));
+            Ok(CommandResult::Count(55))
+        }
+
+        fn commit_transaction(&self, transaction_id: &str) -> Result<TransactionResult> {
+            self.record(format!("commit_transaction:{transaction_id}"));
+            Ok(TransactionResult {
+                transaction_id: transaction_id.to_string(),
+                status: super::super::TransactionStatus::Committed,
+            })
+        }
+
+        fn rollback_transaction(&self, transaction_id: &str) -> Result<TransactionResult> {
+            self.record(format!("rollback_transaction:{transaction_id}"));
+            Ok(TransactionResult {
+                transaction_id: transaction_id.to_string(),
+                status: super::super::TransactionStatus::RolledBack,
+            })
+        }
     }
 
     struct FakeDatabaseExecutor;
@@ -1297,6 +1382,22 @@ mod tests {
             _context: ExecutionContext<'_>,
         ) -> Result<VacuumReport> {
             Ok(vacuum_report())
+        }
+
+        fn execute_batch_in_database(
+            database: &RwLock<Database>,
+            commands: Vec<Command>,
+            context: ExecutionContext<'_>,
+        ) -> Result<BatchResult> {
+            let mut results = Vec::with_capacity(commands.len());
+            for command in commands {
+                results.push(execute_in_database::<Self>(
+                    database,
+                    command,
+                    context.drawer_namespace,
+                )?);
+            }
+            Ok(BatchResult { results })
         }
     }
 

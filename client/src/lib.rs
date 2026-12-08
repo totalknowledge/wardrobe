@@ -5,7 +5,7 @@ pub mod wrdb_lib;
 
 pub use bson;
 pub use bson::{Bson, Document as BsonDocument};
-pub use client::WardrobeClient;
+pub use client::{RemoteTransaction, WardrobeClient};
 pub use wrdb_lib::command::model;
 pub use wrdb_lib::{connection, driver, network, protocol, unix};
 

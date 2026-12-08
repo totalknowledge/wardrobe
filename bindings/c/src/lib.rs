@@ -559,6 +559,264 @@ pub unsafe extern "C" fn wardrobe_count_json(
     })
 }
 
+fn parse_batch_commands(bytes: &[u8]) -> Result<Vec<Command>> {
+    match wardrobe_embedded::normalize_payload_bytes(bytes)? {
+        wardrobe_embedded::NormalizedPayload::Bson(mut document) => {
+            if let Some(wardrobe_embedded::Bson::Document(batch_doc)) = document.remove("batch") {
+                return match Command::from_bson_document({
+                    let mut root = wardrobe_embedded::BsonDocument::new();
+                    root.insert("batch", wardrobe_embedded::Bson::Document(batch_doc));
+                    root
+                })? {
+                    Command::Batch { commands } => Ok(commands),
+                    _ => unreachable!(),
+                };
+            }
+            if let Some(wardrobe_embedded::Bson::Array(raw_commands)) = document.remove("commands")
+            {
+                let mut commands = Vec::with_capacity(raw_commands.len());
+                for item in raw_commands {
+                    let wardrobe_embedded::Bson::Document(doc) = item else {
+                        return Err(Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "batch command entries must be BSON documents",
+                        ));
+                    };
+                    commands.push(Command::from_bson_document(doc)?);
+                }
+                return Ok(commands);
+            }
+            Err(Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "batch BSON payload must contain a 'commands' array",
+            ))
+        }
+        wardrobe_embedded::NormalizedPayload::Json(value) => match value {
+            serde_json::Value::Array(items) => {
+                let mut commands = Vec::with_capacity(items.len());
+                for item in items {
+                    let doc_value = DocumentValue::from_json_value(item)?;
+                    commands.push(Command::from_document_value(doc_value)?);
+                }
+                Ok(commands)
+            }
+            serde_json::Value::Object(mut map) => {
+                if let Some(serde_json::Value::Array(items)) = map.remove("commands") {
+                    let mut commands = Vec::with_capacity(items.len());
+                    for item in items {
+                        let doc_value = DocumentValue::from_json_value(item)?;
+                        commands.push(Command::from_document_value(doc_value)?);
+                    }
+                    return Ok(commands);
+                }
+                let doc_value = DocumentValue::from_json_value(serde_json::Value::Object(map))?;
+                match Command::from_document_value(doc_value)? {
+                    Command::Batch { commands } => Ok(commands),
+                    _ => Err(Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "batch payload must be a JSON array of commands or a batch command object",
+                    )),
+                }
+            }
+            _ => Err(Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "batch payload must be a JSON array of commands",
+            )),
+        },
+    }
+}
+
+/// # Safety
+/// `handle` must be a live client handle. `commands_json` must be NUL-terminated UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_batch_json(
+    handle: *mut WardrobeCClient,
+    commands_json: *const c_char,
+) -> *mut c_char {
+    json_result(|| {
+        let handle = unsafe { live_handle(handle) }?;
+        let text = unsafe { input(commands_json) }?;
+        let commands = parse_batch_commands(text.as_bytes())?;
+        handle.client.execute_command(Command::Batch { commands })
+    })
+}
+
+/// # Safety
+/// `handle` must be a live client handle. Non-null byte slices must be readable for
+/// their declared lengths. Output pointers must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_batch(
+    handle: *mut WardrobeCClient,
+    commands: *const u8,
+    commands_length: usize,
+    out_result: *mut *mut u8,
+    out_result_length: *mut usize,
+    out_error: *mut *mut c_char,
+) -> c_int {
+    unsafe {
+        bson_buffer_result(out_result, out_result_length, out_error, || {
+            let handle = live_handle(handle)?;
+            let bytes = required_bytes(commands, commands_length, "batch commands")?;
+            let parsed = parse_batch_commands(bytes)?;
+            handle
+                .client
+                .execute_command(Command::Batch { commands: parsed })?
+                .to_bson_vec()
+        })
+    }
+}
+
+/// # Safety
+/// `handle` must be a live client handle. A non-null `out_error` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_begin_transaction(
+    handle: *mut WardrobeCClient,
+    out_error: *mut *mut c_char,
+) -> *mut c_char {
+    if !out_error.is_null() {
+        unsafe { out_error.write(ptr::null_mut()) };
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<String> {
+        let handle = unsafe { live_handle(handle) }?;
+        match handle
+            .client
+            .execute_command(Command::BeginTransaction { scope: None })?
+        {
+            CommandResult::Transaction(tx) => Ok(tx.transaction_id),
+            _ => Err(Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Wardrobe returned an unexpected result for BeginTransaction",
+            )),
+        }
+    }));
+    match result {
+        Ok(Ok(tx_id)) => owned_string(tx_id),
+        Ok(Err(error)) => {
+            if !out_error.is_null() {
+                unsafe { out_error.write(error_json(error)) };
+            }
+            ptr::null_mut()
+        }
+        Err(_) => {
+            if !out_error.is_null() {
+                unsafe { out_error.write(error_json("Wardrobe client panicked")) };
+            }
+            ptr::null_mut()
+        }
+    }
+}
+
+/// # Safety
+/// `handle` must be a live client handle. Non-null strings must be NUL-terminated UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_transaction_execute_json(
+    handle: *mut WardrobeCClient,
+    transaction_id: *const c_char,
+    command_json: *const c_char,
+) -> *mut c_char {
+    json_result(|| {
+        let handle = unsafe { live_handle(handle) }?;
+        let tx_id = unsafe { input(transaction_id) }?.to_string();
+        let command = parse_command(unsafe { input(command_json) }?)?;
+        handle
+            .client
+            .execute_command(Command::ExecuteInTransaction {
+                transaction_id: tx_id,
+                command: Box::new(command),
+            })
+    })
+}
+
+/// # Safety
+/// `handle` must be a live client handle. `transaction_id` must be NUL-terminated UTF-8.
+/// `command_bson` must be readable for `command_length` bytes. Output pointers must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_transaction_execute_bson(
+    handle: *mut WardrobeCClient,
+    transaction_id: *const c_char,
+    command_bson: *const u8,
+    command_length: usize,
+    out_result: *mut *mut u8,
+    out_result_length: *mut usize,
+    out_error: *mut *mut c_char,
+) -> c_int {
+    unsafe {
+        bson_buffer_result(out_result, out_result_length, out_error, || {
+            let handle = live_handle(handle)?;
+            let tx_id = input(transaction_id)?.to_string();
+            let bytes = required_bytes(command_bson, command_length, "command")?;
+            let command = Command::from_bytes(bytes)?;
+            handle
+                .client
+                .execute_command(Command::ExecuteInTransaction {
+                    transaction_id: tx_id,
+                    command: Box::new(command),
+                })?
+                .to_bson_vec()
+        })
+    }
+}
+
+fn transaction_status_call(
+    handle: *mut WardrobeCClient,
+    transaction_id: *const c_char,
+    out_error: *mut *mut c_char,
+    build_command: impl FnOnce(String) -> Command,
+) -> c_int {
+    if !out_error.is_null() {
+        unsafe { out_error.write(ptr::null_mut()) };
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+        let handle = unsafe { live_handle(handle) }?;
+        let tx_id = unsafe { input(transaction_id) }?.to_string();
+        let _ = handle.client.execute_command(build_command(tx_id))?;
+        Ok(())
+    }));
+    match result {
+        Ok(Ok(())) => 1,
+        Ok(Err(error)) => {
+            if !out_error.is_null() {
+                unsafe { out_error.write(error_json(error)) };
+            }
+            0
+        }
+        Err(_) => {
+            if !out_error.is_null() {
+                unsafe { out_error.write(error_json("Wardrobe client panicked")) };
+            }
+            0
+        }
+    }
+}
+
+/// # Safety
+/// `handle` must be a live client handle. `transaction_id` must be NUL-terminated UTF-8.
+/// A non-null `out_error` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_commit_transaction(
+    handle: *mut WardrobeCClient,
+    transaction_id: *const c_char,
+    out_error: *mut *mut c_char,
+) -> c_int {
+    transaction_status_call(handle, transaction_id, out_error, |transaction_id| {
+        Command::CommitTransaction { transaction_id }
+    })
+}
+
+/// # Safety
+/// `handle` must be a live client handle. `transaction_id` must be NUL-terminated UTF-8.
+/// A non-null `out_error` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_rollback_transaction(
+    handle: *mut WardrobeCClient,
+    transaction_id: *const c_char,
+    out_error: *mut *mut c_char,
+) -> c_int {
+    transaction_status_call(handle, transaction_id, out_error, |transaction_id| {
+        Command::RollbackTransaction { transaction_id }
+    })
+}
+
 /// # Safety
 /// A non-null handle must be live and exclusively available for this call.
 /// Close consumes it. Callers must discard all copies of the pointer.
@@ -1582,6 +1840,152 @@ mod tests {
             );
             assert!(!err_ptr.is_null());
             wardrobe_free_string(err_ptr);
+
+            wardrobe_close(handle);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn issue_32_c_api_supports_atomic_batches_and_interactive_transactions() {
+        use wardrobe_embedded::bson::doc;
+
+        let root = temporary_storage_path("issue_32_c_tx");
+        let target = CString::new(root.to_str().unwrap()).unwrap();
+        let mut open_error = ptr::null_mut();
+
+        unsafe {
+            let handle = wardrobe_open(target.as_ptr(), 0, ptr::null(), &mut open_error);
+            assert!(!handle.is_null());
+            assert!(open_error.is_null());
+
+            let batch_json = CString::new(
+                r#"[
+                    {"upsert":{"payload":{"_id":"u1","name":"Ada"},"filter":{"Drawer":"users"},"options":{}}},
+                    {"count":{"filter":{"Drawer":"users"},"options":{}}}
+                ]"#,
+            )
+            .unwrap();
+            let batch_out = wardrobe_batch_json(handle, batch_json.as_ptr());
+            assert!(!batch_out.is_null());
+            let batch_str = CStr::from_ptr(batch_out).to_str().unwrap().to_string();
+            wardrobe_free_string(batch_out);
+            let parsed_batch: serde_json::Value = serde_json::from_str(&batch_str).unwrap();
+            assert_eq!(parsed_batch["batch"]["results"][1]["count"], 1);
+
+            let mut batch_bson = Vec::new();
+            doc! {
+                "commands": [
+                    {
+                        "upsert": {
+                            "payload": { "_id": "u2", "name": "Grace" },
+                            "filter": { "Drawer": "users" },
+                            "options": {}
+                        }
+                    },
+                    {
+                        "count": {
+                            "filter": { "Drawer": "users" },
+                            "options": {}
+                        }
+                    }
+                ]
+            }
+            .to_writer(&mut batch_bson)
+            .unwrap();
+
+            let mut out_ptr = ptr::null_mut();
+            let mut out_len = 0usize;
+            let mut err_ptr = ptr::null_mut();
+            assert_eq!(
+                wardrobe_batch(
+                    handle,
+                    batch_bson.as_ptr(),
+                    batch_bson.len(),
+                    &mut out_ptr,
+                    &mut out_len,
+                    &mut err_ptr,
+                ),
+                1
+            );
+            assert!(err_ptr.is_null());
+            let slice = std::slice::from_raw_parts(out_ptr, out_len);
+            let decoded = CommandResult::from_bson_slice(slice).unwrap();
+            let CommandResult::Batch(b) = decoded else {
+                panic!("expected Batch result");
+            };
+            assert_eq!(b.results[1], CommandResult::Count(2));
+            wardrobe_free_bytes(out_ptr, out_len);
+
+            let tx_id_ptr = wardrobe_begin_transaction(handle, &mut err_ptr);
+            assert!(!tx_id_ptr.is_null());
+            assert!(err_ptr.is_null());
+
+            let tx_upsert = CString::new(
+                r#"{"upsert":{"payload":{"_id":"u3","name":"Linus"},"filter":{"Drawer":"users"},"options":{}}}"#,
+            )
+            .unwrap();
+            let tx_res = wardrobe_transaction_execute_json(handle, tx_id_ptr, tx_upsert.as_ptr());
+            assert!(!tx_res.is_null());
+            wardrobe_free_string(tx_res);
+
+            let count_outside = wardrobe_count_json(handle, c"users".as_ptr(), ptr::null());
+            assert_eq!(CStr::from_ptr(count_outside).to_str().unwrap(), r#"{"count":2}"#);
+            wardrobe_free_string(count_outside);
+
+            let count_cmd_bson = Command::Count {
+                filter: OperationFilter::drawer("users"),
+                options: OperationOptions::default(),
+            }
+            .to_bson_vec()
+            .unwrap();
+            assert_eq!(
+                wardrobe_transaction_execute_bson(
+                    handle,
+                    tx_id_ptr,
+                    count_cmd_bson.as_ptr(),
+                    count_cmd_bson.len(),
+                    &mut out_ptr,
+                    &mut out_len,
+                    &mut err_ptr,
+                ),
+                1
+            );
+            let tx_count =
+                CommandResult::from_bson_slice(std::slice::from_raw_parts(out_ptr, out_len))
+                    .unwrap();
+            assert_eq!(tx_count, CommandResult::Count(3));
+            wardrobe_free_bytes(out_ptr, out_len);
+
+            assert_eq!(wardrobe_commit_transaction(handle, tx_id_ptr, &mut err_ptr), 1);
+            assert!(err_ptr.is_null());
+            wardrobe_free_string(tx_id_ptr);
+
+            let count_after = wardrobe_count_json(handle, c"users".as_ptr(), ptr::null());
+            assert_eq!(CStr::from_ptr(count_after).to_str().unwrap(), r#"{"count":3}"#);
+            wardrobe_free_string(count_after);
+
+            let tx2_id_ptr = wardrobe_begin_transaction(handle, &mut err_ptr);
+            assert!(!tx2_id_ptr.is_null());
+            let tx2_upsert = CString::new(
+                r#"{"upsert":{"payload":{"_id":"u4","name":"Discard"},"filter":{"Drawer":"users"},"options":{}}}"#,
+            )
+            .unwrap();
+            let tx2_res =
+                wardrobe_transaction_execute_json(handle, tx2_id_ptr, tx2_upsert.as_ptr());
+            wardrobe_free_string(tx2_res);
+            assert_eq!(
+                wardrobe_rollback_transaction(handle, tx2_id_ptr, &mut err_ptr),
+                1
+            );
+            wardrobe_free_string(tx2_id_ptr);
+
+            let count_after_rb = wardrobe_count_json(handle, c"users".as_ptr(), ptr::null());
+            assert_eq!(
+                CStr::from_ptr(count_after_rb).to_str().unwrap(),
+                r#"{"count":3}"#
+            );
+            wardrobe_free_string(count_after_rb);
 
             wardrobe_close(handle);
         }
