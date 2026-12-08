@@ -28,16 +28,16 @@ fn main() {
 
     unsafe {
         let version: Symbol<unsafe extern "C" fn() -> *const c_char> = library
-            .get(b"wardrobe_cabi_version")
+            .get(b"wardrobe_version")
             .expect("version symbol should load");
         let status: Symbol<unsafe extern "C" fn(*const c_char) -> WardrobeCStatus> = library
-            .get(b"wardrobe_cabi_status_databases")
+            .get(b"wardrobe_status_databases")
             .expect("status symbol should load");
         let duplicate: Symbol<unsafe extern "C" fn(*const c_char) -> *mut c_char> = library
-            .get(b"wardrobe_cabi_duplicate_path")
+            .get(b"wardrobe_duplicate_path")
             .expect("duplicate symbol should load");
         let free_string: Symbol<unsafe extern "C" fn(*mut c_char)> = library
-            .get(b"wardrobe_cabi_free_string")
+            .get(b"wardrobe_free_string")
             .expect("free symbol should load");
 
         let version_ptr = version();

@@ -32,25 +32,25 @@ Use a fresh directory for each `write` invocation. Each `read` invocation reopen
 
 ## Client lifecycle
 
-- Open with `wardrobe_cabi_open` and `WARDROBE_READ_WRITE` to create or write a local database. `WARDROBE_READ_ONLY` opens initialized local storage that needs no recovery and rejects mutations. Readers share a storage lock and can use read-only storage. A writer requires exclusive access.
+- Open with `wardrobe_open` and `WARDROBE_READ_WRITE` to create or write a local database. `WARDROBE_READ_ONLY` opens initialized local storage that needs no recovery and rejects mutations. Readers share a storage lock and can use read-only storage. A writer requires exclusive access.
 - Pass a null profile for local access and for remote connections that use Unix sockets or explicitly unsecured loopback TCP. Pass a certificate profile path for authenticated TCP. Remote access supports ReadWrite.
-- Reuse the returned opaque handle for multiple calls to `wardrobe_cabi_execute` (JSON) and `wardrobe_cabi_execute_bson` (BSON). For JSON, pass a NUL-terminated UTF-8 string containing a canonical JSON `Command`. For BSON, pass an explicit `(const uint8_t *command_bson, size_t command_length)` buffer; embedded zero bytes are preserved without JSON or Base64 conversion. Serialize calls on the same handle, including close, using caller-provided synchronization when sharing it across threads. [Wardrobe API](../../API.md)
-- Check for a null handle on open. An optional writable `char **` receives an owned JSON error string on failure and null on success. `wardrobe_cabi_execute` returns an owned JSON `CommandResult` or an object with an `error` field. `wardrobe_cabi_execute_bson` returns `1` on success with a caller-owned BSON `CommandResult` buffer in `(*out_result, *out_result_length)`, or `0` on failure with `*out_result = NULL`, `*out_result_length = 0`, and an optional owned JSON error string in `*out_error`.
-- Treat returned strings and binary buffers as read-only. Release each owned string with `wardrobe_cabi_free_string`, and release each owned binary buffer with `wardrobe_cabi_free_bytes(buffer, length)` using the exact pointer and byte length returned by the same library instance. Both strings and binary buffers can outlive the handle. Passing `NULL` to `wardrobe_cabi_free_string` or `(NULL, _)` / `(_, 0)` to `wardrobe_cabi_free_bytes` is a safe no-op. `wardrobe_cabi_version` returns a borrowed string valid for the lifetime of the loaded library.
-- Native BSON execution is supported for local client handles (`ReadWrite` and `ReadOnly`). Remote TCP and Unix-socket transport currently supports JSON frames only and returns an explicit error if `wardrobe_cabi_execute_bson` is invoked on a remote handle.
-- Use `wardrobe_cabi_close_checked(client, &error)` after local writes when preparing a database for immediate read-only use. It checkpoints the root and open routes before releasing the lock. It returns `1` on success or `0` on failure, with an optional owned JSON error string that you release with `wardrobe_cabi_free_string`. Use `wardrobe_cabi_close` for ordinary resource release. Both calls consume a live handle even on failure and accept a null handle as a no-op. Discard all copies of the handle after either call.
+- Reuse the returned opaque handle for multiple calls to `wardrobe_execute` (JSON) and `wardrobe_execute_bson` (BSON). For JSON, pass a NUL-terminated UTF-8 string containing a canonical JSON `Command`. For BSON, pass an explicit `(const uint8_t *command_bson, size_t command_length)` buffer; embedded zero bytes are preserved without JSON or Base64 conversion. Serialize calls on the same handle, including close, using caller-provided synchronization when sharing it across threads. [Wardrobe API](../../API.md)
+- Check for a null handle on open. An optional writable `char **` receives an owned JSON error string on failure and null on success. `wardrobe_execute` returns an owned JSON `CommandResult` or an object with an `error` field. `wardrobe_execute_bson` returns `1` on success with a caller-owned BSON `CommandResult` buffer in `(*out_result, *out_result_length)`, or `0` on failure with `*out_result = NULL`, `*out_result_length = 0`, and an optional owned JSON error string in `*out_error`.
+- Treat returned strings and binary buffers as read-only. Release each owned string with `wardrobe_free_string`, and release each owned binary buffer with `wardrobe_free_bytes(buffer, length)` using the exact pointer and byte length returned by the same library instance. Both strings and binary buffers can outlive the handle. Passing `NULL` to `wardrobe_free_string` or `(NULL, _)` / `(_, 0)` to `wardrobe_free_bytes` is a safe no-op. `wardrobe_version` returns a borrowed string valid for the lifetime of the loaded library.
+- Native BSON execution is supported for local client handles (`ReadWrite` and `ReadOnly`). Remote TCP and Unix-socket transport currently supports JSON frames only and returns an explicit error if `wardrobe_execute_bson` is invoked on a remote handle.
+- Use `wardrobe_close_checked(client, &error)` after local writes when preparing a database for immediate read-only use. It checkpoints the root and open routes before releasing the lock. It returns `1` on success or `0` on failure, with an optional owned JSON error string that you release with `wardrobe_free_string`. Use `wardrobe_close` for ordinary resource release. Both calls consume a live handle even on failure and accept a null handle as a no-op. Discard all copies of the handle after either call.
 
 ```c
 uint8_t *result = NULL;
 size_t result_length = 0;
 char *error = NULL;
-if (wardrobe_cabi_execute_bson(client, command_bson, command_length,
-                               &result, &result_length, &error)) {
+if (wardrobe_execute_bson(client, command_bson, command_length,
+                          &result, &result_length, &error)) {
     /* Decode result[0..result_length] as a canonical BSON CommandResult. */
-    wardrobe_cabi_free_bytes(result, result_length);
+    wardrobe_free_bytes(result, result_length);
 } else {
     fprintf(stderr, "Wardrobe BSON error: %s\n", error ? error : "unknown");
-    wardrobe_cabi_free_string(error);
+    wardrobe_free_string(error);
 }
 ```
 

@@ -129,7 +129,7 @@ fn main() -> std::io::Result<()> {
 
 Use `WardrobeClient::open("wardrobe+unix:///tmp/wardrobe.sock")` for a Unix socket or `WardrobeClient::open("wardrobe://127.0.0.1:24842")` for explicitly unsecured loopback TCP. With a certificate profile, certificate paths are relative to the profile file and the profile's server name is used for verification. The server remains responsible for authenticating and authorizing each connection.
 
-`ReadWrite` is the default. Use `WardrobeClient::close_checked` or `WardrobeEngine::close_checked` to finalize a writable local database before reopening it read-only or packaging it. Checked close consumes the handle, syncs drawer files and metadata, and checkpoints committed WAL entries for the root and routes opened by the writer before releasing its lock. A returned error means finalization failed, and the handle has closed. For native clients, `wardrobe_cabi_close_checked` provides the same checked close.
+`ReadWrite` is the default. Use `WardrobeClient::close_checked` or `WardrobeEngine::close_checked` to finalize a writable local database before reopening it read-only or packaging it. Checked close consumes the handle, syncs drawer files and metadata, and checkpoints committed WAL entries for the root and routes opened by the writer before releasing its lock. A returned error means finalization failed, and the handle has closed. For native clients, `wardrobe_close_checked` provides the same checked close.
 
 Rust's `close` and dropping the client release resources. For an existing database that reports pending recovery, open the affected routes with a writable engine to replay their WALs. Python supports context managers, and JavaScript and TypeScript provide an asynchronous `close`. [Binding examples](bindings/README.md)
 
@@ -838,9 +838,9 @@ Passing a raw `StatusRequest` rather than a typed constructor returns `serde_jso
 
 ## Native Wardrobe Client
 
-The public `wardrobe-client.h` header defines the C ABI for the Wardrobe Client. Open a local `ReadWrite` or `ReadOnly` handle with `wardrobe_cabi_open`, execute canonical JSON commands with `wardrobe_cabi_execute` or canonical BSON commands with `wardrobe_cabi_execute_bson`, and close the handle with `wardrobe_cabi_close`. Remote access to Wardrobe Server uses the same handle API and supports `ReadWrite` JSON commands.
+The public `wardrobe-client.h` header defines the C ABI for the Wardrobe Client. Open a local `ReadWrite` or `ReadOnly` handle with `wardrobe_open`, execute canonical JSON commands with `wardrobe_execute` or canonical BSON commands with `wardrobe_execute_bson`, and close the handle with `wardrobe_close`. Remote access to Wardrobe Server uses the same handle API and supports `ReadWrite` JSON commands.
 
-Serialize calls on each handle and synchronize close with any thread that uses it. Open can report an owned JSON error through its optional output pointer. `wardrobe_cabi_execute` returns an owned JSON result or an object with an `error` field; release it with `wardrobe_cabi_free_string`. `wardrobe_cabi_execute_bson` accepts an explicit command buffer pointer and byte length (preserving embedded zero bytes), writes a caller-owned BSON result buffer and byte length on success (returning `1`), or writes an owned JSON error string to `out_error` on failure (returning `0`). Release BSON result buffers with `wardrobe_cabi_free_bytes(result, result_length)` and error strings with `wardrobe_cabi_free_string`. Both owned results and error strings can outlive the handle. [Public header and pointer contract](bindings/c/include/wardrobe-client.h) · [Native distribution and linking](bindings/c/README.md)
+Serialize calls on each handle and synchronize close with any thread that uses it. Open can report an owned JSON error through its optional output pointer. `wardrobe_execute` returns an owned JSON result or an object with an `error` field; release it with `wardrobe_free_string`. `wardrobe_execute_bson` accepts an explicit command buffer pointer and byte length (preserving embedded zero bytes), writes a caller-owned BSON result buffer and byte length on success (returning `1`), or writes an owned JSON error string to `out_error` on failure (returning `0`). Release BSON result buffers with `wardrobe_free_bytes(result, result_length)` and error strings with `wardrobe_free_string`. Both owned results and error strings can outlive the handle. [Public header and pointer contract](bindings/c/include/wardrobe-client.h) · [Native distribution and linking](bindings/c/README.md)
 
 ## Native Binary and BSON Client Examples
 
@@ -852,13 +852,13 @@ Native binary values and BSON command execution are available on local persisten
 uint8_t *result = NULL;
 size_t result_length = 0;
 char *error = NULL;
-if (wardrobe_cabi_execute_bson(client, command_bson, command_length,
-                               &result, &result_length, &error)) {
+if (wardrobe_execute_bson(client, command_bson, command_length,
+                          &result, &result_length, &error)) {
     /* Consume result[0..result_length] as a BSON CommandResult document. */
-    wardrobe_cabi_free_bytes(result, result_length);
+    wardrobe_free_bytes(result, result_length);
 } else {
     fprintf(stderr, "Wardrobe error: %s\n", error ? error : "unknown");
-    wardrobe_cabi_free_string(error);
+    wardrobe_free_string(error);
 }
 ```
 
