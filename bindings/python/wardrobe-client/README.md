@@ -24,27 +24,27 @@ with WardrobeClient.open("wardrobe://localhost:24842") as client:
         },
         "publishing-house/public/character",
     )
-    databases = client.status("Databases")
-    schemas = client.status({"Schemas": {"database_name": "publishing-house"}})
+    wardrobes = client.status("Wardrobes")
+    bays = client.status({"Bays": {"wardrobe_name": "publishing-house"}})
     drawers = client.status(
         {
             "Drawers": {
-                "database_name": "publishing-house",
-                "schema_name": "public",
+                "wardrobe_name": "publishing-house",
+                "bay_name": "public",
             }
         }
     )
     records = client.read(["book", {"page_count": 420}])
 ```
 
-Database, schema, and drawer status requests return lists directly.
+Wardrobe, bay, and drawer status requests return lists directly.
 
 ## Local and certificate-authenticated access
 
 ```python
 def inventory(target, **options):
     with WardrobeClient.open(target, **options) as client:
-        print(client.status("Databases"))
+        print(client.status("Wardrobes"))
         print(client.status("Storage"))
 
 try:

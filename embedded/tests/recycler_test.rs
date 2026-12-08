@@ -1,4 +1,4 @@
-use wardrobe_embedded::Recycler;
+use wardrobe_embedded::wrdb_lib::core::recycler::Recycler;
 
 #[test]
 fn calculate_aligned_size_rounds_up_to_the_next_bracket() {

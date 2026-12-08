@@ -16,7 +16,7 @@ typedef struct WardrobeCClient WardrobeCClient;
 
 typedef struct WardrobeCStatus {
     int ok;
-    size_t database_count;
+    size_t wardrobe_count;
 } WardrobeCStatus;
 
 /* All input strings must be readable, NUL-terminated UTF-8 for the call.
@@ -155,7 +155,7 @@ const char *wardrobe_version(void);
  * as {0, 0}. Execute returns an owned command result or JSON error, or NULL
  * for missing/invalid input strings or when no string is available.
  */
-WardrobeCStatus wardrobe_status_databases(const char *target);
+WardrobeCStatus wardrobe_status_wardrobes(const char *target);
 char *wardrobe_execute_command(const char *target, const char *command_json);
 
 /* Return an owned copy of a path or an owned serialized relationship command.

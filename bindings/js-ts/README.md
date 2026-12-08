@@ -32,6 +32,6 @@ The dry run verifies npm package contents without uploading anything to the regi
 
 Use `WardrobeClient.open(target, options)` from `@wardrobe/client` for local and remote access. Install `@wardrobe/embedded` for local targets. That package also retains its existing `WardrobeClient` export. Node and TypeScript share the [lifecycle and command API](client/README.md).
 
-Database, schema, and drawer status calls return `StorageInventory[]`, `string[]`, and `StorageInventory[]` directly. Pass `{ hydrate: false }` in read options to retain stored pointer strings.
+Wardrobe, bay, and drawer status calls return `StorageInventory[]`, `string[]`, and `StorageInventory[]` directly. Pass `{ hydrate: false }` in read options to retain stored pointer strings.
 
 To link the two local packages for repository samples, run `npm install --prefix bindings/js-ts --no-package-lock` from the repository root before running the sample setup. Build the native addon with `cargo build --release -p wardrobe-js-ts`.

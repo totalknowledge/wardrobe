@@ -88,13 +88,13 @@ export interface StorageInventory {
 
 export type StatusRequest =
   | 'Tenants'
-  | 'Databases'
+  | 'Wardrobes'
   | 'Storage'
   | 'DrawerNames'
   | 'CachedDrawerCount'
-  | { Schemas: { database_name: string } }
-  | { Drawers: { database_name: string; schema_name: string } }
-  | { Wal: { database_name?: string | null } }
+  | { Bays: { wardrobe_name: string } }
+  | { Drawers: { wardrobe_name: string; bay_name: string } }
+  | { Wal: { wardrobe_name?: string | null } }
   | { Path: { path: string } };
 
 export interface RelationshipRequest {
@@ -201,10 +201,10 @@ export class WardrobeClient {
   grant(request: any): Promise<any>;
   revoke(request: any): Promise<any>;
   status(request: 'Tenants' | 'DrawerNames'): Promise<string[]>;
-  status(request: 'Databases'): Promise<StorageInventory[]>;
-  status(request: { Schemas: { database_name: string } }): Promise<string[]>;
+  status(request: 'Wardrobes'): Promise<StorageInventory[]>;
+  status(request: { Bays: { wardrobe_name: string } }): Promise<string[]>;
   status(request: {
-    Drawers: { database_name: string; schema_name: string };
+    Drawers: { wardrobe_name: string; bay_name: string };
   }): Promise<StorageInventory[]>;
   status(request: 'CachedDrawerCount'): Promise<number>;
   status(request?: StatusRequest): Promise<unknown>;

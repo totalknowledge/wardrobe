@@ -19,7 +19,7 @@ where
     F: FnOnce(&Command) -> Result<()>,
 {
     catalog_validation::validate_database_name(database_name)?;
-    let command = Command::Create(CreateRequest::database(database_name));
+    let command = Command::Create(CreateRequest::wardrobe(database_name));
     append_wal(&command)?;
 
     let database_path = catalog_validation::database_path_from_name(root_directory, database_name)?;
@@ -46,7 +46,7 @@ where
 {
     catalog_validation::validate_database_name(database_name)?;
     catalog_validation::validate_schema_name(schema_name)?;
-    let command = Command::Create(CreateRequest::schema(database_name, schema_name));
+    let command = Command::Create(CreateRequest::bay(database_name, schema_name));
     append_wal(&command)?;
 
     {
@@ -172,7 +172,7 @@ where
     F: FnOnce(&Command) -> Result<()>,
 {
     catalog_validation::validate_database_name(database_name)?;
-    let command = Command::Drop(DropRequest::database(database_name));
+    let command = Command::Drop(DropRequest::wardrobe(database_name));
     append_wal(&command)?;
 
     let database_path = catalog_validation::database_path_from_name(root_directory, database_name)?;
@@ -204,7 +204,7 @@ where
 {
     catalog_validation::validate_database_name(database_name)?;
     catalog_validation::validate_schema_name(schema_name)?;
-    let command = Command::Drop(DropRequest::schema(database_name, schema_name));
+    let command = Command::Drop(DropRequest::bay(database_name, schema_name));
     append_wal(&command)?;
 
     let schema_path = catalog_validation::database_path_from_name(root_directory, database_name)?

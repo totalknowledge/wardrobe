@@ -238,11 +238,11 @@ fn tcp_daemon_routes_client_commands_to_shared_engine() {
     );
     let plant_type_id = "fab3d886c9094b61bd6cbd1806daac0e";
     client
-        .create(CreateRequest::database("nispuk"))
-        .expect("remote database should create");
+        .create(CreateRequest::wardrobe("nispuk"))
+        .expect("remote wardrobe should create");
     client
-        .create(CreateRequest::schema("nispuk", "default"))
-        .expect("remote schema should create");
+        .create(CreateRequest::bay("nispuk", "default"))
+        .expect("remote bay should create");
     client
         .create(CreateRequest::drawer("nispuk", "default", "plant_types"))
         .expect("remote plant types drawer should create");
@@ -492,11 +492,11 @@ fn tcp_daemon_routes_full_cli_command_matrix() {
     let client =
         WardrobeClient::open(format!("wardrobe://{address}")).expect("client should connect");
     client
-        .create(CreateRequest::database("armory"))
-        .expect("database should be created remotely");
+        .create(CreateRequest::wardrobe("armory"))
+        .expect("wardrobe should be created remotely");
     client
-        .create(CreateRequest::schema("armory", "public"))
-        .expect("schema should be created remotely");
+        .create(CreateRequest::bay("armory", "public"))
+        .expect("bay should be created remotely");
     client
         .create(CreateRequest::drawer("armory", "public", "gem"))
         .expect("drawer should be created remotely");

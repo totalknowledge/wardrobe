@@ -10,14 +10,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::SystemTime;
-use wardrobe_embedded::CatalogRegistry;
+use wardrobe_embedded::wrdb_lib::core::reader::DatabaseReader;
+use wardrobe_embedded::wrdb_lib::core::storage_format::{
+    BsonBinaryFormat, NativeBinaryIndexFormat, StorageFormat,
+};
+use wardrobe_embedded::wrdb_lib::registry::CatalogRegistry;
+use wardrobe_embedded::wrdb_lib::wal::{WalJournal, WalOperation};
 use wardrobe_embedded::{
-    AccessMode, AccessModeError, AlterRequest, BackupArchive, BackupArchiveFile, BsonBinaryFormat,
-    Command, CommandResult, CompactMode, CompactRequest, CreateRequest, CreateResult,
-    DatabaseReader, DeleteResult, NativeBinaryIndexFormat, OperationFilter, OperationOptions,
-    OrderDirection, PermissionRequest, QueryModifiers, ReadResult, RecoveryRequiredError,
-    ReturnShape, StatusRequest, StorageCoordinate, StorageFormat, StorageInventory, StorageLocator,
-    StorageScope, UpsertResult, WAL_FILE_NAME, WalJournal, WalOperation, WardrobeClient,
+    AccessMode, AccessModeError, AlterRequest, BackupArchive, BackupArchiveFile, Command,
+    CommandResult, CompactMode, CompactRequest, CreateRequest, CreateResult, DeleteResult,
+    OperationFilter, OperationOptions, OrderDirection, PermissionRequest, QueryModifiers,
+    ReadResult, RecoveryRequiredError, ReturnShape, StatusRequest, StorageCoordinate,
+    StorageInventory, StorageLocator, StorageScope, UpsertResult, WAL_FILE_NAME, WardrobeClient,
     WardrobeConfig, WardrobeEngine, application_logging_is_configured,
     shutdown_application_logging,
 };
@@ -451,19 +455,19 @@ fn status_tenants(engine: &WardrobeEngine) -> std::io::Result<Vec<String>> {
 }
 
 fn status_databases(engine: &WardrobeEngine) -> std::io::Result<Vec<StorageInventory>> {
-    engine.status(StatusRequest::databases())
+    engine.status(StatusRequest::wardrobes())
 }
 
-fn status_schemas(engine: &WardrobeEngine, database_name: &str) -> std::io::Result<Vec<String>> {
-    engine.status(StatusRequest::schemas(database_name))
+fn status_schemas(engine: &WardrobeEngine, wardrobe_name: &str) -> std::io::Result<Vec<String>> {
+    engine.status(StatusRequest::bays(wardrobe_name))
 }
 
 fn status_drawers(
     engine: &WardrobeEngine,
-    database_name: &str,
-    schema_name: &str,
+    wardrobe_name: &str,
+    bay_name: &str,
 ) -> std::io::Result<Vec<StorageInventory>> {
-    engine.status(StatusRequest::drawers(database_name, schema_name))
+    engine.status(StatusRequest::drawers(wardrobe_name, bay_name))
 }
 
 fn status_storage(engine: &WardrobeEngine) -> std::io::Result<wardrobe_embedded::StorageDiagnosis> {
@@ -472,9 +476,9 @@ fn status_storage(engine: &WardrobeEngine) -> std::io::Result<wardrobe_embedded:
 
 fn status_wal(
     engine: &WardrobeEngine,
-    database_name: Option<&str>,
+    wardrobe_name: Option<&str>,
 ) -> std::io::Result<wardrobe_embedded::WalVerification> {
-    engine.status(StatusRequest::wal(database_name))
+    engine.status(StatusRequest::wal(wardrobe_name))
 }
 
 fn status_cached_drawer_count(engine: &WardrobeEngine) -> std::io::Result<usize> {
@@ -867,10 +871,10 @@ fn bug_018_command_read_hydrates_fully_qualified_plant_type_pointer() {
     let plant_type_id = "fab3d886c9094b61bd6cbd1806daac0e";
 
     engine
-        .create(CreateRequest::database("nispuk"))
+        .create(CreateRequest::wardrobe("nispuk"))
         .expect("database should create");
     engine
-        .create(CreateRequest::schema("nispuk", "default"))
+        .create(CreateRequest::bay("nispuk", "default"))
         .expect("schema should create");
     engine
         .create(CreateRequest::drawer("nispuk", "default", "plant_types"))
@@ -3183,7 +3187,7 @@ fn us_036_database_level_isolation_uses_independent_open_paths() {
 fn us_036_schema_level_isolation_uses_nested_database_schema_folders() {
     let database = TempDatabase::new("us_036_schema_level");
     let storage_pool = database.path.to_string_lossy().into_owned();
-    let schema_scope = StorageScope::schema("main_db", "tenant_1");
+    let schema_scope = StorageScope::bay("main_db", "tenant_1");
 
     {
         let engine = WardrobeEngine::open(&storage_pool).expect("engine should initialize");
@@ -3367,7 +3371,7 @@ fn us_048_show_tenants_discovers_active_tenant_namespaces() {
 
     engine
         .execute_in_scope(
-            StorageScope::schema("main_db", "tenant_schema"),
+            StorageScope::bay("main_db", "tenant_schema"),
             upsert_command(
                 json!({
                     "_id": "schema_seed",
@@ -3428,7 +3432,7 @@ fn us_049_show_databases_discovers_database_footprints_with_inventory() {
 
     engine
         .execute_in_scope(
-            StorageScope::database("main_db"),
+            StorageScope::wardrobe("main_db"),
             upsert_command(
                 json!({
                     "_id": "main_seed",
@@ -3441,7 +3445,7 @@ fn us_049_show_databases_discovers_database_footprints_with_inventory() {
 
     engine
         .execute_in_scope(
-            StorageScope::schema("analytics_db", "tenant_schema"),
+            StorageScope::bay("analytics_db", "tenant_schema"),
             upsert_command(
                 json!({
                     "_id": "schema_seed",
@@ -3506,7 +3510,7 @@ fn us_049_show_databases_discovers_database_footprints_with_inventory() {
     }
 
     let command_result = engine
-        .execute_command(Command::Status(StatusRequest::databases().into_request()))
+        .execute_command(Command::Status(StatusRequest::wardrobes().into_request()))
         .expect("show databases command should succeed");
     assert_eq!(command_result, CommandResult::Status(json!(databases)));
 }
@@ -3520,7 +3524,7 @@ fn us_050_show_schemas_discovers_nested_and_flat_namespaces() {
     for schema_name in ["audit_schema", "tenant_schema"] {
         engine
             .execute_in_scope(
-                StorageScope::schema("main_db", schema_name),
+                StorageScope::bay("main_db", schema_name),
                 upsert_command(
                     json!({
                         "_id": format!("{schema_name}_seed"),
@@ -3534,7 +3538,7 @@ fn us_050_show_schemas_discovers_nested_and_flat_namespaces() {
 
     engine
         .execute_in_scope(
-            StorageScope::database("main_db"),
+            StorageScope::wardrobe("main_db"),
             upsert_command(
                 json!({
                     "_id": "flat_seed",
@@ -3547,7 +3551,7 @@ fn us_050_show_schemas_discovers_nested_and_flat_namespaces() {
 
     engine
         .execute_in_scope(
-            StorageScope::database("main_db"),
+            StorageScope::wardrobe("main_db"),
             upsert_command(
                 json!({
                     "_id": "loose_seed",
@@ -3587,7 +3591,7 @@ fn us_050_show_schemas_discovers_nested_and_flat_namespaces() {
 
     let command_result = engine
         .execute_command(Command::Status(
-            StatusRequest::schemas("main_db").into_request(),
+            StatusRequest::bays("main_db").into_request(),
         ))
         .expect("show schemas command should succeed");
     assert_eq!(command_result, CommandResult::Status(json!(schemas)));
@@ -3598,7 +3602,7 @@ fn us_051_show_drawers_discovers_scoped_drawers_with_live_counts() {
     let database = TempDatabase::new("us_051_show_drawers");
     let storage_pool = database.path.to_string_lossy().into_owned();
     let engine = WardrobeEngine::open(&storage_pool).expect("engine should initialize");
-    let schema_scope = StorageScope::schema("main_db", "tenant_schema");
+    let schema_scope = StorageScope::bay("main_db", "tenant_schema");
 
     for (id, element) in [
         ("schema_gem_live", "Live"),
@@ -3640,7 +3644,7 @@ fn us_051_show_drawers_discovers_scoped_drawers_with_live_counts() {
 
     engine
         .execute_in_scope(
-            StorageScope::database("main_db"),
+            StorageScope::wardrobe("main_db"),
             upsert_command(
                 json!({
                     "_id": "flat_artifact",
@@ -3773,7 +3777,7 @@ fn us_063_engine_bootstraps_registry_from_catalog_and_validates_locations() {
 
     let error = engine
         .execute_in_scope(
-            StorageScope::schema("catalog_db", "core"),
+            StorageScope::bay("catalog_db", "core"),
             read_command(OperationFilter::drawer("missing")),
         )
         .expect_err("unregistered drawer should fail");
@@ -5987,20 +5991,20 @@ fn us_064_managed_database_schema_and_drawer_lifecycle_updates_catalog() {
 
     let database_inventory = create_inventory(
         engine
-            .create(CreateRequest::database("managed_db"))
+            .create(CreateRequest::wardrobe("managed_db"))
             .expect("database should be created"),
     );
     assert_eq!(database_inventory.name, "managed_db");
     assert!(database.path.join("managed_db").exists());
 
     let missing_parent = engine
-        .create(CreateRequest::schema("missing_db", "core"))
+        .create(CreateRequest::bay("missing_db", "core"))
         .expect_err("schema creation should require a registered database");
     assert_eq!(missing_parent.kind(), std::io::ErrorKind::NotFound);
 
     let schema_inventory = create_inventory(
         engine
-            .create(CreateRequest::schema("managed_db", "core"))
+            .create(CreateRequest::bay("managed_db", "core"))
             .expect("schema should be created"),
     );
     assert_eq!(schema_inventory.name, "core");
@@ -6064,10 +6068,10 @@ fn bug_017_implicit_drawer_upsert_registers_catalog_entry() {
     let engine = WardrobeEngine::open(&storage_pool).expect("engine should open");
 
     engine
-        .create(CreateRequest::database("nispuk"))
+        .create(CreateRequest::wardrobe("nispuk"))
         .expect("database should be created");
     engine
-        .create(CreateRequest::schema("nispuk", "default"))
+        .create(CreateRequest::bay("nispuk", "default"))
         .expect("schema should be created");
     engine
         .execute_command(upsert_command(
@@ -6080,14 +6084,14 @@ fn bug_017_implicit_drawer_upsert_registers_catalog_entry() {
         .expect("qualified upsert should succeed");
 
     engine
-        .create(CreateRequest::database("garden"))
+        .create(CreateRequest::wardrobe("garden"))
         .expect("database should be created");
     engine
-        .create(CreateRequest::schema("garden", "default"))
+        .create(CreateRequest::bay("garden", "default"))
         .expect("schema should be created");
     engine
         .execute_in_scope(
-            StorageScope::schema("garden", "default"),
+            StorageScope::bay("garden", "default"),
             upsert_command(
                 json!({
                     "_id": "cosmos",
@@ -6129,10 +6133,10 @@ fn bug_020_drawerless_read_lists_structural_children() {
     let engine = WardrobeEngine::open(&storage_pool).expect("engine should open");
 
     engine
-        .create(CreateRequest::database("nispuk"))
+        .create(CreateRequest::wardrobe("nispuk"))
         .expect("database should create");
     engine
-        .create(CreateRequest::schema("nispuk", "default"))
+        .create(CreateRequest::bay("nispuk", "default"))
         .expect("schema should create");
     engine
         .create(CreateRequest::drawer("nispuk", "default", "plant_types"))
@@ -6192,10 +6196,10 @@ fn bug_023_backup_omits_tombstoned_records() {
     let engine = WardrobeEngine::open(&storage_pool).expect("engine should open");
 
     engine
-        .create(CreateRequest::database("garden"))
+        .create(CreateRequest::wardrobe("garden"))
         .expect("database should create");
     engine
-        .create(CreateRequest::schema("garden", "default"))
+        .create(CreateRequest::bay("garden", "default"))
         .expect("schema should create");
     engine
         .create(CreateRequest::drawer("garden", "default", "plants"))
@@ -6254,10 +6258,10 @@ fn bug_023_restore_rebuilds_indexes_from_raw_tombstoned_archive() {
     let engine = WardrobeEngine::open(&storage_pool).expect("engine should open");
 
     engine
-        .create(CreateRequest::database("garden"))
+        .create(CreateRequest::wardrobe("garden"))
         .expect("database should create");
     engine
-        .create(CreateRequest::schema("garden", "default"))
+        .create(CreateRequest::bay("garden", "default"))
         .expect("schema should create");
     engine
         .create(CreateRequest::drawer("garden", "default", "plants"))
@@ -6400,8 +6404,8 @@ fn us_065_logical_tenant_routes_to_catalog_defined_location() {
     let records = engine
         .execute_command(Command::ExecuteForTenant {
             tenant_id: "tenant_a".to_string(),
-            database_name: "production".to_string(),
-            schema_name: "core".to_string(),
+            wardrobe_name: "production".to_string(),
+            bay_name: "core".to_string(),
             command: Box::new(read_command(OperationFilter::drawer("gem"))),
         })
         .expect("tenant command should route");
@@ -7153,16 +7157,16 @@ fn read_only_engine_queries_and_rejections_preserve_storage() {
         .unwrap();
     assert_eq!(writer.access_mode(), AccessMode::ReadWrite);
     for name in ["catalog", "reference"] {
-        writer.create(CreateRequest::database(name)).unwrap();
+        writer.create(CreateRequest::wardrobe(name)).unwrap();
         writer
-            .create(CreateRequest::schema(name, "public"))
+            .create(CreateRequest::bay(name, "public"))
             .unwrap();
         writer
             .create(CreateRequest::drawer(name, "public", "titles"))
             .unwrap();
         writer
             .execute_in_scope(
-                StorageScope::schema(name, "public"),
+                StorageScope::bay(name, "public"),
                 upsert_command(json!({"_id": "one", "subject": name}), "titles"),
             )
             .unwrap();
@@ -7175,7 +7179,7 @@ fn read_only_engine_queries_and_rejections_preserve_storage() {
         ))
         .unwrap();
     writer
-        .create(CreateRequest::schema("archive", "public"))
+        .create(CreateRequest::bay("archive", "public"))
         .unwrap();
     writer
         .create(CreateRequest::drawer("archive", "public", "titles"))
@@ -7264,7 +7268,7 @@ fn read_only_engine_queries_and_rejections_preserve_storage() {
     );
     assert_eq!(
         reader
-            .status(StatusRequest::databases())
+            .status(StatusRequest::wardrobes())
             .unwrap()
             .iter()
             .filter(|db| db.name == "catalog" || db.name == "reference")
@@ -7285,7 +7289,7 @@ fn read_only_engine_queries_and_rejections_preserve_storage() {
     ));
     for name in ["catalog", "reference"] {
         assert!(matches!(
-            reader.execute_in_scope(StorageScope::schema(name, "public"), read_record_command("@titles:one")).unwrap(),
+            reader.execute_in_scope(StorageScope::bay(name, "public"), read_record_command("@titles:one")).unwrap(),
             CommandResult::Read(ReadResult::Record(Some(record))) if record["subject"] == name
         ));
     }
@@ -7293,8 +7297,8 @@ fn read_only_engine_queries_and_rejections_preserve_storage() {
         reader
             .execute_command(Command::ExecuteForTenant {
                 tenant_id: "branch".to_string(),
-                database_name: "archive".to_string(),
-                schema_name: "public".to_string(),
+                wardrobe_name: "archive".to_string(),
+                bay_name: "public".to_string(),
                 command: Box::new(count_command("titles")),
             })
             .unwrap(),
@@ -7308,7 +7312,7 @@ fn read_only_engine_queries_and_rejections_preserve_storage() {
     );
     assert!(
         reader
-            .execute_in_scope(StorageScope::database("absent"), count_command("titles"))
+            .execute_in_scope(StorageScope::wardrobe("absent"), count_command("titles"))
             .is_err()
     );
     let archive = reader.backup("catalog/public/titles").unwrap();
@@ -7316,7 +7320,7 @@ fn read_only_engine_queries_and_rejections_preserve_storage() {
     let cached_before_rejections = reader.status(StatusRequest::cached_drawer_count()).unwrap();
 
     let payload = json!({"_id": "blocked"});
-    let create = CreateRequest::database("blocked");
+    let create = CreateRequest::wardrobe("blocked");
     let alter = AlterRequest::schema_rule("book", "add", "index", "author", json!({}));
     let drop = wardrobe_embedded::DropRequest::drawer("catalog", "public", "titles");
     let compact = CompactRequest::drawer("book");
@@ -7368,7 +7372,7 @@ fn read_only_engine_queries_and_rejections_preserve_storage() {
         "delete",
     );
     assert_read_only_rejection(
-        reader.execute_in_scope(StorageScope::database("absent"), delete_command("book")),
+        reader.execute_in_scope(StorageScope::wardrobe("absent"), delete_command("book")),
         "delete",
     );
     assert_read_only_rejection(
@@ -7771,12 +7775,12 @@ fn checked_close_checkpoints_root_and_routed_transactions() -> io::Result<()> {
         .max_cached_drawers(1)
         .wal_checkpoint_thresholds(u64::MAX, u64::MAX)
         .open()?;
-    writer.create(CreateRequest::database("catalog"))?;
-    writer.create(CreateRequest::schema("catalog", "public"))?;
+    writer.create(CreateRequest::wardrobe("catalog"))?;
+    writer.create(CreateRequest::bay("catalog", "public"))?;
     for drawer in ["books", "titles"] {
         writer.upsert(json!({"_id": "one"}), drawer, None::<OperationOptions>)?;
         writer.execute_in_scope(
-            StorageScope::schema("catalog", "public"),
+            StorageScope::bay("catalog", "public"),
             upsert_command(json!({"_id": "two", "attributes": {"title": "Wardrobe"}}), drawer),
         )?;
     }
@@ -7794,7 +7798,7 @@ fn checked_close_checkpoints_root_and_routed_transactions() -> io::Result<()> {
         assert_eq!(reader.count(drawer, None::<OperationOptions>)?, 1);
         assert_eq!(
             reader.execute_in_scope(
-                StorageScope::schema("catalog", "public"),
+                StorageScope::bay("catalog", "public"),
                 count_command(drawer),
             )?,
             CommandResult::Count(1)
@@ -8164,10 +8168,10 @@ fn issue_19_binary_filtering_and_indexing_restrictions() {
     let engine = WardrobeEngine::open(&storage_pool).expect("engine should open");
 
     engine
-        .create(CreateRequest::database("media"))
+        .create(CreateRequest::wardrobe("media"))
         .expect("create db");
     engine
-        .create(CreateRequest::schema("media", "default"))
+        .create(CreateRequest::bay("media", "default"))
         .expect("create schema");
     engine
         .create(CreateRequest::drawer("media", "default", "items"))
@@ -8422,10 +8426,10 @@ fn issue_19_binary_persistence_reopen_wal_recovery_compaction_backup_restore() {
 
     let engine = WardrobeEngine::open(&storage_pool).expect("reopen ReadWrite");
     engine
-        .create(CreateRequest::database("assets"))
+        .create(CreateRequest::wardrobe("assets"))
         .expect("create db");
     engine
-        .create(CreateRequest::schema("assets", "default"))
+        .create(CreateRequest::bay("assets", "default"))
         .expect("create schema");
     engine
         .create(CreateRequest::drawer("assets", "default", "blobs"))
@@ -8719,7 +8723,7 @@ fn command_document_values_round_trip_every_variant() {
             options: OperationOptions::default(),
         },
         count(),
-        Command::Create(CreateRequest::database("assets")),
+        Command::Create(CreateRequest::wardrobe("assets")),
         Command::Alter(AlterRequest::schema_rule(
             "resource",
             "add",
@@ -8748,19 +8752,19 @@ fn command_document_values_round_trip_every_variant() {
         },
         Command::Grant(PermissionRequest::new("reader", "database")),
         Command::Revoke(PermissionRequest::new("reader", "database")),
-        Command::Status(StatusRequest::Databases),
+        Command::Status(StatusRequest::Wardrobes),
         Command::Execute {
             coordinate: StorageCoordinate::new("default", "assets", "default"),
             command: Box::new(count()),
         },
         Command::ExecuteInScope {
-            scope: StorageScope::schema("assets", "default"),
+            scope: StorageScope::bay("assets", "default"),
             command: Box::new(count()),
         },
         Command::ExecuteForTenant {
             tenant_id: "blue_lava".to_string(),
-            database_name: "assets".to_string(),
-            schema_name: "default".to_string(),
+            wardrobe_name: "assets".to_string(),
+            bay_name: "default".to_string(),
             command: Box::new(count()),
         },
     ];
@@ -8810,7 +8814,7 @@ fn command_document_values_reject_malformed_shapes() {
         json!({"restore": {"destination_path": "a"}}),
         json!({"restore": {"destination_path": "a", "archive": "bad"}}),
         json!({"execute_for_tenant": {"tenant_id": "t"}}),
-        json!({"execute_for_tenant": {"tenant_id": "t", "database_name": "d", "schema_name": "s", "command": {"count": {"filter": {"Drawer": "a"}}}, "extra": 1}}),
+        json!({"execute_for_tenant": {"tenant_id": "t", "wardrobe_name": "d", "bay_name": "s", "command": {"count": {"filter": {"Drawer": "a"}}}, "extra": 1}}),
         json!({"execute": {"coordinate": "bad", "command": {}}}),
         json!({"execute_in_scope": {"command": {}}}),
         json!({"create": "bad"}),
@@ -8832,10 +8836,10 @@ fn command_results_convert_to_document_values_and_bson() {
 
     let mut results = vec![
         engine
-            .execute_command(Command::Create(CreateRequest::database("assets")))
+            .execute_command(Command::Create(CreateRequest::wardrobe("assets")))
             .expect("create should succeed"),
         engine
-            .execute_command(Command::Create(CreateRequest::schema("assets", "default")))
+            .execute_command(Command::Create(CreateRequest::bay("assets", "default")))
             .expect("schema should create"),
         engine
             .execute_command(Command::Upsert {
@@ -8875,7 +8879,7 @@ fn command_results_convert_to_document_values_and_bson() {
             )))
             .expect("compact should succeed"),
         engine
-            .execute_command(Command::Status(StatusRequest::Databases))
+            .execute_command(Command::Status(StatusRequest::Wardrobes))
             .expect("status should succeed"),
         engine
             .execute_command(Command::Delete {
@@ -8910,15 +8914,15 @@ fn command_results_convert_to_document_values_and_bson() {
             .expect("drop should succeed"),
     );
     for command in [
-        Command::Create(CreateRequest::database("scratch")),
-        Command::Create(CreateRequest::schema("scratch", "main")),
+        Command::Create(CreateRequest::wardrobe("scratch")),
+        Command::Create(CreateRequest::bay("scratch", "main")),
         Command::Create(CreateRequest::drawer("scratch", "main", "note")),
         Command::Drop(wardrobe_embedded::DropRequest::drawer("scratch", "main", "note")),
         Command::Drop(wardrobe_embedded::DropRequest::drawer("scratch", "main", "note")),
-        Command::Drop(wardrobe_embedded::DropRequest::schema("scratch", "main")),
-        Command::Drop(wardrobe_embedded::DropRequest::schema("scratch", "main")),
-        Command::Drop(wardrobe_embedded::DropRequest::database("scratch")),
-        Command::Drop(wardrobe_embedded::DropRequest::database("scratch")),
+        Command::Drop(wardrobe_embedded::DropRequest::bay("scratch", "main")),
+        Command::Drop(wardrobe_embedded::DropRequest::bay("scratch", "main")),
+        Command::Drop(wardrobe_embedded::DropRequest::wardrobe("scratch")),
+        Command::Drop(wardrobe_embedded::DropRequest::wardrobe("scratch")),
     ] {
         results.push(
             engine
@@ -8927,8 +8931,8 @@ fn command_results_convert_to_document_values_and_bson() {
         );
     }
     for invalid in [
-        Command::Drop(wardrobe_embedded::DropRequest::database("bad\\name")),
-        Command::Drop(wardrobe_embedded::DropRequest::schema("scratch", "bad\\name")),
+        Command::Drop(wardrobe_embedded::DropRequest::wardrobe("bad\\name")),
+        Command::Drop(wardrobe_embedded::DropRequest::bay("scratch", "bad\\name")),
         Command::Drop(wardrobe_embedded::DropRequest::drawer("scratch", "main", "bad\\name")),
     ] {
         assert!(engine.execute_command(invalid).is_err());
@@ -9271,4 +9275,130 @@ fn engine_and_client_accept_bson_extjson_and_json_identically_across_all_intake_
     assert_eq!(client.execute_bytes(&exec_cmd_json).unwrap(), CommandResult::Count(1));
     client.close();
     let _ = fs::remove_dir_all(storage_dir);
+}
+
+#[test]
+fn issue_2_embedded_and_client_compile_against_identical_public_api_types_and_signatures() {
+    use std::any::TypeId;
+
+    assert_eq!(TypeId::of::<wardrobe_client::Command>(), TypeId::of::<wardrobe_embedded::Command>());
+    assert_eq!(TypeId::of::<wardrobe_client::CommandResult>(), TypeId::of::<wardrobe_embedded::CommandResult>());
+    assert_eq!(TypeId::of::<wardrobe_client::OperationFilter>(), TypeId::of::<wardrobe_embedded::OperationFilter>());
+    assert_eq!(TypeId::of::<wardrobe_client::OperationOptions>(), TypeId::of::<wardrobe_embedded::OperationOptions>());
+    assert_eq!(TypeId::of::<wardrobe_client::DocumentValue>(), TypeId::of::<wardrobe_embedded::DocumentValue>());
+    assert_eq!(TypeId::of::<wardrobe_client::ReadResult>(), TypeId::of::<wardrobe_embedded::ReadResult>());
+    assert_eq!(TypeId::of::<wardrobe_client::UpsertResult>(), TypeId::of::<wardrobe_embedded::UpsertResult>());
+    assert_eq!(TypeId::of::<wardrobe_client::DeleteResult>(), TypeId::of::<wardrobe_embedded::DeleteResult>());
+    assert_eq!(TypeId::of::<wardrobe_client::InspectResult>(), TypeId::of::<wardrobe_embedded::InspectResult>());
+    assert_eq!(TypeId::of::<wardrobe_client::CreateRequest>(), TypeId::of::<wardrobe_embedded::CreateRequest>());
+    assert_eq!(TypeId::of::<wardrobe_client::CreateResult>(), TypeId::of::<wardrobe_embedded::CreateResult>());
+    assert_eq!(TypeId::of::<wardrobe_client::AlterRequest>(), TypeId::of::<wardrobe_embedded::AlterRequest>());
+    assert_eq!(TypeId::of::<wardrobe_client::DropRequest>(), TypeId::of::<wardrobe_embedded::DropRequest>());
+    assert_eq!(TypeId::of::<wardrobe_client::CompactRequest>(), TypeId::of::<wardrobe_embedded::CompactRequest>());
+    assert_eq!(TypeId::of::<wardrobe_client::StatusRequest>(), TypeId::of::<wardrobe_embedded::StatusRequest>());
+    assert_eq!(TypeId::of::<wardrobe_client::StorageInventory>(), TypeId::of::<wardrobe_embedded::StorageInventory>());
+    assert_eq!(TypeId::of::<wardrobe_client::StorageCoordinate>(), TypeId::of::<wardrobe_embedded::StorageCoordinate>());
+    assert_eq!(TypeId::of::<wardrobe_client::StorageScope>(), TypeId::of::<wardrobe_embedded::StorageScope>());
+    assert_eq!(TypeId::of::<wardrobe_client::StorageLocator>(), TypeId::of::<wardrobe_embedded::StorageLocator>());
+    assert_eq!(TypeId::of::<wardrobe_client::PermissionRequest>(), TypeId::of::<wardrobe_embedded::PermissionRequest>());
+    assert_eq!(TypeId::of::<wardrobe_client::VacuumReport>(), TypeId::of::<wardrobe_embedded::VacuumReport>());
+    assert_eq!(TypeId::of::<wardrobe_client::WalVerification>(), TypeId::of::<wardrobe_embedded::WalVerification>());
+    assert_eq!(TypeId::of::<wardrobe_client::BackupArchive>(), TypeId::of::<wardrobe_embedded::BackupArchive>());
+    assert_eq!(TypeId::of::<wardrobe_client::RestoreReport>(), TypeId::of::<wardrobe_embedded::RestoreReport>());
+    assert_eq!(TypeId::of::<wardrobe_client::StorageDiagnosis>(), TypeId::of::<wardrobe_embedded::StorageDiagnosis>());
+    assert_eq!(TypeId::of::<wardrobe_client::CheckReport>(), TypeId::of::<wardrobe_embedded::CheckReport>());
+
+    #[allow(dead_code)]
+    fn assert_canonical_surface_signatures(
+        engine: &wardrobe_embedded::WardrobeEngine,
+        embedded_client: &wardrobe_embedded::WardrobeClient,
+        network_client: &wardrobe_client::WardrobeClient,
+    ) -> io::Result<()> {
+        macro_rules! verify_target {
+            ($target:expr) => {{
+                let _: UpsertResult = $target.upsert(json!({"_id": "1"}), "book", OperationOptions::default())?;
+                let _: UpsertResult = $target.upsert_json(r#"{"_id":"1"}"#, "book", OperationOptions::default())?;
+                let _: ReadResult = $target.read("book", OperationOptions::default())?;
+                let _: ReadResult = $target.read_json(r#""book""#, OperationOptions::default())?;
+                let _: usize = $target.count("book", OperationOptions::default())?;
+                let _: usize = $target.count_json(r#""book""#, OperationOptions::default())?;
+                let _: DeleteResult = $target.delete("@book:1", OperationOptions::default())?;
+                let _: DeleteResult = $target.delete_json(r#""@book:1""#, OperationOptions::default())?;
+                let _: wardrobe_embedded::InspectResult = $target.inspect("book", OperationOptions::default())?;
+                let _: wardrobe_embedded::InspectResult = $target.inspect_json(r#""book""#, OperationOptions::default())?;
+                let _: wardrobe_embedded::VacuumReport = $target.compact(CompactRequest::drawer("book"))?;
+                let _: CreateResult = $target.create(CreateRequest::wardrobe("catalog"))?;
+                let _: serde_json::Value = $target.alter(AlterRequest::relationship("book", "author", "person"))?;
+                let _: serde_json::Value = $target.drop(wardrobe_embedded::DropRequest::wardrobe("catalog"))?;
+                let archive: BackupArchive = $target.backup("catalog")?;
+                let _: wardrobe_embedded::RestoreReport = $target.restore("catalog", archive)?;
+                let _: serde_json::Value = $target.grant(PermissionRequest::new("alice", "catalog:r"))?;
+                let _: serde_json::Value = $target.revoke(PermissionRequest::new("alice", "catalog:r"))?;
+                let _: Vec<StorageInventory> = $target.status(StatusRequest::wardrobes())?;
+                let _: Vec<String> = $target.status(StatusRequest::bays("catalog"))?;
+                let _: Vec<StorageInventory> = $target.status(StatusRequest::drawers("catalog", "public"))?;
+                let _: Vec<String> = $target.status(StatusRequest::tenants())?;
+                let _: wardrobe_embedded::WalVerification = $target.status(StatusRequest::wal(Some("catalog")))?;
+                let _: wardrobe_embedded::StorageDiagnosis = $target.status(StatusRequest::storage())?;
+                let _: wardrobe_embedded::CheckReport = $target.status(StatusRequest::path("catalog"))?;
+                let _: Vec<String> = $target.status(StatusRequest::drawer_names())?;
+                let _: usize = $target.status(StatusRequest::cached_drawer_count())?;
+                let _: serde_json::Value = $target.status(StatusRequest::Wardrobes)?;
+                let _: CommandResult = $target.execute(
+                    StorageCoordinate::new("t1", "catalog", "public"),
+                    Command::Status(StatusRequest::Wardrobes),
+                )?;
+                let _: CommandResult = $target.execute_in_scope(
+                    StorageScope::bay("catalog", "public"),
+                    Command::Status(StatusRequest::Wardrobes),
+                )?;
+                let _: CommandResult = $target.execute_for_tenant(
+                    "t1",
+                    "catalog",
+                    "public",
+                    Command::Status(StatusRequest::Wardrobes),
+                )?;
+                let _: CommandResult = $target.execute_command(Command::Status(StatusRequest::Wardrobes))?;
+                let _: CommandResult = $target.execute_bytes(br#"{"status":"Wardrobes"}"#)?;
+                let _: CommandResult = $target.execute_json(r#"{"status":"Wardrobes"}"#)?;
+            }};
+        }
+
+        verify_target!(engine);
+        verify_target!(embedded_client);
+        verify_target!(network_client);
+        Ok(())
+    }
+    let _ = assert_canonical_surface_signatures;
+
+    let db = TempDatabase::new("issue_2_parity");
+    {
+        let engine = WardrobeEngine::open(db.path.to_str().unwrap()).expect("engine open");
+        engine.create(CreateRequest::wardrobe("catalog")).unwrap();
+        engine.create(CreateRequest::bay("catalog", "public")).unwrap();
+        engine.create(CreateRequest::drawer("catalog", "public", "book")).unwrap();
+
+        let engine_wardrobes: Vec<StorageInventory> = engine.status(StatusRequest::wardrobes()).unwrap();
+        let engine_bays: Vec<String> = engine.status(StatusRequest::bays("catalog")).unwrap();
+        let engine_drawers: Vec<StorageInventory> =
+            engine.status(StatusRequest::drawers("catalog", "public")).unwrap();
+        assert_eq!(engine_wardrobes.len(), 1);
+        assert_eq!(engine_wardrobes[0].name, "catalog");
+        assert_eq!(engine_bays, vec!["public".to_string()]);
+        assert_eq!(engine_drawers.len(), 1);
+        assert_eq!(engine_drawers[0].name, "book");
+        engine.close_checked().unwrap();
+    }
+
+    let client = WardrobeClient::open(db.path.to_str().unwrap()).expect("client open");
+    let client_wardrobes: Vec<StorageInventory> = client.status(StatusRequest::wardrobes()).unwrap();
+    let client_bays: Vec<String> = client.status(StatusRequest::bays("catalog")).unwrap();
+    let client_drawers: Vec<StorageInventory> =
+        client.status(StatusRequest::drawers("catalog", "public")).unwrap();
+    assert_eq!(client_wardrobes.len(), 1);
+    assert_eq!(client_wardrobes[0].name, "catalog");
+    assert_eq!(client_bays, vec!["public".to_string()]);
+    assert_eq!(client_drawers.len(), 1);
+    assert_eq!(client_drawers[0].name, "book");
+    client.close();
 }

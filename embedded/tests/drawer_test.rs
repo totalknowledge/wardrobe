@@ -4,10 +4,13 @@ use common::TempDatabase;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
-use wardrobe_embedded::{
-    BsonBinaryFormat, DatabaseReader, DatabaseWriter, Drawer, NativeBinaryIndexFormat, Recycler,
-    StorageFormat,
+use wardrobe_embedded::wrdb_lib::core::reader::DatabaseReader;
+use wardrobe_embedded::wrdb_lib::core::recycler::Recycler;
+use wardrobe_embedded::wrdb_lib::core::storage_format::{
+    BsonBinaryFormat, NativeBinaryIndexFormat, StorageFormat,
 };
+use wardrobe_embedded::wrdb_lib::core::writer::DatabaseWriter;
+use wardrobe_embedded::wrdb_lib::drawer::Drawer;
 
 const INDEX_FIELD_KEY: &str = "f";
 const INDEX_VALUE_KEY: &str = "k";

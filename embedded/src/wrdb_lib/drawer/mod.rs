@@ -204,15 +204,7 @@ struct DrawerTestMetrics {
     persist_metadata_calls: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VacuumReport {
-    pub records_rewritten: usize,
-    pub data_bytes_before: u64,
-    pub data_bytes_after: u64,
-    pub index_bytes_before: u64,
-    pub index_bytes_after: u64,
-    pub bytes_reclaimed: u64,
-}
+pub use wardrobe_client::VacuumReport;
 
 pub struct Drawer {
     access_mode: crate::AccessMode,

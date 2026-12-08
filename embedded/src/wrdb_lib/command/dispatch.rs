@@ -200,10 +200,10 @@ where
             .map(CommandResult::Revoke),
         Command::ExecuteForTenant {
             tenant_id,
-            database_name,
-            schema_name,
+            wardrobe_name,
+            bay_name,
             command,
-        } => engine.execute_for_tenant(&tenant_id, &database_name, &schema_name, *command),
+        } => engine.execute_for_tenant(&tenant_id, &wardrobe_name, &bay_name, *command),
         Command::Execute {
             coordinate,
             command,
@@ -229,31 +229,31 @@ where
     E: BoundaryCommandExecutor,
 {
     match request {
-        CreateRequest::Database { database_name } => engine
-            .create_database(&database_name)
+        CreateRequest::Wardrobe { wardrobe_name } => engine
+            .create_database(&wardrobe_name)
             .map(CreateResult::StorageInventory)
             .map(CommandResult::Create),
-        CreateRequest::Schema {
-            database_name,
-            schema_name,
+        CreateRequest::Bay {
+            wardrobe_name,
+            bay_name,
         } => engine
-            .create_schema(&database_name, &schema_name)
+            .create_schema(&wardrobe_name, &bay_name)
             .map(CreateResult::StorageInventory)
             .map(CommandResult::Create),
         CreateRequest::Drawer {
-            database_name,
-            schema_name,
+            wardrobe_name,
+            bay_name,
             drawer_name,
         } => engine
-            .create_drawer(&database_name, &schema_name, &drawer_name)
+            .create_drawer(&wardrobe_name, &bay_name, &drawer_name)
             .map(CreateResult::StorageInventory)
             .map(CommandResult::Create),
         CreateRequest::TenantRoute {
             tenant_id,
-            database_name,
+            wardrobe_name,
             location,
         } => engine
-            .register_tenant_route(&tenant_id, &database_name, &location)
+            .register_tenant_route(&tenant_id, &wardrobe_name, &location)
             .map(CreateResult::StorageInventory)
             .map(CommandResult::Create),
         CreateRequest::User { payload } => engine
@@ -268,21 +268,21 @@ where
     E: BoundaryCommandExecutor,
 {
     match request {
-        DropRequest::Database { database_name } => engine
-            .drop_database(&database_name)
+        DropRequest::Wardrobe { wardrobe_name } => engine
+            .drop_database(&wardrobe_name)
             .map(CommandResult::Drop),
-        DropRequest::Schema {
-            database_name,
-            schema_name,
+        DropRequest::Bay {
+            wardrobe_name,
+            bay_name,
         } => engine
-            .drop_schema(&database_name, &schema_name)
+            .drop_schema(&wardrobe_name, &bay_name)
             .map(CommandResult::Drop),
         DropRequest::Drawer {
-            database_name,
-            schema_name,
+            wardrobe_name,
+            bay_name,
             drawer_name,
         } => engine
-            .drop_drawer(&database_name, &schema_name, &drawer_name)
+            .drop_drawer(&wardrobe_name, &bay_name, &drawer_name)
             .map(CommandResult::Drop),
         DropRequest::User { username } => engine
             .manage_user("drop_user", serde_json::json!({ "username": username }))
@@ -300,23 +300,23 @@ where
             .show_tenants()
             .and_then(super::encode_status_payload)
             .map(CommandResult::Status),
-        StatusRequest::Databases => engine
+        StatusRequest::Wardrobes => engine
             .show_databases()
             .and_then(super::encode_status_payload)
             .map(CommandResult::Status),
-        StatusRequest::Schemas { database_name } => engine
-            .show_schemas(&database_name)
+        StatusRequest::Bays { wardrobe_name } => engine
+            .show_schemas(&wardrobe_name)
             .and_then(super::encode_status_payload)
             .map(CommandResult::Status),
         StatusRequest::Drawers {
-            database_name,
-            schema_name,
+            wardrobe_name,
+            bay_name,
         } => engine
-            .show_drawers(&database_name, &schema_name)
+            .show_drawers(&wardrobe_name, &bay_name)
             .and_then(super::encode_status_payload)
             .map(CommandResult::Status),
-        StatusRequest::Wal { database_name } => engine
-            .verify_wal(database_name.as_deref())
+        StatusRequest::Wal { wardrobe_name } => engine
+            .verify_wal(wardrobe_name.as_deref())
             .and_then(super::encode_status_payload)
             .map(CommandResult::Status),
         StatusRequest::Storage => engine
@@ -1127,8 +1127,8 @@ mod tests {
             self.record(format!(
                 "execute:{}/{}/{}",
                 coordinate.tenant(),
-                coordinate.database(),
-                coordinate.schema()
+                coordinate.wardrobe(),
+                coordinate.bay()
             ));
             Ok(CommandResult::Count(22))
         }
@@ -1330,7 +1330,7 @@ mod tests {
         assert_eq!(
             execute_command(
                 &engine,
-                Command::Status(StatusRequest::databases().into_request())
+                Command::Status(StatusRequest::wardrobes().into_request())
             )
             .unwrap(),
             CommandResult::Status(json!([inventory("db")]))
@@ -1346,7 +1346,7 @@ mod tests {
         assert_eq!(
             execute_command(
                 &engine,
-                Command::Status(StatusRequest::schemas("db").into_request())
+                Command::Status(StatusRequest::bays("db").into_request())
             )
             .unwrap(),
             CommandResult::Status(json!(["public"]))
@@ -1360,13 +1360,13 @@ mod tests {
             CommandResult::Status(Value::Array(_))
         ));
         assert!(matches!(
-            execute_command(&engine, Command::Create(CreateRequest::database("db"))).unwrap(),
+            execute_command(&engine, Command::Create(CreateRequest::wardrobe("db"))).unwrap(),
             CommandResult::Create(CreateResult::StorageInventory(_))
         ));
         assert!(matches!(
             execute_command(
                 &engine,
-                Command::Create(CreateRequest::schema("db", "public"))
+                Command::Create(CreateRequest::bay("db", "public"))
             )
             .unwrap(),
             CommandResult::Create(CreateResult::StorageInventory(_))
@@ -1400,11 +1400,11 @@ mod tests {
             CommandResult::Create(CreateResult::Admin(_))
         ));
         assert!(matches!(
-            execute_command(&engine, Command::Drop(DropRequest::database("db"))).unwrap(),
+            execute_command(&engine, Command::Drop(DropRequest::wardrobe("db"))).unwrap(),
             CommandResult::Drop(_)
         ));
         assert!(matches!(
-            execute_command(&engine, Command::Drop(DropRequest::schema("db", "public"))).unwrap(),
+            execute_command(&engine, Command::Drop(DropRequest::bay("db", "public"))).unwrap(),
             CommandResult::Drop(_)
         ));
         assert!(matches!(
@@ -1530,8 +1530,8 @@ mod tests {
                 &engine,
                 Command::ExecuteForTenant {
                     tenant_id: "tenant".to_string(),
-                    database_name: "db".to_string(),
-                    schema_name: "public".to_string(),
+                    wardrobe_name: "db".to_string(),
+                    bay_name: "public".to_string(),
                     command: Box::new(read_drawer("gem")),
                 },
             )
@@ -1553,7 +1553,7 @@ mod tests {
             execute_command(
                 &engine,
                 Command::ExecuteInScope {
-                    scope: StorageScope::schema("db", "public"),
+                    scope: StorageScope::bay("db", "public"),
                     command: Box::new(Command::Delete {
                         filter: OperationFilter::query_in("gem", json!({})),
                         options: OperationOptions::default(),
@@ -1790,15 +1790,15 @@ mod tests {
                 destination_path: "destination".to_string(),
                 archive,
             },
-            Command::Create(CreateRequest::database("db")),
-            Command::Drop(DropRequest::database("db")),
+            Command::Create(CreateRequest::wardrobe("db")),
+            Command::Drop(DropRequest::wardrobe("db")),
             Command::Grant(PermissionRequest::new("alice", "db:r")),
             Command::Revoke(PermissionRequest::new("alice", "db:r")),
-            Command::Status(StatusRequest::databases().into_request()),
+            Command::Status(StatusRequest::wardrobes().into_request()),
             Command::ExecuteForTenant {
                 tenant_id: "tenant".to_string(),
-                database_name: "db".to_string(),
-                schema_name: "public".to_string(),
+                wardrobe_name: "db".to_string(),
+                bay_name: "public".to_string(),
                 command: Box::new(read_drawer("gem")),
             },
             Command::Execute {
@@ -1806,7 +1806,7 @@ mod tests {
                 command: Box::new(read_drawer("gem")),
             },
             Command::ExecuteInScope {
-                scope: StorageScope::database("db"),
+                scope: StorageScope::wardrobe("db"),
                 command: Box::new(read_drawer("gem")),
             },
         ];
@@ -1844,7 +1844,7 @@ mod tests {
             Some("nested".to_string())
         );
         assert_eq!(
-            command_drawer_name(&Command::Create(CreateRequest::database("db"))),
+            command_drawer_name(&Command::Create(CreateRequest::wardrobe("db"))),
             None
         );
 

@@ -18,4 +18,4 @@ The `file:` dependency installs the locally built `@wardrobe/embedded` binding
 directly. The sample stores its files under the ignored repository-root
 `./wardrobe/publishing-house/public_js` directory.
 
-Database, bay, and drawer discovery use the binding's direct status arrays; no `Databases`, `Schemas`, or `Drawers` response helper is required.
+Wardrobe, bay, and drawer discovery use the binding's direct status arrays; no `Wardrobes`, `Bays`, or `Drawers` response helper is required.

@@ -19,4 +19,4 @@ otherwise loads the repository's local release or debug build directly.
 The sample stores its files under the ignored repository-root
 `./wardrobe/publishing-house/public_py` directory.
 
-Database, bay, and drawer status calls return Python lists directly; the sample does not unwrap result-side variant objects.
+Wardrobe, bay, and drawer status calls return Python lists directly; the sample does not unwrap result-side variant objects.

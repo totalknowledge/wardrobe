@@ -100,7 +100,7 @@ use wardrobe_embedded::{AccessMode, Command, StatusRequest, WardrobeClient};
 
 fn inventory(client: &WardrobeClient) -> std::io::Result<()> {
     for request in [
-        StatusRequest::databases().into_request(),
+        StatusRequest::wardrobes().into_request(),
         StatusRequest::storage().into_request(),
     ] {
         println!("{:?}", client.execute_command(Command::Status(request))?);
@@ -603,8 +603,8 @@ delete is reserved for records.
 Common creation requests:
 
 ```rust
-CreateRequest::database("catalog")
-CreateRequest::schema("catalog", "public")
+CreateRequest::wardrobe("catalog")
+CreateRequest::bay("catalog", "public")
 CreateRequest::drawer("catalog", "public", "book")
 CreateRequest::tenant_route("tenant_a", "catalog", "tenant_a/catalog/public")
 CreateRequest::user(json!({"username": "admin"}))
@@ -616,10 +616,10 @@ Current shape:
 
 ```rust
 pub enum CreateRequest {
-Database { database_name: String },
-Schema { database_name: String, schema_name: String },
-Drawer { database_name: String, schema_name: String, drawer_name: String },
-TenantRoute { tenant_id: String, database_name: String, location: String },
+Wardrobe { wardrobe_name: String },
+Bay { wardrobe_name: String, bay_name: String },
+Drawer { wardrobe_name: String, bay_name: String, drawer_name: String },
+TenantRoute { tenant_id: String, wardrobe_name: String, location: String },
 User { payload: Value },
 }
 ```
@@ -677,8 +677,8 @@ Rules:
 Examples:
 
 ```rust
-DropRequest::database("catalog")
-DropRequest::schema("catalog", "public")
+DropRequest::wardrobe("catalog")
+DropRequest::bay("catalog", "public")
 DropRequest::drawer("catalog", "public", "book")
 DropRequest::schema_rule("book", "index", "author_id", json!({}))
 DropRequest::user("admin")
@@ -688,9 +688,9 @@ Current shape:
 
 ```rust
 pub enum DropRequest {
-Database { database_name: String },
-Schema { database_name: String, schema_name: String },
-Drawer { database_name: String, schema_name: String, drawer_name: String },
+Wardrobe { wardrobe_name: String },
+Bay { wardrobe_name: String, bay_name: String },
+Drawer { wardrobe_name: String, bay_name: String, drawer_name: String },
 SchemaRule {
 drawer_name: String,
 kind: String,
@@ -792,8 +792,8 @@ Common status requests:
 
 ```rust
 StatusRequest::tenants()
-StatusRequest::databases()
-StatusRequest::schemas("catalog")
+StatusRequest::wardrobes()
+StatusRequest::bays("catalog")
 StatusRequest::drawers("catalog", "public")
 StatusRequest::wal(None::<String>)
 StatusRequest::storage()
@@ -807,10 +807,10 @@ Current request variants:
 ```rust
 pub enum StatusRequest {
 Tenants,
-Databases,
-Schemas { database_name: String },
-Drawers { database_name: String, schema_name: String },
-Wal { database_name: Option<String> },
+Wardrobes,
+Bays { wardrobe_name: String },
+Drawers { wardrobe_name: String, bay_name: String },
+Wal { wardrobe_name: Option<String> },
 Storage,
 Path { path: String },
 DrawerNames,
@@ -833,7 +833,7 @@ cached_drawer_count -> usize
 ```
 
 The serialized command result uses a raw status payload, such as
-`{"status":[...]}`, without `Databases`, `Schemas`, or `Drawers` variant tags.
+`{"status":[...]}`, without `Wardrobes`, `Bays`, or `Drawers` variant tags.
 Passing a raw `StatusRequest` rather than a typed constructor returns `serde_json::Value` for low-level protocol integration.
 
 ## Native Wardrobe Client
@@ -936,22 +936,22 @@ await client.close();
 JavaScript and TypeScript use `@wardrobe/client` for server connections and `@wardrobe/embedded` for local storage. Both packages expose `WardrobeClient` and accept the same serialized status requests:
 
 ```javascript
-const databases = await wardrobe.status('Databases');
-const schemas = await wardrobe.status({ Schemas: { database_name: 'catalog' } });
+const wardrobes = await wardrobe.status('Wardrobes');
+const bays = await wardrobe.status({ Bays: { wardrobe_name: 'catalog' } });
 const drawers = await wardrobe.status({
-  Drawers: { database_name: 'catalog', schema_name: 'public' }
+  Drawers: { wardrobe_name: 'catalog', bay_name: 'public' }
 });
 ```
 
-TypeScript declares these as `StorageInventory[]`, `string[]`, and `StorageInventory[]` respectively. No result-side `Databases`, `Schemas`, or `Drawers` property is present.
+TypeScript declares these as `StorageInventory[]`, `string[]`, and `StorageInventory[]` respectively. No result-side `Wardrobes`, `Bays`, or `Drawers` property is present.
 
 Python uses `wardrobe-client` for server connections and `wardrobe-embedded` for local storage:
 
 ```python
-databases = wardrobe.status("Databases")
-schemas = wardrobe.status({"Schemas": {"database_name": "catalog"}})
+wardrobes = wardrobe.status("Wardrobes")
+bays = wardrobe.status({"Bays": {"wardrobe_name": "catalog"}})
 drawers = wardrobe.status(
-    {"Drawers": {"database_name": "catalog", "schema_name": "public"}}
+    {"Drawers": {"wardrobe_name": "catalog", "bay_name": "public"}}
 )
 ```
 
@@ -959,7 +959,7 @@ Each value is returned as a Python list directly. The tagged objects above selec
 
 ## Storage Format Compatibility
 
-`wardrobe-embedded` publicly exports `DocumentValue`, `DocumentMap`, `Binary`, `BinarySubtype`, `StorageFormat`, `BsonBinaryFormat`, and `NativeBinaryIndexFormat` for typed document execution, BSON/JSON interchange, and lower-level storage integrations.
+`wardrobe-client` and `wardrobe-embedded` publicly export `DocumentValue`, `DocumentMap`, `Binary`, and `BinarySubtype` for typed document execution and BSON/JSON interchange.
 
 - **Canonical typed documents**: Internal command payloads, filters, execution results, and storage records use `DocumentValue`, supporting `Null`, `Bool`, `Int64`, `UInt64`, `Double`, `String`, `Binary(bson::Binary)`, `Array`, and `Object(DocumentMap)`.
 - **BSON and JSON interchange**: `Command::from_bson_slice` / `Command::to_bson_vec` and `CommandResult::to_bson_vec` / `CommandResult::from_bson_slice` operate directly on BSON without JSON intermediaries. JSON serialization (`Command::from_json_slice` / `to_json_vec`, `CommandResult::from_json_slice` / `to_json_vec`, and `serde_json`) represents native binary values using standard BSON Extended JSON v2 (`{"$binary": {"base64": "...", "subType": "00"}}`) and never reinterprets ordinary arrays or strings as binary.

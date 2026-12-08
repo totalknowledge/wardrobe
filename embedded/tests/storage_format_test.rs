@@ -3,9 +3,10 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
-use wardrobe_embedded::{
-    BsonBinaryFormat, DatabaseReader, DatabaseWriter, DocumentMap, DocumentValue, StorageFormat,
-};
+use wardrobe_embedded::{DocumentMap, DocumentValue};
+use wardrobe_embedded::wrdb_lib::core::reader::DatabaseReader;
+use wardrobe_embedded::wrdb_lib::core::storage_format::{BsonBinaryFormat, StorageFormat};
+use wardrobe_embedded::wrdb_lib::core::writer::DatabaseWriter;
 
 fn temp_file_path(test_name: &str) -> std::path::PathBuf {
     let nanos = SystemTime::now()

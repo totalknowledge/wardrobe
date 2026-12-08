@@ -28,12 +28,12 @@ static int run(WardrobeCClient *client, const char *command,
 static int write_database(WardrobeCClient *client)
 {
     return run(client, "{invalid", "{\"error\":", "deserialize")
-        && run(client, "{\"create\":{\"Database\":{\"database_name\":\"catalog\"}}}",
+        && run(client, "{\"create\":{\"Wardrobe\":{\"wardrobe_name\":\"catalog\"}}}",
                "{\"create\":", NULL)
-        && run(client, "{\"create\":{\"Schema\":{\"database_name\":\"catalog\","
-                       "\"schema_name\":\"public\"}}}", "{\"create\":", NULL)
-        && run(client, "{\"create\":{\"Drawer\":{\"database_name\":\"catalog\","
-                       "\"schema_name\":\"public\",\"drawer_name\":\"book\"}}}",
+        && run(client, "{\"create\":{\"Bay\":{\"wardrobe_name\":\"catalog\","
+                       "\"bay_name\":\"public\"}}}", "{\"create\":", NULL)
+        && run(client, "{\"create\":{\"Drawer\":{\"wardrobe_name\":\"catalog\","
+                       "\"bay_name\":\"public\",\"drawer_name\":\"book\"}}}",
                "{\"create\":", NULL)
         && run(client, upsert, "{\"upsert\":", "@book:one")
         && run(client, read_book, "{\"read\":", "Native example");

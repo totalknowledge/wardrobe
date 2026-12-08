@@ -6,26 +6,26 @@ use std::path::Path;
 
 pub use crate as wardrobe_embedded;
 pub use wardrobe_client::{
-    AccessMode, AccessModeError, CommandAccess, ConnectionTarget, DEFAULT_NETWORK_PORT, DriverKind,
-    NormalizedPayload, PROTOCOL_MAGIC, PayloadEncoding, ProtocolFrame, ProtocolOpcode,
+    AccessMode, AccessModeError, AlterRequest, BackupArchive, BackupArchiveFile, Binary,
+    BinarySubtype, Bson, BsonDocument, CheckEntry, CheckReport, Command, CommandAccess,
+    CommandResult, CompactMode, CompactRequest, ConnectionTarget, CreateRequest, CreateResult,
+    DEFAULT_NETWORK_PORT, DeleteResult, DocumentMap, DocumentValue, DrawerInspectionMetrics,
+    DriverKind, DropRequest, FilterInput, InspectResult, NormalizedPayload, OperationFilter,
+    OperationOptions, OrderDirection, PROTOCOL_MAGIC, PaginatedReadResult, PaginationMetadata,
+    PayloadEncoding, PayloadInput, PermissionRequest, PermissionScopeDescriptor, ProtocolFrame,
+    ProtocolOpcode, QueryModifiers, ReadResult, RestoreReport, ReturnShape, StatusRequest,
+    StatusRequestOutput, StorageCoordinate, StorageDiagnosis, StorageInventory, StorageLocator,
+    StorageScope, TypedStatusRequest, UpsertResult, VacuumReport, WalVerification, bson,
     detect_payload_encoding, normalize_filter_bytes, normalize_payload_bytes,
     normalized_payload_to_json_value, parse_json_str,
 };
 
+#[doc(hidden)]
 pub mod wrdb_lib;
 
 pub mod engine;
 
-pub use engine::{
-    AlterRequest, BackupArchive, BackupArchiveFile, CheckEntry, CheckReport, Command,
-    CommandResult, CompactMode, CompactRequest, CreateRequest, CreateResult, DeleteResult,
-    DrawerInspectionMetrics, DropRequest, FilterInput, InspectResult, OperationFilter,
-    OperationOptions, OrderDirection, PaginatedReadResult, PaginationMetadata, PayloadInput,
-    PermissionRequest, PermissionScopeDescriptor, QueryModifiers, ReadResult, RestoreReport,
-    ReturnShape, StatusRequest, StatusRequestOutput, StorageCoordinate, StorageDiagnosis,
-    StorageInventory, StorageLocator, StorageScope, TypedStatusRequest, UpsertResult,
-    WardrobeEngine, WardrobeEngineBuilder,
-};
+pub use engine::{WardrobeEngine, WardrobeEngineBuilder};
 pub use wrdb_lib::application_logging::{
     ApplicationLogDestination, ApplicationLogEvent, ApplicationLogFormat, ApplicationLogLevel,
     ApplicationLoggingConfig, application_logging_is_configured, emit_application_log,
@@ -40,24 +40,8 @@ pub use wrdb_lib::config::{
     reissue_managed_server_certificate, remove_managed_identity, renew_managed_client_certificate,
     revoke_managed_certificate, rotate_managed_ca,
 };
-pub use wrdb_lib::core::reader::DatabaseReader;
-pub use wrdb_lib::core::recycler::Recycler;
-pub use bson;
-pub use bson::{Bson, Document as BsonDocument};
-pub use wrdb_lib::core::storage_format::{
-    Binary, BinarySubtype, BsonBinaryFormat, DocumentMap, DocumentValue, NativeBinaryIndexFormat,
-    StorageFormat,
-};
-pub use wrdb_lib::core::writer::DatabaseWriter;
-pub use wrdb_lib::database::Database;
-pub use wrdb_lib::drawer::{Drawer, VacuumReport};
-pub use wrdb_lib::registry::{
-    CATALOG_FILE_NAME, CatalogEntry, CatalogRegistry, CatalogTenantRoute,
-};
-pub use wrdb_lib::wal::{
-    DurabilityPolicy, RecoveryRequiredError, WAL_FILE_NAME, WalEntry, WalJournal, WalOperation,
-    WalVerification,
-};
+pub use wrdb_lib::registry::CATALOG_FILE_NAME;
+pub use wrdb_lib::wal::{DurabilityPolicy, RecoveryRequiredError, WAL_FILE_NAME};
 
 pub struct WardrobeClient {
     target: ConnectionTarget,
@@ -279,19 +263,31 @@ impl WardrobeClient {
         self.inspect(filter, options)
     }
 
-    pub fn compact(&self, request: impl Into<CompactRequest>) -> Result<VacuumReport> {
+    pub fn compact<C>(&self, request: C) -> Result<VacuumReport>
+    where
+        C: Into<CompactRequest>,
+    {
         expect_client_result!(self.execute_command(Command::Compact(request.into())), Compact)
     }
 
-    pub fn create(&self, request: impl Into<CreateRequest>) -> Result<CreateResult> {
+    pub fn create<C>(&self, request: C) -> Result<CreateResult>
+    where
+        C: Into<CreateRequest>,
+    {
         expect_client_result!(self.execute_command(Command::Create(request.into())), Create)
     }
 
-    pub fn alter(&self, request: impl Into<AlterRequest>) -> Result<Value> {
+    pub fn alter<A>(&self, request: A) -> Result<Value>
+    where
+        A: Into<AlterRequest>,
+    {
         expect_client_result!(self.execute_command(Command::Alter(request.into())), Alter)
     }
 
-    pub fn drop(&self, request: impl Into<DropRequest>) -> Result<Value> {
+    pub fn drop<D>(&self, request: D) -> Result<Value>
+    where
+        D: Into<DropRequest>,
+    {
         expect_client_result!(self.execute_command(Command::Drop(request.into())), Drop)
     }
 
@@ -322,7 +318,10 @@ impl WardrobeClient {
         expect_client_result!(self.execute_command(Command::Revoke(request)), Revoke)
     }
 
-    pub fn status<S: StatusRequestOutput>(&self, request: S) -> Result<S::Output> {
+    pub fn status<S>(&self, request: S) -> Result<S::Output>
+    where
+        S: StatusRequestOutput,
+    {
         let payload = expect_client_result!(
             self.execute_command(Command::Status(request.into_status_request())),
             Status
@@ -330,20 +329,43 @@ impl WardrobeClient {
         S::decode_status_payload(payload)
     }
 
+    pub fn execute(
+        &self,
+        coordinate: StorageCoordinate,
+        command: Command,
+    ) -> Result<CommandResult> {
+        self.execute_command(Command::Execute {
+            coordinate,
+            command: Box::new(command),
+        })
+    }
+
+    pub fn execute_in_scope(&self, scope: StorageScope, command: Command) -> Result<CommandResult> {
+        self.execute_command(Command::ExecuteInScope {
+            scope,
+            command: Box::new(command),
+        })
+    }
+
+    pub fn execute_for_tenant(
+        &self,
+        tenant_id: &str,
+        wardrobe_name: &str,
+        bay_name: &str,
+        command: Command,
+    ) -> Result<CommandResult> {
+        self.execute_command(Command::ExecuteForTenant {
+            tenant_id: tenant_id.to_string(),
+            wardrobe_name: wardrobe_name.to_string(),
+            bay_name: bay_name.to_string(),
+            command: Box::new(command),
+        })
+    }
+
     pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
         match &self.backend {
             ClientBackend::Local(engine) => engine.execute_command(command),
-            ClientBackend::Remote(client) => {
-                if command.contains_binary() {
-                    return Err(Error::new(
-                        ErrorKind::Unsupported,
-                        "Remote Wardrobe transport does not support native binary payloads",
-                    ));
-                }
-                let result = client.execute_command(serde_json::to_value(command)?)?;
-                serde_json::from_value(result)
-                    .map_err(|error| Error::new(ErrorKind::InvalidData, error))
-            }
+            ClientBackend::Remote(client) => client.execute_command(command),
         }
     }
 

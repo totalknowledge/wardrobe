@@ -1,7 +1,10 @@
 use std::io::Result;
 use std::path::{Path, PathBuf};
 
-use super::storage::{StorageCoordinate, StorageScope};
+use super::storage::{
+    StorageCoordinate, StorageScope, coordinate_path_under, validate_coordinate,
+    validate_scope as validate_storage_scope,
+};
 use super::validation as catalog_validation;
 use crate::wrdb_lib::pointer;
 
@@ -16,16 +19,16 @@ impl DatabaseRoute {
     pub(crate) fn storage_path(&self, root_directory: &Path) -> Result<PathBuf> {
         match self {
             Self::Coordinate(coordinate) => {
-                coordinate.validate()?;
-                Ok(coordinate.path_under(root_directory))
+                validate_coordinate(coordinate)?;
+                Ok(coordinate_path_under(coordinate, root_directory))
             }
             Self::Database(database) => {
-                catalog_validation::validate_storage_coordinate_component("database", database)?;
+                catalog_validation::validate_storage_coordinate_component("wardrobe", database)?;
                 Ok(root_directory.join(database))
             }
             Self::Schema { database, schema } => {
-                catalog_validation::validate_storage_coordinate_component("database", database)?;
-                catalog_validation::validate_storage_coordinate_component("schema", schema)?;
+                catalog_validation::validate_storage_coordinate_component("wardrobe", database)?;
+                catalog_validation::validate_storage_coordinate_component("bay", schema)?;
                 Ok(root_directory.join(database).join(schema))
             }
         }
@@ -46,11 +49,11 @@ impl ExecutionContext<'_> {
 }
 
 pub(crate) fn validate_scope(scope: &StorageScope) -> Result<()> {
-    scope.validate()
+    validate_storage_scope(scope)
 }
 
 pub(crate) fn coordinate_catalog_database(coordinate: &StorageCoordinate) -> String {
-    format!("{}/{}", coordinate.tenant(), coordinate.database())
+    format!("{}/{}", coordinate.tenant(), coordinate.wardrobe())
 }
 
 pub(crate) fn coordinate_database_path(

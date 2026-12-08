@@ -3,7 +3,8 @@ mod common;
 use common::TempDatabase;
 use serde_json::json;
 use std::collections::HashMap;
-use wardrobe_embedded::{Database, OperationFilter, OperationOptions, ReadResult};
+use wardrobe_embedded::wrdb_lib::database::Database;
+use wardrobe_embedded::{OperationFilter, OperationOptions, ReadResult};
 
 fn read_record(
     engine: &wardrobe_embedded::WardrobeEngine,

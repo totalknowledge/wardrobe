@@ -1,13 +1,14 @@
 use serde_json::json;
 use std::io;
 use wardrobe_embedded::{
-    Command, CommandResult, CreateRequest, OperationFilter, OperationOptions, OrderDirection,
-    QueryModifiers, ReadResult, StatusRequest, StorageScope, WardrobeClient, WardrobeEngine,
+    Command, CommandResult, CreateRequest, DocumentValue, OperationFilter, OperationOptions,
+    OrderDirection, QueryModifiers, ReadResult, StatusRequest, StorageScope, WardrobeClient,
+    WardrobeEngine,
 };
 
-const DATABASE_DIRECTORY: &str = "./wardrobe";
-const DATABASE_NAME: &str = "publishing-house";
-const SCHEMA_NAME: &str = "public";
+const WARDROBE_DIRECTORY: &str = "./wardrobe";
+const WARDROBE_NAME: &str = "publishing-house";
+const BAY_NAME: &str = "public";
 const PERSON_DRAWER: &str = "person";
 const PUBLISHER_DRAWER: &str = "publisher";
 const BOOK_DRAWER: &str = "book";
@@ -22,7 +23,7 @@ fn read_records(
     client: &WardrobeClient,
     filter: OperationFilter,
     options: impl Into<OperationOptions>,
-) -> io::Result<Vec<serde_json::Value>> {
+) -> io::Result<Vec<DocumentValue>> {
     match client.read(filter, options.into())? {
         ReadResult::Records(records) => Ok(records),
         ReadResult::Page(page) => Ok(page.records),
@@ -36,7 +37,7 @@ fn read_records(
 fn read_single_record(
     client: &WardrobeClient,
     filter: OperationFilter,
-) -> io::Result<Option<serde_json::Value>> {
+) -> io::Result<Option<DocumentValue>> {
     match client.read(filter, OperationOptions::default())? {
         ReadResult::Record(record) => Ok(record),
         other => Err(io::Error::new(
@@ -59,29 +60,28 @@ fn extract_pointer(result: CommandResult) -> io::Result<String> {
 }
 
 fn main() -> io::Result<()> {
-    let engine = WardrobeEngine::open(DATABASE_DIRECTORY)?;
-    let metadata_client = WardrobeClient::open(DATABASE_DIRECTORY)?;
-    let scope = StorageScope::schema(DATABASE_NAME, SCHEMA_NAME);
+    let engine = WardrobeEngine::open(WARDROBE_DIRECTORY)?;
+    let scope = StorageScope::bay(WARDROBE_NAME, BAY_NAME);
 
     print_separator("Phase 1: Metadata & Inventory Discovery");
 
-    engine.create(CreateRequest::database(DATABASE_NAME))?;
-    engine.create(CreateRequest::schema(DATABASE_NAME, SCHEMA_NAME))?;
+    engine.create(CreateRequest::wardrobe(WARDROBE_NAME))?;
+    engine.create(CreateRequest::bay(WARDROBE_NAME, BAY_NAME))?;
     ensure_engine_drawer(&engine, PUBLISHER_DRAWER)?;
     ensure_engine_drawer(&engine, PERSON_DRAWER)?;
     ensure_engine_drawer(&engine, BOOK_DRAWER)?;
 
     let client = WardrobeClient::open(format!(
-        "{DATABASE_DIRECTORY}/{DATABASE_NAME}/{SCHEMA_NAME}"
+        "{WARDROBE_DIRECTORY}/{WARDROBE_NAME}/{BAY_NAME}"
     ))?;
 
-    let databases = metadata_client.status(StatusRequest::databases())?;
-    println!("System Databases: {:?}", databases);
+    let wardrobes = engine.status(StatusRequest::wardrobes())?;
+    println!("System Wardrobes: {:?}", wardrobes);
 
-    let schemas = metadata_client.status(StatusRequest::schemas(DATABASE_NAME))?;
-    println!("Available Schemas in '{}': {:?}", DATABASE_NAME, schemas);
+    let bays = engine.status(StatusRequest::bays(WARDROBE_NAME))?;
+    println!("Available Bays in '{}': {:?}", WARDROBE_NAME, bays);
 
-    let drawers = metadata_client.status(StatusRequest::drawers(DATABASE_NAME, SCHEMA_NAME))?;
+    let drawers = engine.status(StatusRequest::drawers(WARDROBE_NAME, BAY_NAME))?;
     println!("Drawers in publishing-house/public:");
     for drawer in drawers {
         println!(
@@ -94,12 +94,12 @@ fn main() -> io::Result<()> {
     let publisher_res = engine.execute_in_scope(
         scope.clone(),
         Command::Upsert {
-            payload: json!({
+            payload: DocumentValue::from(json!({
                 "_id": "pub_001",
                 "name": "Apex Press",
                 "founded_year": 1994,
                 "active": true
-            }),
+            })),
             filter: OperationFilter::drawer(PUBLISHER_DRAWER),
             options: OperationOptions::default(),
         },
@@ -110,12 +110,12 @@ fn main() -> io::Result<()> {
     let author_res = engine.execute_in_scope(
         scope.clone(),
         Command::Upsert {
-            payload: json!({
+            payload: DocumentValue::from(json!({
                 "_id": "author_001",
                 "name": "Elena Vance",
                 "role": "author",
                 "genres": ["sci-fi", "thriller"]
-            }),
+            })),
             filter: OperationFilter::drawer(PERSON_DRAWER),
             options: OperationOptions::default(),
         },
@@ -126,12 +126,12 @@ fn main() -> io::Result<()> {
     let editor_res = engine.execute_in_scope(
         scope.clone(),
         Command::Upsert {
-            payload: json!({
+            payload: DocumentValue::from(json!({
                 "_id": "editor_001",
                 "name": "Marcus Sterling",
                 "role": "editor",
                 "department": "fiction"
-            }),
+            })),
             filter: OperationFilter::drawer(PERSON_DRAWER),
             options: OperationOptions::default(),
         },
@@ -142,14 +142,14 @@ fn main() -> io::Result<()> {
     let book_res = engine.execute_in_scope(
         scope,
         Command::Upsert {
-            payload: json!({
+            payload: DocumentValue::from(json!({
                 "_id": "book_001",
                 "title": "The Quantum Horizon",
                 "publisher_id": publisher_pointer,
                 "author_id": author_pointer,
                 "editor_id": editor_pointer,
                 "page_count": 420
-            }),
+            })),
             filter: OperationFilter::drawer(BOOK_DRAWER),
             options: OperationOptions::default(),
         },
@@ -220,14 +220,14 @@ fn main() -> io::Result<()> {
     println!("Stress test cycle completed (5 temporary book upserts/deletes).");
 
     print_separator("Phase 6: Detailed Engine Inspection");
-    let active_databases = metadata_client.status(StatusRequest::databases())?;
-    for db in active_databases {
-        println!("Inspecting Database: {}", db.name);
-        let active_schemas = metadata_client.status(StatusRequest::schemas(&db.name))?;
-        for schema_name in active_schemas {
-            println!("  Schema: {}", schema_name);
+    let active_wardrobes = engine.status(StatusRequest::wardrobes())?;
+    for wardrobe in active_wardrobes {
+        println!("Inspecting Wardrobe: {}", wardrobe.name);
+        let active_bays = engine.status(StatusRequest::bays(&wardrobe.name))?;
+        for bay_name in active_bays {
+            println!("  Bay: {}", bay_name);
             let active_drawers =
-                metadata_client.status(StatusRequest::drawers(&db.name, &schema_name))?;
+                engine.status(StatusRequest::drawers(&wardrobe.name, &bay_name))?;
             for drawer in active_drawers {
                 let count = client.count(&drawer.name, None::<OperationOptions>)?;
                 println!("    Drawer: {} ({} records)", drawer.name, count);
@@ -268,8 +268,8 @@ fn main() -> io::Result<()> {
 
 fn ensure_engine_drawer(engine: &WardrobeEngine, drawer_name: &str) -> io::Result<()> {
     engine.create(CreateRequest::drawer(
-        DATABASE_NAME,
-        SCHEMA_NAME,
+        WARDROBE_NAME,
+        BAY_NAME,
         drawer_name,
     ))?;
     Ok(())

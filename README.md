@@ -65,10 +65,10 @@ These describe the roles familiar from other database systems:
 - Inspection, verification, and recovery types: `DrawerInspectionMetrics`, `CheckReport`, `CheckEntry`, `StorageDiagnosis`, `VacuumReport`, `WalVerification`, `BackupArchive`, `BackupArchiveFile`, `RestoreReport`
 - Configuration types: `WardrobeConfig`, `WardrobeEngineBuilder`, `DataConfig`, `NetworkConfig`, `CacheConfig`, `WalConfig`, `TransactionConfig`, `SecurityConfig`
 - Low-level storage implementation types are not part of the stable application API.
-- Catalog and WAL types: `CATALOG_FILE_NAME`, `CatalogEntry`, `CatalogRegistry`, `CatalogTenantRoute`, `WAL_FILE_NAME`, `WalEntry`, `WalJournal`, `WalOperation`
+- Storage and WAL constants/types: `CATALOG_FILE_NAME`, `WAL_FILE_NAME`, `DurabilityPolicy`, `RecoveryRequiredError`
 - Application logging types: `ApplicationLoggingConfig`, `ApplicationLogLevel`, `ApplicationLogFormat`, `ApplicationLogDestination`, `ApplicationLogEvent`
 
-`WardrobeClient` from `wardrobe-embedded` accepts local paths, file URIs, TCP, and Unix socket targets. Its `execute_command` method uses the canonical `Command` and `CommandResult` types for both access methods. The standalone `wardrobe-client` crate also exposes its existing network client for Rust applications that only need server access.
+`WardrobeClient` from `wardrobe-embedded` accepts local paths, file URIs, TCP, and Unix socket targets. Its `execute_command` method uses the canonical `Command` and `CommandResult` types for both access methods. The standalone `wardrobe-client` crate exposes the same shared command model and `WardrobeClient` API for Rust applications that only need server access.
 
 Open one client, reuse it for multiple operations, and close it when finished. Rust also releases resources on drop. Local opens accept `ReadOnly` or `ReadWrite` and default to `ReadWrite`. Remote opens require `ReadWrite`; requesting remote `ReadOnly` returns an unsupported-mode error. Certificate-authenticated TCP uses the configured client certificate profile.
 

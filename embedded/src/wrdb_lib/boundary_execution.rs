@@ -56,7 +56,7 @@ pub(super) fn execute(
     command: Command,
 ) -> Result<CommandResult> {
     let database_name = routing::coordinate_catalog_database(&coordinate);
-    let schema_name = coordinate.schema().to_string();
+    let schema_name = coordinate.bay().to_string();
     let implicit_drawer_name = {
         let registry = WardrobeEngine::read_lock(&engine.registry)?;
         validate_command_against_registry(&registry, &database_name, &schema_name, &command)?
@@ -86,26 +86,26 @@ pub(super) fn execute_in_scope(
     match scope {
         StorageScope::Tenant {
             tenant_id,
-            database,
-            schema,
-        } => execute_for_tenant(engine, &tenant_id, &database, &schema, command),
-        StorageScope::Database { database } => {
-            let database_path = routing::database_scope_path(&engine.root_directory, &database)?;
+            wardrobe,
+            bay,
+        } => execute_for_tenant(engine, &tenant_id, &wardrobe, &bay, command),
+        StorageScope::Wardrobe { wardrobe } => {
+            let database_path = routing::database_scope_path(&engine.root_directory, &wardrobe)?;
             wal::append_command(engine, &database_path, None, &command)?;
-            let database = engine.database_for_route(DatabaseRoute::Database(database))?;
+            let database = engine.database_for_route(DatabaseRoute::Database(wardrobe))?;
             command_dispatch::execute_in_database::<WardrobeEngine>(&database, command, None)
         }
-        StorageScope::Schema { database, schema } => {
+        StorageScope::Bay { wardrobe, bay } => {
             let implicit_drawer_name = {
                 let registry = WardrobeEngine::read_lock(&engine.registry)?;
-                validate_command_against_registry(&registry, &database, &schema, &command)?
+                validate_command_against_registry(&registry, &wardrobe, &bay, &command)?
             };
             let database_path =
-                routing::schema_scope_path(&engine.root_directory, &database, &schema)?;
-            wal::append_command(engine, &database_path, Some(&schema), &command)?;
+                routing::schema_scope_path(&engine.root_directory, &wardrobe, &bay)?;
+            wal::append_command(engine, &database_path, Some(&bay), &command)?;
             let routed_database = engine.database_for_route(DatabaseRoute::Schema {
-                database: database.clone(),
-                schema: schema.clone(),
+                database: wardrobe.clone(),
+                schema: bay.clone(),
             })?;
             let result = command_dispatch::execute_in_database::<WardrobeEngine>(
                 &routed_database,
@@ -114,8 +114,8 @@ pub(super) fn execute_in_scope(
             )?;
             register_implicit_drawer_if_upsert(
                 engine,
-                &database,
-                &schema,
+                &wardrobe,
+                &bay,
                 implicit_drawer_name,
                 database_path,
                 &result,

@@ -1,11 +1,6 @@
 use super::*;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WalVerification {
-    pub path: String,
-    pub entry_count: usize,
-    pub last_sequence: Option<u64>,
-}
+pub use wardrobe_client::WalVerification;
 
 pub(crate) fn verify(
     root_directory: &Path,
