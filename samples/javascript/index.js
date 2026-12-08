@@ -34,15 +34,15 @@ async function main() {
   const metadataClient = await WardrobeClient.open(databaseDirectory);
   let wardrobe;
   try {
-    await metadataClient.create({ Database: { database_name: databaseName } });
+    await metadataClient.create({ Wardrobe: { wardrobe_name: databaseName } });
     await metadataClient.create({
-      Schema: { database_name: databaseName, schema_name: bayName }
+      Bay: { wardrobe_name: databaseName, bay_name: bayName }
     });
     for (const drawerName of [publisherDrawer, personDrawer, bookDrawer]) {
       await metadataClient.create({
         Drawer: {
-          database_name: databaseName,
-          schema_name: bayName,
+          wardrobe_name: databaseName,
+          bay_name: bayName,
           drawer_name: drawerName
         }
       });
@@ -60,12 +60,12 @@ async function main() {
 
 async function run(metadataClient, wardrobe) {
   printSeparator('Phase 1: Metadata & Inventory Discovery');
-  const databases = await metadataClient.status('Databases');
-  const bays = await metadataClient.status({ Schemas: { database_name: databaseName } });
+  const wardrobes = await metadataClient.status('Wardrobes');
+  const bays = await metadataClient.status({ Bays: { wardrobe_name: databaseName } });
   const drawers = await metadataClient.status({
-    Drawers: { database_name: databaseName, schema_name: bayName }
+    Drawers: { wardrobe_name: databaseName, bay_name: bayName }
   });
-  console.log('System Databases:', databases.map((database) => database.name));
+  console.log('System Wardrobes:', wardrobes.map((wardrobe) => wardrobe.name));
   console.log(`Available Bays in '${databaseName}':`, bays);
   console.log(`Drawers in ${databaseName}/${bayName}:`);
   for (const drawer of drawers) {

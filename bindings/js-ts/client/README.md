@@ -18,10 +18,10 @@ await client.upsert({
   _id: 'hero',
   attributes: { strength: 18, proficiencies: ['athletics'] }
 }, 'publishing-house/public/character');
-const databases = await client.status('Databases');
-const schemas = await client.status({ Schemas: { database_name: 'publishing-house' } });
+const wardrobes = await client.status('Wardrobes');
+const bays = await client.status({ Bays: { wardrobe_name: 'publishing-house' } });
 const drawers = await client.status({
-  Drawers: { database_name: 'publishing-house', schema_name: 'public' }
+  Drawers: { wardrobe_name: 'publishing-house', bay_name: 'public' }
 });
 const records = await client.read(['book', { page_count: 420 }]);
 console.log({ databases, schemas, drawers, records });
@@ -30,7 +30,7 @@ await client.close();
 
 Use `WardrobeClient.openWithProfile` for managed or external mutual-TLS TCP connections. The profile supplies `server_name`, `ca_cert`, `client_cert`, and `client_key`; relative certificate paths resolve from the profile directory. Use `WardrobeClient.open` only for Unix sockets or explicitly unsecured loopback TCP.
 
-Database, schema, and drawer status requests return arrays directly.
+Wardrobe, bay, and drawer status requests return arrays directly.
 
 Install `@wardrobe/embedded` alongside this package for local access. Server-only applications can install this package on its own.
 
@@ -39,7 +39,7 @@ async function inventory(target, options) {
   const client = await WardrobeClient.open(target, options);
   try {
     const [databases, storage] = await Promise.all([
-      client.status('Databases'),
+      client.status('Wardrobes'),
       client.status('Storage')
     ]);
     console.log({ databases, storage });

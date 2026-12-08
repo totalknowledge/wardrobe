@@ -453,4 +453,23 @@ mod tests {
         let from_json = parse_command(&bom_extjson).expect("BOM JSON command");
         assert_eq!(from_bson, from_json);
     }
+
+    #[test]
+    fn issue_2_js_ts_command_parser_uses_wardrobe_and_bay_terminology() {
+        assert!(parse_command(r#"{"create":{"Wardrobe":{"wardrobe_name":"catalog"}}}"#).is_ok());
+        assert!(
+            parse_command(r#"{"create":{"Bay":{"wardrobe_name":"catalog","bay_name":"public"}}}"#)
+                .is_ok()
+        );
+        assert!(parse_command(r#"{"status":"Wardrobes"}"#).is_ok());
+        assert!(parse_command(r#"{"status":{"Bays":{"wardrobe_name":"catalog"}}}"#).is_ok());
+        assert!(
+            parse_command(r#"{"status":{"Drawers":{"wardrobe_name":"catalog","bay_name":"public"}}}"#)
+                .is_ok()
+        );
+
+        assert!(parse_command(r#"{"create":{"Database":{"database_name":"catalog"}}}"#).is_err());
+        assert!(parse_command(r#"{"status":"Databases"}"#).is_err());
+        assert!(parse_command(r#"{"status":{"Schemas":{"database_name":"catalog"}}}"#).is_err());
+    }
 }

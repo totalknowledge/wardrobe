@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[repr(C)]
 struct WardrobeCStatus {
     ok: c_int,
-    database_count: usize,
+    wardrobe_count: usize,
 }
 
 fn main() {
@@ -31,7 +31,7 @@ fn main() {
             .get(b"wardrobe_version")
             .expect("version symbol should load");
         let status: Symbol<unsafe extern "C" fn(*const c_char) -> WardrobeCStatus> = library
-            .get(b"wardrobe_status_databases")
+            .get(b"wardrobe_status_wardrobes")
             .expect("status symbol should load");
         let duplicate: Symbol<unsafe extern "C" fn(*const c_char) -> *mut c_char> = library
             .get(b"wardrobe_duplicate_path")
@@ -55,7 +55,7 @@ fn main() {
         free_string(duplicated);
 
         let result = status(path.as_ptr());
-        println!("Database count: {}", result.database_count);
+        println!("Wardrobe count: {}", result.wardrobe_count);
     }
 }
 

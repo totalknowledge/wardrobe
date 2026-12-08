@@ -4,10 +4,11 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use wardrobe_embedded::{
-    OperationFilter, OperationOptions, ReadResult, StatusRequest, StorageInventory, WardrobeClient,
+    DocumentValue, OperationFilter, OperationOptions, ReadResult, StatusRequest, StorageInventory,
+    WardrobeClient,
 };
 
-fn read_records(client: &WardrobeClient, filter: OperationFilter) -> Vec<serde_json::Value> {
+fn read_records(client: &WardrobeClient, filter: OperationFilter) -> Vec<DocumentValue> {
     match client
         .read(filter, None::<OperationOptions>)
         .expect("read should succeed")
@@ -18,7 +19,7 @@ fn read_records(client: &WardrobeClient, filter: OperationFilter) -> Vec<serde_j
     }
 }
 
-fn read_record(client: &WardrobeClient, filter: OperationFilter) -> Option<serde_json::Value> {
+fn read_record(client: &WardrobeClient, filter: OperationFilter) -> Option<DocumentValue> {
     match client
         .read(filter, None::<OperationOptions>)
         .expect("read should succeed")
@@ -30,11 +31,11 @@ fn read_record(client: &WardrobeClient, filter: OperationFilter) -> Option<serde
 
 fn status_drawers(
     client: &WardrobeClient,
-    database_name: &str,
-    schema_name: &str,
+    wardrobe_name: &str,
+    bay_name: &str,
 ) -> Vec<StorageInventory> {
     client
-        .status(StatusRequest::drawers(database_name, schema_name))
+        .status(StatusRequest::drawers(wardrobe_name, bay_name))
         .expect("status should succeed")
 }
 

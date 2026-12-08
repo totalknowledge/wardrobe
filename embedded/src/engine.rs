@@ -622,6 +622,8 @@ impl WardrobeEngine {
         })
     }
 
+    pub fn close(self) {}
+
     pub fn close_checked(self) -> Result<()> {
         if self.access_mode == AccessMode::ReadWrite {
             wal::finalize_database(&self.database_core)?;
@@ -1277,31 +1279,31 @@ impl WardrobeEngine {
     {
         CommandAccess::CREATE.validate(self.access_mode)?;
         match request.into() {
-            CreateRequest::Database { database_name } => {
-                boundary_execution::create_database(self, &database_name)
+            CreateRequest::Wardrobe { wardrobe_name } => {
+                boundary_execution::create_database(self, &wardrobe_name)
                     .map(CreateResult::StorageInventory)
             }
-            CreateRequest::Schema {
-                database_name,
-                schema_name,
-            } => boundary_execution::create_schema(self, &database_name, &schema_name)
+            CreateRequest::Bay {
+                wardrobe_name,
+                bay_name,
+            } => boundary_execution::create_schema(self, &wardrobe_name, &bay_name)
                 .map(CreateResult::StorageInventory),
             CreateRequest::Drawer {
-                database_name,
-                schema_name,
+                wardrobe_name,
+                bay_name,
                 drawer_name,
             } => {
-                boundary_execution::create_drawer(self, &database_name, &schema_name, &drawer_name)
+                boundary_execution::create_drawer(self, &wardrobe_name, &bay_name, &drawer_name)
                     .map(CreateResult::StorageInventory)
             }
             CreateRequest::TenantRoute {
                 tenant_id,
-                database_name,
+                wardrobe_name,
                 location,
             } => boundary_execution::register_tenant_route(
                 self,
                 &tenant_id,
-                &database_name,
+                &wardrobe_name,
                 &location,
             )
             .map(CreateResult::StorageInventory),
@@ -1317,18 +1319,18 @@ impl WardrobeEngine {
     {
         CommandAccess::DROP.validate(self.access_mode)?;
         match request.into() {
-            DropRequest::Database { database_name } => {
-                boundary_execution::drop_database(self, &database_name)
+            DropRequest::Wardrobe { wardrobe_name } => {
+                boundary_execution::drop_database(self, &wardrobe_name)
             }
-            DropRequest::Schema {
-                database_name,
-                schema_name,
-            } => boundary_execution::drop_schema(self, &database_name, &schema_name),
+            DropRequest::Bay {
+                wardrobe_name,
+                bay_name,
+            } => boundary_execution::drop_schema(self, &wardrobe_name, &bay_name),
             DropRequest::Drawer {
-                database_name,
-                schema_name,
+                wardrobe_name,
+                bay_name,
                 drawer_name,
-            } => boundary_execution::drop_drawer(self, &database_name, &schema_name, &drawer_name),
+            } => boundary_execution::drop_drawer(self, &wardrobe_name, &bay_name, &drawer_name),
             DropRequest::SchemaRule {
                 drawer_name,
                 kind,
@@ -1393,19 +1395,19 @@ impl WardrobeEngine {
         match request {
             StatusRequest::Tenants => boundary_execution::show_tenants(self)
                 .and_then(crate::wrdb_lib::command::encode_status_payload),
-            StatusRequest::Databases => boundary_execution::show_databases(self)
+            StatusRequest::Wardrobes => boundary_execution::show_databases(self)
                 .and_then(crate::wrdb_lib::command::encode_status_payload),
-            StatusRequest::Schemas { database_name } => {
-                boundary_execution::show_schemas(self, &database_name)
+            StatusRequest::Bays { wardrobe_name } => {
+                boundary_execution::show_schemas(self, &wardrobe_name)
                     .and_then(crate::wrdb_lib::command::encode_status_payload)
             }
             StatusRequest::Drawers {
-                database_name,
-                schema_name,
-            } => boundary_execution::show_drawers(self, &database_name, &schema_name)
+                wardrobe_name,
+                bay_name,
+            } => boundary_execution::show_drawers(self, &wardrobe_name, &bay_name)
                 .and_then(crate::wrdb_lib::command::encode_status_payload),
-            StatusRequest::Wal { database_name } => {
-                boundary_execution::verify_wal(self, database_name.as_deref())
+            StatusRequest::Wal { wardrobe_name } => {
+                boundary_execution::verify_wal(self, wardrobe_name.as_deref())
                     .and_then(crate::wrdb_lib::command::encode_status_payload)
             }
             StatusRequest::Storage => diagnostics::diagnose_storage(self)
@@ -1581,12 +1583,12 @@ impl WardrobeEngine {
     pub fn execute_for_tenant(
         &self,
         tenant_id: &str,
-        database_name: &str,
-        schema_name: &str,
+        wardrobe_name: &str,
+        bay_name: &str,
         command: Command,
     ) -> Result<CommandResult> {
         command.validate_access_mode(self.access_mode)?;
-        boundary_execution::execute_for_tenant(self, tenant_id, database_name, schema_name, command)
+        boundary_execution::execute_for_tenant(self, tenant_id, wardrobe_name, bay_name, command)
     }
 
     pub fn execute_command(&self, command: Command) -> Result<CommandResult> {

@@ -14,23 +14,23 @@ use wardrobe_embedded::{
 
 fn status_databases(client: &WardrobeClient) -> Vec<StorageInventory> {
     client
-        .status(StatusRequest::databases())
-        .expect("status databases")
+        .status(StatusRequest::wardrobes())
+        .expect("status wardrobes")
 }
 
-fn status_schemas(client: &WardrobeClient, database_name: &str) -> Vec<String> {
+fn status_schemas(client: &WardrobeClient, wardrobe_name: &str) -> Vec<String> {
     client
-        .status(StatusRequest::schemas(database_name))
-        .expect("status schemas")
+        .status(StatusRequest::bays(wardrobe_name))
+        .expect("status bays")
 }
 
 fn status_drawers(
     client: &WardrobeClient,
-    database_name: &str,
-    schema_name: &str,
+    wardrobe_name: &str,
+    bay_name: &str,
 ) -> Vec<StorageInventory> {
     client
-        .status(StatusRequest::drawers(database_name, schema_name))
+        .status(StatusRequest::drawers(wardrobe_name, bay_name))
         .expect("status drawers")
 }
 
@@ -1257,7 +1257,7 @@ fn test_network_administrative_commands_routing() {
         let command: Command = serde_json::from_slice(&request.payload).expect("command");
         assert_eq!(
             command,
-            Command::Create(CreateRequest::database("admin_db"))
+            Command::Create(CreateRequest::wardrobe("admin_db"))
         );
         let payload = serde_json::to_vec(&CommandResult::Create(CreateResult::StorageInventory(
             StorageInventory {
@@ -1850,4 +1850,73 @@ fn cli_accepts_bson_123_byte_extjson_and_standard_json_identically() {
     );
 
     let _ = fs::remove_dir_all(storage_directory);
+}
+
+#[test]
+fn issue_2_cli_structural_commands_emit_wardrobe_and_bay_protocol_requests() {
+    let expected_commands = vec![
+        Command::Create(CreateRequest::wardrobe("catalog")),
+        Command::Create(CreateRequest::bay("catalog", "public")),
+        Command::Create(CreateRequest::drawer("catalog", "public", "book")),
+        Command::Status(StatusRequest::wardrobes().into_request()),
+        Command::Status(StatusRequest::bays("catalog").into_request()),
+        Command::Status(StatusRequest::drawers("catalog", "public").into_request()),
+        Command::Drop(wardrobe_embedded::DropRequest::bay("catalog", "public")),
+        Command::Drop(wardrobe_embedded::DropRequest::wardrobe("catalog")),
+    ];
+    let responses = vec![
+        CommandResult::Create(CreateResult::StorageInventory(StorageInventory {
+            name: "catalog".to_string(),
+            record_count: 0,
+            disk_size_bytes: 0,
+            register_file_count: 0,
+        })),
+        CommandResult::Create(CreateResult::StorageInventory(StorageInventory {
+            name: "public".to_string(),
+            record_count: 0,
+            disk_size_bytes: 0,
+            register_file_count: 0,
+        })),
+        CommandResult::Create(CreateResult::StorageInventory(StorageInventory {
+            name: "book".to_string(),
+            record_count: 0,
+            disk_size_bytes: 0,
+            register_file_count: 2,
+        })),
+        CommandResult::Status(json!([])),
+        CommandResult::Status(json!(["public"])),
+        CommandResult::Status(json!([])),
+        CommandResult::Drop(json!({"ok": true})),
+        CommandResult::Drop(json!({"ok": true})),
+    ];
+
+    let address = spawn_protocol_server(move |mut stream| {
+        for (expected, response) in expected_commands.iter().zip(responses.iter()) {
+            let frame = wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream)
+                .expect("request frame");
+            let actual: Command = serde_json::from_slice(&frame.payload).expect("canonical command");
+            assert_eq!(&actual, expected);
+            wardrobe_embedded::ProtocolFrame::new(
+                wardrobe_embedded::ProtocolOpcode::Result,
+                serde_json::to_vec(response).unwrap(),
+            )
+            .write_to_stream(&mut stream)
+            .expect("response frame");
+        }
+    });
+
+    let client = WardrobeClient::open(&address).expect("remote client");
+    for parts in [
+        vec!["create", "wardrobe", "catalog"],
+        vec!["create", "bay", "catalog/public"],
+        vec!["create", "drawer", "catalog/public/book"],
+        vec!["status", "wardrobes"],
+        vec!["status", "bays", "catalog"],
+        vec!["status", "drawers", "catalog/public"],
+        vec!["drop", "bay", "catalog/public"],
+        vec!["drop", "wardrobe", "catalog"],
+    ] {
+        let args: Vec<String> = parts.into_iter().map(str::to_string).collect();
+        run_command(&client, &args, false).expect("cli structural command");
+    }
 }

@@ -10,15 +10,15 @@ This package provides the PyO3 storage binding for local targets opened with `wa
 from wardrobe_embedded import WardrobeEmbedded, relationship_request
 
 root = WardrobeEmbedded.open("./wardrobe")
-root.create({"Database": {"database_name": "publishing-house"}})
+root.create({"Wardrobe": {"wardrobe_name": "publishing-house"}})
 root.create(
-    {"Schema": {"database_name": "publishing-house", "schema_name": "public"}}
+    {"Bay": {"wardrobe_name": "publishing-house", "bay_name": "public"}}
 )
 root.create(
     {
         "Drawer": {
-            "database_name": "publishing-house",
-            "schema_name": "public",
+            "wardrobe_name": "publishing-house",
+            "bay_name": "public",
             "drawer_name": "book",
         }
     }
@@ -35,11 +35,11 @@ engine.upsert(
 )
 engine.upsert({"_id": "book-01", "title": "The Lantern Index"}, "book")
 records = engine.read("book")
-databases = root.status("Databases")
+wardrobes = root.status("Wardrobes")
 engine.close()
 root.close()
 ```
 
-Database, schema, and drawer status requests return lists directly.
+Wardrobe, bay, and drawer status requests return lists directly.
 
 See the [Python client lifecycle](../wardrobe-client/README.md) for context managers and certificate-authenticated connections.

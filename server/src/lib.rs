@@ -2125,7 +2125,7 @@ mod tests {
                 "count",
             ),
             (Command::Compact(CompactRequest::drawer("gem")), "compact"),
-            (Command::Create(CreateRequest::database("db")), "create"),
+            (Command::Create(CreateRequest::wardrobe("db")), "create"),
             (
                 Command::Alter(AlterRequest::schema_rule(
                     "gem",
@@ -2173,8 +2173,8 @@ mod tests {
             (
                 Command::ExecuteForTenant {
                     tenant_id: "tenant".to_string(),
-                    database_name: "db".to_string(),
-                    schema_name: "public".to_string(),
+                    wardrobe_name: "db".to_string(),
+                    bay_name: "public".to_string(),
                     command: Box::new(Command::Read {
                         filter: OperationFilter::drawer("gem"),
                         options: OperationOptions::default(),
@@ -2194,7 +2194,7 @@ mod tests {
             ),
             (
                 Command::ExecuteInScope {
-                    scope: StorageScope::schema("db", "public"),
+                    scope: StorageScope::bay("db", "public"),
                     command: Box::new(Command::Delete {
                         filter: OperationFilter::query_in("gem", json!({"element": "Fire"})),
                         options: OperationOptions::new().multi(true),

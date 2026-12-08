@@ -6,22 +6,7 @@ use std::io::{Error, ErrorKind, Result};
 
 use super::pointer;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum OrderDirection {
-    Ascending,
-    Descending,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QueryModifiers {
-    pub order_by: Option<String>,
-    pub order_direction: Option<OrderDirection>,
-    pub limit: Option<usize>,
-    pub offset: Option<usize>,
-    pub cursor: Option<String>,
-    pub page: Option<usize>,
-    pub page_size: Option<usize>,
-}
+pub use wardrobe_client::{OrderDirection, QueryModifiers};
 
 pub(crate) const DEFAULT_PAGE_SIZE: usize = 100;
 

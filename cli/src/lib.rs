@@ -453,23 +453,23 @@ fn status_tenants(client: &WardrobeClient) -> io::Result<Vec<String>> {
 
 fn status_databases(client: &WardrobeClient) -> io::Result<Vec<StorageInventory>> {
     client
-        .status(StatusRequest::databases())
+        .status(StatusRequest::wardrobes())
         .map_err(client_error)
 }
 
-fn status_schemas(client: &WardrobeClient, database_name: &str) -> io::Result<Vec<String>> {
+fn status_schemas(client: &WardrobeClient, wardrobe_name: &str) -> io::Result<Vec<String>> {
     client
-        .status(StatusRequest::schemas(database_name))
+        .status(StatusRequest::bays(wardrobe_name))
         .map_err(client_error)
 }
 
 fn status_drawers(
     client: &WardrobeClient,
-    database_name: &str,
-    schema_name: &str,
+    wardrobe_name: &str,
+    bay_name: &str,
 ) -> io::Result<Vec<StorageInventory>> {
     client
-        .status(StatusRequest::drawers(database_name, schema_name))
+        .status(StatusRequest::drawers(wardrobe_name, bay_name))
         .map_err(client_error)
 }
 
@@ -1368,12 +1368,12 @@ fn run_create_command(client: &WardrobeClient, parts: &[String], pretty: bool) -
     match parts[1].as_str() {
         "wardrobe" | "wardrobes" | "database" | "databases" => {
             let (wardrobe, _, _) = parse_structural_path(&parts[2], 1, "wardrobe path")?;
-            let inventory = create_inventory(client, CreateRequest::database(&wardrobe))?;
+            let inventory = create_inventory(client, CreateRequest::wardrobe(&wardrobe))?;
             print_json(&inventory, pretty)
         }
         "bay" | "bays" | "schema" | "schemas" => {
             let (wardrobe, bay, _) = parse_structural_path(&parts[2], 2, "bay path")?;
-            let inventory = create_inventory(client, CreateRequest::schema(&wardrobe, &bay))?;
+            let inventory = create_inventory(client, CreateRequest::bay(&wardrobe, &bay))?;
             print_json(&inventory, pretty)
         }
         "drawer" | "drawers" => {
@@ -1429,7 +1429,7 @@ fn run_drop_command(client: &WardrobeClient, parts: &[String], pretty: bool) -> 
             }
             let (wardrobe, _, _) = parse_structural_path(&parts[2], 1, "wardrobe path")?;
             let response = client
-                .drop(DropRequest::database(wardrobe))
+                .drop(DropRequest::wardrobe(wardrobe))
                 .map_err(client_error)?;
             print_json(&response, pretty)
         }
@@ -1442,7 +1442,7 @@ fn run_drop_command(client: &WardrobeClient, parts: &[String], pretty: bool) -> 
             }
             let (wardrobe, bay, _) = parse_structural_path(&parts[2], 2, "bay path")?;
             let response = client
-                .drop(DropRequest::schema(wardrobe, bay))
+                .drop(DropRequest::bay(wardrobe, bay))
                 .map_err(client_error)?;
             print_json(&response, pretty)
         }

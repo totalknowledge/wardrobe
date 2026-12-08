@@ -1,8 +1,10 @@
-//! Thin network transport library crate for connecting to Wardrobe database servers.
+//! Thin network transport library crate for connecting to Wardrobe servers.
 
 pub mod client;
 pub mod wrdb_lib;
 
+pub use bson;
+pub use bson::{Bson, Document as BsonDocument};
 pub use client::WardrobeClient;
 pub use wrdb_lib::command::model;
 pub use wrdb_lib::{connection, driver, network, protocol, unix};

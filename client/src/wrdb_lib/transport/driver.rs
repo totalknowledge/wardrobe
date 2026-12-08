@@ -2,7 +2,7 @@ use crate::wrdb_lib::command::*;
 use crate::wrdb_lib::connection::ConnectionTarget;
 use crate::wrdb_lib::network::NetworkTransport;
 use crate::wrdb_lib::unix::UnixSocketTransport;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io::{Error, ErrorKind, Result};
 
 pub enum ClientDriver {
@@ -28,7 +28,7 @@ impl ClientDriver {
             ConnectionTarget::EmbeddedPath(path) => Err(Error::new(
                 ErrorKind::InvalidInput,
                 format!(
-                    "Embedded storage path {} requires wardrobe-embedded database engine crate",
+                    "Embedded storage path {} requires wardrobe-embedded engine crate",
                     path.display()
                 ),
             )),
@@ -56,152 +56,16 @@ impl ClientDriver {
         }
     }
 
-    pub fn upsert(
-        &self,
-        payload: Value,
-        filter: OperationFilter,
-        options: OperationOptions,
-    ) -> Result<UpsertResult> {
-        let cmd = json!({
-            "type": "Upsert",
-            "payload": payload,
-            "filter": filter,
-            "options": options,
-        });
-        let res = self.execute_transport(cmd)?;
-        serde_json::from_value(res).map_err(Error::other)
-    }
-
-    pub fn read(
-        &self,
-        filter: OperationFilter,
-        options: OperationOptions,
-    ) -> Result<ReadResult> {
-        let cmd = json!({
-            "type": "Read",
-            "filter": filter,
-            "options": options,
-        });
-        let res = self.execute_transport(cmd)?;
-        serde_json::from_value(res).map_err(Error::other)
-    }
-
-    pub fn count(
-        &self,
-        filter: OperationFilter,
-        options: OperationOptions,
-    ) -> Result<usize> {
-        let cmd = json!({
-            "type": "Count",
-            "filter": filter,
-            "options": options,
-        });
-        let res = self.execute_transport(cmd)?;
-        serde_json::from_value(res).map_err(Error::other)
-    }
-
-    pub fn delete(
-        &self,
-        filter: OperationFilter,
-        options: OperationOptions,
-    ) -> Result<DeleteResult> {
-        let cmd = json!({
-            "type": "Delete",
-            "filter": filter,
-            "options": options,
-        });
-        let res = self.execute_transport(cmd)?;
-        serde_json::from_value(res).map_err(Error::other)
-    }
-
-    pub fn compact(&self, request: CompactRequest) -> Result<Value> {
-        let cmd = json!({
-            "type": "Compact",
-            "request": request,
-        });
-        self.execute_transport(cmd)
-    }
-
-    pub fn inspect(
-        &self,
-        filter: OperationFilter,
-        options: OperationOptions,
-    ) -> Result<InspectResult> {
-        let cmd = json!({
-            "type": "Inspect",
-            "filter": filter,
-            "options": options,
-        });
-        let res = self.execute_transport(cmd)?;
-        serde_json::from_value(res).map_err(Error::other)
-    }
-
-    pub fn backup(&self, source_path: &str) -> Result<BackupArchive> {
-        let cmd = json!({
-            "type": "Backup",
-            "source_path": source_path,
-        });
-        let res = self.execute_transport(cmd)?;
-        serde_json::from_value(res).map_err(Error::other)
-    }
-
-    pub fn restore(&self, destination_path: &str, archive: BackupArchive) -> Result<RestoreReport> {
-        let cmd = json!({
-            "type": "Restore",
-            "destination_path": destination_path,
-            "archive": archive,
-        });
-        let res = self.execute_transport(cmd)?;
-        serde_json::from_value(res).map_err(Error::other)
-    }
-
-    pub fn create(&self, request: CreateRequest) -> Result<CreateResult> {
-        let cmd = json!({
-            "type": "Create",
-            "request": request,
-        });
-        let res = self.execute_transport(cmd)?;
-        serde_json::from_value(res).map_err(Error::other)
-    }
-
-    pub fn alter(&self, request: AlterRequest) -> Result<Value> {
-        let cmd = json!({
-            "type": "Alter",
-            "request": request,
-        });
-        self.execute_transport(cmd)
-    }
-
-    pub fn drop(&self, request: DropRequest) -> Result<Value> {
-        let cmd = json!({
-            "type": "Drop",
-            "request": request,
-        });
-        self.execute_transport(cmd)
-    }
-
-    pub fn grant(&self, request: PermissionRequest) -> Result<Value> {
-        let cmd = json!({
-            "type": "Grant",
-            "request": request,
-        });
-        self.execute_transport(cmd)
-    }
-
-    pub fn revoke(&self, request: PermissionRequest) -> Result<Value> {
-        let cmd = json!({
-            "type": "Revoke",
-            "request": request,
-        });
-        self.execute_transport(cmd)
-    }
-
-    pub fn status(&self, request: Value) -> Result<Value> {
-        let cmd = json!({
-            "type": "Status",
-            "request": request,
-        });
-        self.execute_transport(cmd)
+    pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
+        if command.contains_binary() {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "Remote Wardrobe transport does not support native binary payloads",
+            ));
+        }
+        let payload = serde_json::to_value(command).map_err(Error::other)?;
+        let response = self.execute_transport(payload)?;
+        serde_json::from_value(response).map_err(|error| Error::new(ErrorKind::InvalidData, error))
     }
 }
 

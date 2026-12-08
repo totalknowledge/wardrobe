@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
-use wardrobe_embedded::{BsonBinaryFormat, DatabaseReader, DocumentValue, StorageFormat};
+use wardrobe_embedded::DocumentValue;
+use wardrobe_embedded::wrdb_lib::core::reader::DatabaseReader;
+use wardrobe_embedded::wrdb_lib::core::storage_format::{BsonBinaryFormat, StorageFormat};
 
 fn temp_file_path(test_name: &str) -> std::path::PathBuf {
     let nanos = SystemTime::now()

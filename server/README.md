@@ -163,7 +163,7 @@ The daemon speaks Wardrobe's framed binary protocol. At a high level:
 - the server executes it against the engine
 - the server returns a framed `CommandResult`
 
-Status result payloads are flat. For example, a database inventory result serializes as `{"status":[...]}` rather than `{"status":{"Databases":[...]}}`.
+Status result payloads are flat. For example, a wardrobe inventory result serializes as `{"status":[...]}` rather than `{"status":{"Wardrobes":[...]}}`.
 
 Most users should not work with raw frames directly unless they are writing a custom client or language binding. The recommended path is to use `WardrobeClient`.
 

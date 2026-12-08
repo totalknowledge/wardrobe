@@ -11,7 +11,7 @@ use wardrobe_embedded::{
 #[repr(C)]
 pub struct WardrobeCStatus {
     pub ok: c_int,
-    pub database_count: usize,
+    pub wardrobe_count: usize,
 }
 
 pub struct WardrobeCClient {
@@ -630,20 +630,20 @@ pub unsafe extern "C" fn wardrobe_relationship_command(
 /// # Safety
 /// A non-null target must reference a readable NUL-terminated string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wardrobe_status_databases(target: *const c_char) -> WardrobeCStatus {
+pub unsafe extern "C" fn wardrobe_status_wardrobes(target: *const c_char) -> WardrobeCStatus {
     let result = catch_unwind(|| {
         WardrobeClient::open(unsafe { input(target) }?)?
-            .execute_command(Command::Status(StatusRequest::databases().into_request()))
+            .execute_command(Command::Status(StatusRequest::wardrobes().into_request()))
     });
-    if let Ok(Ok(CommandResult::Status(serde_json::Value::Array(databases)))) = result {
+    if let Ok(Ok(CommandResult::Status(serde_json::Value::Array(wardrobes)))) = result {
         WardrobeCStatus {
             ok: 1,
-            database_count: databases.len(),
+            wardrobe_count: wardrobes.len(),
         }
     } else {
         WardrobeCStatus {
             ok: 0,
-            database_count: 0,
+            wardrobe_count: 0,
         }
     }
 }
@@ -703,7 +703,7 @@ mod tests {
             );
             wardrobe_free_string(invalid);
 
-            let status = c"{\"status\":\"Databases\"}";
+            let status = c"{\"status\":\"Wardrobes\"}";
             let first = wardrobe_execute(handle, status.as_ptr());
             let second = wardrobe_execute(handle, status.as_ptr());
             wardrobe_close(handle);
@@ -809,7 +809,7 @@ mod tests {
 
             let invalid_utf8 = [0xff_u8, 0];
             assert!(wardrobe_duplicate_path(invalid_utf8.as_ptr().cast()).is_null());
-            assert_eq!(wardrobe_status_databases(ptr::null()).ok, 0);
+            assert_eq!(wardrobe_status_wardrobes(ptr::null()).ok, 0);
             assert!(wardrobe_execute_command(ptr::null(), ptr::null()).is_null());
         }
     }
@@ -820,9 +820,9 @@ mod tests {
             let storage_path = temporary_storage_path("execute");
             let target = CString::new(storage_path.to_string_lossy().as_bytes()).expect("target");
 
-            let status = wardrobe_status_databases(target.as_ptr());
+            let status = wardrobe_status_wardrobes(target.as_ptr());
             assert_eq!(status.ok, 1);
-            assert_eq!(status.database_count, 0);
+            assert_eq!(status.wardrobe_count, 0);
 
             let invalid_command = CString::new("{invalid").expect("command");
             let invalid_result =
@@ -836,7 +836,7 @@ mod tests {
             );
             wardrobe_free_string(invalid_result);
 
-            let command = Command::Status(StatusRequest::databases().into_request());
+            let command = Command::Status(StatusRequest::wardrobes().into_request());
             let command_json =
                 CString::new(serde_json::to_string(&command).expect("serialize")).expect("command");
             let result = wardrobe_execute_command(target.as_ptr(), command_json.as_ptr());

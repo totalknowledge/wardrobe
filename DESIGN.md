@@ -284,19 +284,19 @@ Wardrobe supports explicit discovery and provisioning.
 Discovery surfaces:
 
 - `status(StatusRequest::tenants())`
-- `status(StatusRequest::databases())`
-- `status(StatusRequest::schemas(...))`
+- `status(StatusRequest::wardrobes())`
+- `status(StatusRequest::bays(...))`
 - `status(StatusRequest::drawers(...))`
 
-These typed Rust requests return their concrete values directly. Database and drawer discovery return `Vec<StorageInventory>`, while schema discovery returns `Vec<String>`. The serialized result is `{"status":[...]}`; status payloads do not carry `Databases`, `Schemas`, or `Drawers` result tags.
+These typed Rust requests return their concrete values directly. Wardrobe and drawer discovery return `Vec<StorageInventory>`, while bay discovery returns `Vec<String>`. The serialized result is `{"status":[...]}`; status payloads do not carry `Wardrobes`, `Bays`, or `Drawers` result tags.
 
 Lifecycle surfaces:
 
-- `create(CreateRequest::database(...))`
-- `create(CreateRequest::schema(...))`
+- `create(CreateRequest::wardrobe(...))`
+- `create(CreateRequest::bay(...))`
 - `create(CreateRequest::drawer(...))`
-- `drop(DropRequest::database(...))`
-- `drop(DropRequest::schema(...))`
+- `drop(DropRequest::wardrobe(...))`
+- `drop(DropRequest::bay(...))`
 - `drop(DropRequest::drawer(...))`
 - `register_tenant_route`
 

@@ -218,7 +218,7 @@ fn issue_19_bson_command_ingestion_covers_all_canonical_operation_families() {
             filter: OperationFilter::drawer("resource"),
             options: OperationOptions::default(),
         },
-        Command::Create(CreateRequest::database("assets")),
+        Command::Create(CreateRequest::wardrobe("assets")),
         Command::Alter(AlterRequest::schema_rule(
             "resource",
             "add",
@@ -245,7 +245,7 @@ fn issue_19_bson_command_ingestion_covers_all_canonical_operation_families() {
         },
         Command::Grant(PermissionRequest::new("reader", "database")),
         Command::Revoke(PermissionRequest::new("reader", "database")),
-        Command::Status(StatusRequest::Databases),
+        Command::Status(StatusRequest::Wardrobes),
         Command::Execute {
             coordinate: StorageCoordinate::new("default", "assets", "default"),
             command: Box::new(Command::Count {
@@ -254,7 +254,7 @@ fn issue_19_bson_command_ingestion_covers_all_canonical_operation_families() {
             }),
         },
         Command::ExecuteInScope {
-            scope: StorageScope::schema("assets", "default"),
+            scope: StorageScope::bay("assets", "default"),
             command: Box::new(Command::Count {
                 filter: OperationFilter::drawer("resource"),
                 options: OperationOptions::default(),
@@ -262,8 +262,8 @@ fn issue_19_bson_command_ingestion_covers_all_canonical_operation_families() {
         },
         Command::ExecuteForTenant {
             tenant_id: "blue_lava".to_string(),
-            database_name: "assets".to_string(),
-            schema_name: "default".to_string(),
+            wardrobe_name: "assets".to_string(),
+            bay_name: "default".to_string(),
             command: Box::new(Command::Count {
                 filter: OperationFilter::drawer("resource"),
                 options: OperationOptions::default(),
@@ -509,4 +509,124 @@ fn dual_bson_and_json_normalizer_decodes_123_byte_0x7b_bson_extjson_and_standard
     let cmd_json = cmd.to_json_vec().expect("cmd json");
     assert_eq!(Command::from_bytes(&cmd_bson).expect("from bson"), cmd);
     assert_eq!(Command::from_bytes(&cmd_json).expect("from json"), cmd);
+}
+
+#[test]
+fn issue_2_protocol_serialization_uses_wardrobe_and_bay_without_legacy_aliases() {
+    let cases = [
+        (
+            Command::Create(CreateRequest::wardrobe("catalog")),
+            json!({"create": {"Wardrobe": {"wardrobe_name": "catalog"}}}),
+        ),
+        (
+            Command::Create(CreateRequest::bay("catalog", "public")),
+            json!({"create": {"Bay": {"wardrobe_name": "catalog", "bay_name": "public"}}}),
+        ),
+        (
+            Command::Create(CreateRequest::drawer("catalog", "public", "book")),
+            json!({"create": {"Drawer": {"wardrobe_name": "catalog", "bay_name": "public", "drawer_name": "book"}}}),
+        ),
+        (
+            Command::Create(CreateRequest::tenant_route("t1", "catalog", "t1/catalog")),
+            json!({"create": {"TenantRoute": {"tenant_id": "t1", "wardrobe_name": "catalog", "location": "t1/catalog"}}}),
+        ),
+        (
+            Command::Drop(DropRequest::wardrobe("catalog")),
+            json!({"drop": {"Wardrobe": {"wardrobe_name": "catalog"}}}),
+        ),
+        (
+            Command::Drop(DropRequest::bay("catalog", "public")),
+            json!({"drop": {"Bay": {"wardrobe_name": "catalog", "bay_name": "public"}}}),
+        ),
+        (
+            Command::Drop(DropRequest::drawer("catalog", "public", "book")),
+            json!({"drop": {"Drawer": {"wardrobe_name": "catalog", "bay_name": "public", "drawer_name": "book"}}}),
+        ),
+        (
+            Command::Status(StatusRequest::wardrobes().into_request()),
+            json!({"status": "Wardrobes"}),
+        ),
+        (
+            Command::Status(StatusRequest::bays("catalog").into_request()),
+            json!({"status": {"Bays": {"wardrobe_name": "catalog"}}}),
+        ),
+        (
+            Command::Status(StatusRequest::drawers("catalog", "public").into_request()),
+            json!({"status": {"Drawers": {"wardrobe_name": "catalog", "bay_name": "public"}}}),
+        ),
+        (
+            Command::Status(StatusRequest::wal(Some("catalog")).into_request()),
+            json!({"status": {"Wal": {"wardrobe_name": "catalog"}}}),
+        ),
+        (
+            Command::Execute {
+                coordinate: StorageCoordinate::new("t1", "catalog", "public"),
+                command: Box::new(Command::Status(StatusRequest::Wardrobes)),
+            },
+            json!({
+                "execute": {
+                    "coordinate": {"tenant": "t1", "wardrobe": "catalog", "bay": "public"},
+                    "command": {"status": "Wardrobes"}
+                }
+            }),
+        ),
+        (
+            Command::ExecuteInScope {
+                scope: StorageScope::bay("catalog", "public"),
+                command: Box::new(Command::Status(StatusRequest::Wardrobes)),
+            },
+            json!({
+                "execute_in_scope": {
+                    "scope": {"Bay": {"wardrobe": "catalog", "bay": "public"}},
+                    "command": {"status": "Wardrobes"}
+                }
+            }),
+        ),
+        (
+            Command::ExecuteForTenant {
+                tenant_id: "t1".to_string(),
+                wardrobe_name: "catalog".to_string(),
+                bay_name: "public".to_string(),
+                command: Box::new(Command::Status(StatusRequest::Wardrobes)),
+            },
+            json!({
+                "execute_for_tenant": {
+                    "tenant_id": "t1",
+                    "wardrobe_name": "catalog",
+                    "bay_name": "public",
+                    "command": {"status": "Wardrobes"}
+                }
+            }),
+        ),
+    ];
+
+    for (command, expected_json) in cases {
+        assert_eq!(serde_json::to_value(&command).unwrap(), expected_json);
+        let from_json: Command = serde_json::from_value(expected_json).unwrap();
+        assert_eq!(from_json, command);
+
+        let bson_bytes = command.to_bson_vec().unwrap();
+        let from_bson = Command::from_bson_slice(&bson_bytes).unwrap();
+        assert_eq!(from_bson, command);
+    }
+
+    for legacy in [
+        json!({"create": {"Database": {"database_name": "catalog"}}}),
+        json!({"create": {"Schema": {"database_name": "catalog", "schema_name": "public"}}}),
+        json!({"create": {"Drawer": {"database_name": "catalog", "schema_name": "public", "drawer_name": "book"}}}),
+        json!({"drop": {"Database": {"database_name": "catalog"}}}),
+        json!({"drop": {"Schema": {"database_name": "catalog", "schema_name": "public"}}}),
+        json!({"status": "Databases"}),
+        json!({"status": {"Schemas": {"database_name": "catalog"}}}),
+        json!({"status": {"Drawers": {"database_name": "catalog", "schema_name": "public"}}}),
+        json!({"execute_in_scope": {"scope": {"Database": {"database": "catalog"}}, "command": {"status": "Wardrobes"}}}),
+        json!({"execute_in_scope": {"scope": {"Schema": {"database": "catalog", "schema": "public"}}, "command": {"status": "Wardrobes"}}}),
+        json!({"execute": {"coordinate": {"tenant": "t1", "database": "catalog", "schema": "public"}, "command": {"status": "Wardrobes"}}}),
+        json!({"execute_for_tenant": {"tenant_id": "t1", "database_name": "catalog", "schema_name": "public", "command": {"status": "Wardrobes"}}}),
+    ] {
+        assert!(
+            serde_json::from_value::<Command>(legacy.clone()).is_err(),
+            "legacy payload must be rejected without aliases: {legacy}"
+        );
+    }
 }

@@ -101,12 +101,12 @@ def record(result):
 
 def main():
     with WardrobeEmbedded.open(database_directory) as metadata_client:
-        metadata_client.create({"Database": {"database_name": database_name}})
+        metadata_client.create({"Wardrobe": {"wardrobe_name": database_name}})
         metadata_client.create(
             {
-                "Schema": {
-                    "database_name": database_name,
-                    "schema_name": bay_name,
+                "Bay": {
+                    "wardrobe_name": database_name,
+                    "bay_name": bay_name,
                 }
             }
         )
@@ -114,8 +114,8 @@ def main():
             metadata_client.create(
                 {
                     "Drawer": {
-                        "database_name": database_name,
-                        "schema_name": bay_name,
+                        "wardrobe_name": database_name,
+                        "bay_name": bay_name,
                         "drawer_name": drawer_name,
                     }
                 }
@@ -128,19 +128,19 @@ def main():
 
 def run(metadata_client, wardrobe):
     print_separator("Phase 1: Metadata & Inventory Discovery")
-    databases = metadata_client.status("Databases")
+    wardrobes = metadata_client.status("Wardrobes")
     bays = metadata_client.status(
-        {"Schemas": {"database_name": database_name}}
+        {"Bays": {"wardrobe_name": database_name}}
     )
     drawers = metadata_client.status(
         {
             "Drawers": {
-                "database_name": database_name,
-                "schema_name": bay_name,
+                "wardrobe_name": database_name,
+                "bay_name": bay_name,
             }
         }
     )
-    print("System Databases:", [database["name"] for database in databases])
+    print("System Wardrobes:", [wardrobe["name"] for wardrobe in wardrobes])
     print(f"Available Bays in '{database_name}':", bays)
     print(f"Drawers in {database_name}/{bay_name}:")
     for drawer in drawers:

@@ -316,7 +316,7 @@ impl WardrobeTarget {
 
     fn execute_scoped(&mut self, command: Command) -> io::Result<CommandResult> {
         self.execute(Command::ExecuteInScope {
-            scope: StorageScope::schema(&self.namespace.database, &self.namespace.schema),
+            scope: StorageScope::bay(&self.namespace.database, &self.namespace.schema),
             command: Box::new(command),
         })
     }
@@ -427,15 +427,15 @@ impl BenchmarkTarget for WardrobeTarget {
             self.name(),
             self.namespace.database
         ));
-        expect_inventory(self.execute(Command::Create(CreateRequest::database(
+        expect_inventory(self.execute(Command::Create(CreateRequest::wardrobe(
             self.namespace.database.clone(),
         )))?)?;
         progress.log(format!(
-            "{}: creating schema '{}'",
+            "{}: creating bay '{}'",
             self.name(),
             self.namespace.schema
         ));
-        expect_inventory(self.execute(Command::Create(CreateRequest::schema(
+        expect_inventory(self.execute(Command::Create(CreateRequest::bay(
             self.namespace.database.clone(),
             self.namespace.schema.clone(),
         )))?)?;
