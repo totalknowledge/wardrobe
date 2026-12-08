@@ -121,6 +121,51 @@ char *wardrobe_count_json(WardrobeCClient *client,
                           const char *filter_json,
                           const char *options_json);
 
+/* Execute an array of canonical commands atomically as one transaction.
+ * `commands_json` is a JSON array of canonical Command objects (or a JSON
+ * Batch command). `wardrobe_batch` accepts BSON or JSON bytes encoding either
+ * `{"commands":[...]}` or a JSON array of commands and writes BSON bytes for
+ * `CommandResult::Batch` into `out_result`/`out_result_length`.
+ */
+char *wardrobe_batch_json(WardrobeCClient *client, const char *commands_json);
+
+int wardrobe_batch(WardrobeCClient *client,
+                   const uint8_t *commands,
+                   size_t commands_length,
+                   uint8_t **out_result,
+                   size_t *out_result_length,
+                   char **out_error);
+
+/* Interactive transactions built on the shared transaction engine.
+ * `wardrobe_begin_transaction` returns an owned transaction ID string on
+ * success or NULL on failure (writing an owned JSON error into `out_error`
+ * when non-null). Execute commands inside the transaction with
+ * `wardrobe_transaction_execute_json` or `wardrobe_transaction_execute_bson`,
+ * then finalize with `wardrobe_commit_transaction` or
+ * `wardrobe_rollback_transaction` (returning 1 on success, 0 on failure).
+ */
+char *wardrobe_begin_transaction(WardrobeCClient *client, char **out_error);
+
+char *wardrobe_transaction_execute_json(WardrobeCClient *client,
+                                        const char *transaction_id,
+                                        const char *command_json);
+
+int wardrobe_transaction_execute_bson(WardrobeCClient *client,
+                                      const char *transaction_id,
+                                      const uint8_t *command_bson,
+                                      size_t command_length,
+                                      uint8_t **out_result,
+                                      size_t *out_result_length,
+                                      char **out_error);
+
+int wardrobe_commit_transaction(WardrobeCClient *client,
+                                const char *transaction_id,
+                                char **out_error);
+
+int wardrobe_rollback_transaction(WardrobeCClient *client,
+                                  const char *transaction_id,
+                                  char **out_error);
+
 /* Close consumes a live handle and releases its resources, including the
  * local storage lock. Discard all copies of the pointer after close. Existing
  * durability guarantees apply to ReadWrite. ReadOnly preserves persistent

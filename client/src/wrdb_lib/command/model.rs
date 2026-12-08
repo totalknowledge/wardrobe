@@ -216,6 +216,9 @@ impl CommandAccess {
     pub const EXECUTE: Self = Self::new("execute", AccessMode::ReadWrite);
     pub const EXECUTE_IN_SCOPE: Self = Self::new("execute_in_scope", AccessMode::ReadWrite);
     pub const EXECUTE_FOR_TENANT: Self = Self::new("execute_for_tenant", AccessMode::ReadWrite);
+    pub const BATCH: Self = Self::new("batch", AccessMode::ReadWrite);
+    pub const BATCH_READ: Self = Self::new("batch", AccessMode::ReadOnly);
+    pub const TRANSACTION: Self = Self::new("transaction", AccessMode::ReadWrite);
 
     const fn new(operation: &'static str, required_mode: AccessMode) -> Self {
         Self {
@@ -2999,6 +3002,25 @@ where
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchResult {
+    pub results: Vec<CommandResult>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransactionStatus {
+    Active,
+    Committed,
+    RolledBack,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransactionResult {
+    pub transaction_id: String,
+    pub status: TransactionStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Command {
     Upsert {
@@ -3036,6 +3058,23 @@ pub enum Command {
     Grant(PermissionRequest),
     Revoke(PermissionRequest),
     Status(StatusRequest),
+    Batch {
+        commands: Vec<Command>,
+    },
+    BeginTransaction {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<StorageScope>,
+    },
+    ExecuteInTransaction {
+        transaction_id: String,
+        command: Box<Command>,
+    },
+    CommitTransaction {
+        transaction_id: String,
+    },
+    RollbackTransaction {
+        transaction_id: String,
+    },
     ExecuteForTenant {
         tenant_id: String,
         wardrobe_name: String,
@@ -3069,6 +3108,26 @@ impl Command {
             Self::Grant(_) => CommandAccess::GRANT,
             Self::Revoke(_) => CommandAccess::REVOKE,
             Self::Status(request) => request.access_requirement(),
+            Self::Batch { commands } => {
+                if commands
+                    .iter()
+                    .any(|command| command.access_requirement().required_mode() == AccessMode::ReadWrite)
+                {
+                    CommandAccess::BATCH
+                } else {
+                    CommandAccess::BATCH_READ
+                }
+            }
+            Self::BeginTransaction { .. }
+            | Self::CommitTransaction { .. }
+            | Self::RollbackTransaction { .. } => CommandAccess::TRANSACTION,
+            Self::ExecuteInTransaction { command, .. } => {
+                if command.access_requirement().required_mode() == AccessMode::ReadWrite {
+                    CommandAccess::TRANSACTION
+                } else {
+                    command.access_requirement()
+                }
+            }
             Self::Execute { command, .. }
             | Self::ExecuteInScope { command, .. }
             | Self::ExecuteForTenant { command, .. } => command.access_requirement(),
@@ -3088,7 +3147,9 @@ impl Command {
             | Self::Delete { filter, .. }
             | Self::Inspect { filter, .. }
             | Self::Count { filter, .. } => filter.contains_binary(),
-            Self::Execute { command, .. }
+            Self::Batch { commands } => commands.iter().any(Self::contains_binary),
+            Self::ExecuteInTransaction { command, .. }
+            | Self::Execute { command, .. }
             | Self::ExecuteInScope { command, .. }
             | Self::ExecuteForTenant { command, .. } => command.contains_binary(),
             _ => false,
@@ -3209,6 +3270,78 @@ impl Command {
             "grant" => Ok(Self::Grant(deserialize_struct_from_bson(inner)?)),
             "revoke" => Ok(Self::Revoke(deserialize_struct_from_bson(inner)?)),
             "status" => Ok(Self::Status(deserialize_struct_from_bson(inner)?)),
+            "batch" => {
+                let mut fields = expect_bson_document("batch", inner)?;
+                let Bson::Array(raw_commands) =
+                    take_required_bson_field(&mut fields, "commands", "batch")?
+                else {
+                    return Err(Error::new(
+                        ErrorKind::InvalidInput,
+                        "Command::Batch commands must be a BSON array",
+                    ));
+                };
+                reject_extra_bson_fields(&fields, "batch")?;
+                let mut commands = Vec::with_capacity(raw_commands.len());
+                for item in raw_commands {
+                    let doc = expect_bson_document("batch command", item)?;
+                    commands.push(Self::from_bson_document(doc)?);
+                }
+                Ok(Self::Batch { commands })
+            }
+            "begin_transaction" => {
+                let mut fields = match inner {
+                    Bson::Null => Document::new(),
+                    other => expect_bson_document("begin_transaction", other)?,
+                };
+                let scope = match fields.remove("scope") {
+                    Some(Bson::Null) | None => None,
+                    Some(value) => Some(deserialize_struct_from_bson(value)?),
+                };
+                reject_extra_bson_fields(&fields, "begin_transaction")?;
+                Ok(Self::BeginTransaction { scope })
+            }
+            "execute_in_transaction" => {
+                let mut fields = expect_bson_document("execute_in_transaction", inner)?;
+                let transaction_id = expect_bson_string(
+                    "transaction_id",
+                    take_required_bson_field(
+                        &mut fields,
+                        "transaction_id",
+                        "execute_in_transaction",
+                    )?,
+                )?;
+                let command_doc = expect_bson_document(
+                    "command",
+                    take_required_bson_field(&mut fields, "command", "execute_in_transaction")?,
+                )?;
+                reject_extra_bson_fields(&fields, "execute_in_transaction")?;
+                Ok(Self::ExecuteInTransaction {
+                    transaction_id,
+                    command: Box::new(Self::from_bson_document(command_doc)?),
+                })
+            }
+            "commit_transaction" => {
+                let mut fields = expect_bson_document("commit_transaction", inner)?;
+                let transaction_id = expect_bson_string(
+                    "transaction_id",
+                    take_required_bson_field(&mut fields, "transaction_id", "commit_transaction")?,
+                )?;
+                reject_extra_bson_fields(&fields, "commit_transaction")?;
+                Ok(Self::CommitTransaction { transaction_id })
+            }
+            "rollback_transaction" => {
+                let mut fields = expect_bson_document("rollback_transaction", inner)?;
+                let transaction_id = expect_bson_string(
+                    "transaction_id",
+                    take_required_bson_field(
+                        &mut fields,
+                        "transaction_id",
+                        "rollback_transaction",
+                    )?,
+                )?;
+                reject_extra_bson_fields(&fields, "rollback_transaction")?;
+                Ok(Self::RollbackTransaction { transaction_id })
+            }
             "execute_for_tenant" => {
                 let mut fields = expect_bson_document("execute_for_tenant", inner)?;
                 let tenant_id = expect_bson_string(
@@ -3335,6 +3468,41 @@ impl Command {
             Self::Status(request) => {
                 root.insert("status", serialize_struct_to_bson(request)?);
             }
+            Self::Batch { commands } => {
+                let mut encoded = Vec::with_capacity(commands.len());
+                for command in commands {
+                    encoded.push(Bson::Document(command.to_bson_document()?));
+                }
+                let mut body = Document::new();
+                body.insert("commands", Bson::Array(encoded));
+                root.insert("batch", Bson::Document(body));
+            }
+            Self::BeginTransaction { scope } => {
+                let mut body = Document::new();
+                if let Some(scope) = scope {
+                    body.insert("scope", serialize_struct_to_bson(scope)?);
+                }
+                root.insert("begin_transaction", Bson::Document(body));
+            }
+            Self::ExecuteInTransaction {
+                transaction_id,
+                command,
+            } => {
+                let mut body = Document::new();
+                body.insert("transaction_id", Bson::String(transaction_id.clone()));
+                body.insert("command", Bson::Document(command.to_bson_document()?));
+                root.insert("execute_in_transaction", Bson::Document(body));
+            }
+            Self::CommitTransaction { transaction_id } => {
+                let mut body = Document::new();
+                body.insert("transaction_id", Bson::String(transaction_id.clone()));
+                root.insert("commit_transaction", Bson::Document(body));
+            }
+            Self::RollbackTransaction { transaction_id } => {
+                let mut body = Document::new();
+                body.insert("transaction_id", Bson::String(transaction_id.clone()));
+                root.insert("rollback_transaction", Bson::Document(body));
+            }
             Self::ExecuteForTenant {
                 tenant_id,
                 wardrobe_name,
@@ -3389,6 +3557,8 @@ pub enum CommandResult {
     Grant(Value),
     Revoke(Value),
     Status(Value),
+    Batch(BatchResult),
+    Transaction(TransactionResult),
 }
 
 impl CommandResult {
@@ -3461,6 +3631,18 @@ impl CommandResult {
             Self::Status(value) => {
                 root.insert("status", serialize_struct_to_bson(value)?);
             }
+            Self::Batch(batch) => {
+                let mut encoded = Vec::with_capacity(batch.results.len());
+                for item in &batch.results {
+                    encoded.push(Bson::Document(item.to_bson_document()?));
+                }
+                let mut body = Document::new();
+                body.insert("results", Bson::Array(encoded));
+                root.insert("batch", Bson::Document(body));
+            }
+            Self::Transaction(result) => {
+                root.insert("transaction", serialize_struct_to_bson(result)?);
+            }
         }
         Ok(root)
     }
@@ -3525,6 +3707,25 @@ impl CommandResult {
             "grant" => Ok(Self::Grant(deserialize_struct_from_bson(inner)?)),
             "revoke" => Ok(Self::Revoke(deserialize_struct_from_bson(inner)?)),
             "status" => Ok(Self::Status(deserialize_struct_from_bson(inner)?)),
+            "batch" => {
+                let mut fields = expect_bson_document("batch", inner)?;
+                let Bson::Array(raw_results) =
+                    take_required_bson_field(&mut fields, "results", "batch")?
+                else {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "CommandResult::Batch results must be a BSON array",
+                    ));
+                };
+                reject_extra_bson_fields(&fields, "batch")?;
+                let mut results = Vec::with_capacity(raw_results.len());
+                for item in raw_results {
+                    let doc = expect_bson_document("batch result", item)?;
+                    results.push(Self::from_bson_document(doc)?);
+                }
+                Ok(Self::Batch(BatchResult { results }))
+            }
+            "transaction" => Ok(Self::Transaction(deserialize_struct_from_bson(inner)?)),
             other => Err(Error::new(
                 ErrorKind::InvalidData,
                 format!("Unsupported CommandResult variant '{other}'"),
@@ -3576,6 +3777,21 @@ impl CommandResult {
             }
             Self::Status(value) => {
                 root.insert("status".to_string(), DocumentValue::from_json_value(value.clone())?);
+            }
+            Self::Batch(batch) => {
+                let mut results = Vec::with_capacity(batch.results.len());
+                for item in &batch.results {
+                    results.push(item.to_document_value()?);
+                }
+                let mut body = DocumentMap::new();
+                body.insert("results".to_string(), DocumentValue::Array(results));
+                root.insert("batch".to_string(), DocumentValue::Object(body));
+            }
+            Self::Transaction(result) => {
+                root.insert(
+                    "transaction".to_string(),
+                    serialize_struct_to_document_value(result)?,
+                );
             }
         }
         Ok(DocumentValue::Object(root))
@@ -3653,6 +3869,75 @@ impl Command {
             "grant" => Ok(Self::Grant(deserialize_struct_from_document_value(inner)?)),
             "revoke" => Ok(Self::Revoke(deserialize_struct_from_document_value(inner)?)),
             "status" => Ok(Self::Status(deserialize_struct_from_document_value(inner)?)),
+            "batch" => {
+                let mut fields = expect_doc_object("batch", inner)?;
+                let DocumentValue::Array(raw_commands) =
+                    take_required_doc_field(&mut fields, "commands", "batch")?
+                else {
+                    return Err(Error::new(
+                        ErrorKind::InvalidInput,
+                        "Command::Batch commands must be an array",
+                    ));
+                };
+                reject_extra_doc_fields(&fields, "batch")?;
+                let mut commands = Vec::with_capacity(raw_commands.len());
+                for item in raw_commands {
+                    commands.push(Self::from_document_value(item)?);
+                }
+                Ok(Self::Batch { commands })
+            }
+            "begin_transaction" => {
+                let mut fields = match inner {
+                    DocumentValue::Null => DocumentMap::new(),
+                    other => expect_doc_object("begin_transaction", other)?,
+                };
+                let scope = match fields.remove("scope") {
+                    Some(DocumentValue::Null) | None => None,
+                    Some(value) => Some(deserialize_struct_from_document_value(value)?),
+                };
+                reject_extra_doc_fields(&fields, "begin_transaction")?;
+                Ok(Self::BeginTransaction { scope })
+            }
+            "execute_in_transaction" => {
+                let mut fields = expect_doc_object("execute_in_transaction", inner)?;
+                let transaction_id = expect_doc_string(
+                    "transaction_id",
+                    take_required_doc_field(
+                        &mut fields,
+                        "transaction_id",
+                        "execute_in_transaction",
+                    )?,
+                )?;
+                let command_value =
+                    take_required_doc_field(&mut fields, "command", "execute_in_transaction")?;
+                reject_extra_doc_fields(&fields, "execute_in_transaction")?;
+                Ok(Self::ExecuteInTransaction {
+                    transaction_id,
+                    command: Box::new(Self::from_document_value(command_value)?),
+                })
+            }
+            "commit_transaction" => {
+                let mut fields = expect_doc_object("commit_transaction", inner)?;
+                let transaction_id = expect_doc_string(
+                    "transaction_id",
+                    take_required_doc_field(&mut fields, "transaction_id", "commit_transaction")?,
+                )?;
+                reject_extra_doc_fields(&fields, "commit_transaction")?;
+                Ok(Self::CommitTransaction { transaction_id })
+            }
+            "rollback_transaction" => {
+                let mut fields = expect_doc_object("rollback_transaction", inner)?;
+                let transaction_id = expect_doc_string(
+                    "transaction_id",
+                    take_required_doc_field(
+                        &mut fields,
+                        "transaction_id",
+                        "rollback_transaction",
+                    )?,
+                )?;
+                reject_extra_doc_fields(&fields, "rollback_transaction")?;
+                Ok(Self::RollbackTransaction { transaction_id })
+            }
             "execute_for_tenant" => {
                 let mut fields = expect_doc_object("execute_for_tenant", inner)?;
                 let tenant_id = expect_doc_string(
@@ -4927,6 +5212,112 @@ client_key = "client.key"
         assert_eq!(
             serde_json::from_value::<CommandResult>(json!({"status": ["public"]})).unwrap(),
             CommandResult::Status(json!(["public"]))
+        );
+    }
+
+    #[test]
+    fn batch_and_transaction_commands_round_trip_json_bson_and_document_value() {
+        let commands = vec![
+            Command::Batch {
+                commands: vec![
+                    Command::Upsert {
+                        payload: json!({"_id": "u1", "name": "Ada"}).into(),
+                        filter: OperationFilter::drawer("users"),
+                        options: OperationOptions::default(),
+                    },
+                    Command::Count {
+                        filter: OperationFilter::drawer("users"),
+                        options: OperationOptions::default(),
+                    },
+                ],
+            },
+            Command::BeginTransaction { scope: None },
+            Command::BeginTransaction {
+                scope: Some(StorageScope::drawer("ns")),
+            },
+            Command::ExecuteInTransaction {
+                transaction_id: "tx-1".to_string(),
+                command: Box::new(Command::Count {
+                    filter: OperationFilter::drawer("users"),
+                    options: OperationOptions::default(),
+                }),
+            },
+            Command::CommitTransaction {
+                transaction_id: "tx-1".to_string(),
+            },
+            Command::RollbackTransaction {
+                transaction_id: "tx-1".to_string(),
+            },
+        ];
+
+        for command in commands {
+            let json_bytes = command.to_json_vec().unwrap();
+            assert_eq!(Command::from_json_slice(&json_bytes).unwrap(), command);
+            assert_eq!(Command::from_bytes(&json_bytes).unwrap(), command);
+            let bson_bytes = command.to_bson_vec().unwrap();
+            assert_eq!(Command::from_bson_slice(&bson_bytes).unwrap(), command);
+            assert_eq!(Command::from_bytes(&bson_bytes).unwrap(), command);
+        }
+
+        let results = vec![
+            CommandResult::Batch(BatchResult {
+                results: vec![
+                    CommandResult::Upsert(UpsertResult::Pointers(vec!["@users:u1".to_string()])),
+                    CommandResult::Count(1),
+                ],
+            }),
+            CommandResult::Transaction(TransactionResult {
+                transaction_id: "tx-1".to_string(),
+                status: TransactionStatus::Active,
+            }),
+            CommandResult::Transaction(TransactionResult {
+                transaction_id: "tx-1".to_string(),
+                status: TransactionStatus::Committed,
+            }),
+            CommandResult::Transaction(TransactionResult {
+                transaction_id: "tx-1".to_string(),
+                status: TransactionStatus::RolledBack,
+            }),
+        ];
+
+        for result in results {
+            let json_bytes = result.to_json_vec().unwrap();
+            assert_eq!(CommandResult::from_json_slice(&json_bytes).unwrap(), result);
+            let bson_bytes = result.to_bson_vec().unwrap();
+            assert_eq!(CommandResult::from_bson_slice(&bson_bytes).unwrap(), result);
+            assert_eq!(CommandResult::from_bytes(&bson_bytes).unwrap(), result);
+            assert!(result.to_document_value().is_ok());
+        }
+
+        assert_eq!(
+            Command::Batch {
+                commands: vec![Command::Count {
+                    filter: OperationFilter::drawer("users"),
+                    options: OperationOptions::default(),
+                }],
+            }
+            .access_requirement()
+            .required_mode(),
+            AccessMode::ReadOnly
+        );
+        assert_eq!(
+            Command::BeginTransaction { scope: None }
+                .access_requirement()
+                .required_mode(),
+            AccessMode::ReadWrite
+        );
+        assert_eq!(
+            Command::ExecuteInTransaction {
+                transaction_id: "tx-1".to_string(),
+                command: Box::new(Command::Upsert {
+                    payload: json!({"_id": "1"}).into(),
+                    filter: OperationFilter::drawer("users"),
+                    options: OperationOptions::default(),
+                }),
+            }
+            .access_requirement()
+            .required_mode(),
+            AccessMode::ReadWrite
         );
     }
 }

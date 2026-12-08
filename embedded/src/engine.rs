@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 #[path = "wrdb_lib/access_control.rs"]
@@ -27,17 +27,30 @@ mod boundary_execution;
 mod database_execution;
 
 pub use crate::wrdb_lib::command::{
-    AlterRequest, BackupArchive, BackupArchiveFile, CheckEntry, CheckReport, Command,
+    AlterRequest, BackupArchive, BackupArchiveFile, BatchResult, CheckEntry, CheckReport, Command,
     CommandResult, CompactMode, CompactRequest, CreateRequest, CreateResult, DeleteResult,
     DrawerInspectionMetrics, DropRequest, FilterInput, InspectResult, OperationFilter,
     OperationOptions, PaginatedReadResult, PaginationMetadata, PayloadInput, PermissionRequest,
     PermissionScopeDescriptor, ReadResult, RestoreReport, ReturnShape, StatusRequest,
-    StatusRequestOutput, StorageDiagnosis, TypedStatusRequest, UpsertResult,
+    StatusRequestOutput, StorageDiagnosis, TransactionResult, TransactionStatus,
+    TypedStatusRequest, UpsertResult,
 };
 pub use crate::wrdb_lib::query::{OrderDirection, QueryModifiers};
 pub use crate::wrdb_lib::storage::{
     StorageCoordinate, StorageInventory, StorageLocator, StorageScope,
 };
+
+pub(crate) enum TransactionTarget {
+    Root,
+    Routed(Arc<RwLock<Database>>),
+}
+
+pub(crate) struct ActiveTransaction {
+    pub(crate) session: wal::TransactionSession,
+    pub(crate) target: TransactionTarget,
+    pub(crate) drawer_namespace: Option<String>,
+    pub(crate) catalog_schema: Option<(String, String, PathBuf)>,
+}
 
 pub struct WardrobeEngine {
     root_directory: PathBuf,
@@ -45,6 +58,7 @@ pub struct WardrobeEngine {
     registry: RwLock<CatalogRegistry>,
     database_core: RwLock<Database>,
     routed_databases: RwLock<HashMap<DatabaseRoute, Arc<RwLock<Database>>>>,
+    active_transactions: Mutex<HashMap<String, ActiveTransaction>>,
     max_cached_drawers: Option<usize>,
     wal_size_threshold_bytes: u64,
     wal_ops_threshold_count: u64,
@@ -613,6 +627,7 @@ impl WardrobeEngine {
             registry: RwLock::new(registry),
             database_core,
             routed_databases: RwLock::new(HashMap::new()),
+            active_transactions: Mutex::new(HashMap::new()),
             max_cached_drawers,
             wal_size_threshold_bytes,
             wal_ops_threshold_count,
@@ -625,6 +640,9 @@ impl WardrobeEngine {
     pub fn close(self) {}
 
     pub fn close_checked(self) -> Result<()> {
+        if let Ok(mut active) = self.active_transactions.lock() {
+            active.clear();
+        }
         if self.access_mode == AccessMode::ReadWrite {
             wal::finalize_database(&self.database_core)?;
             for database in Self::read_lock(&self.routed_databases)?.values() {
@@ -1614,6 +1632,220 @@ impl WardrobeEngine {
     pub fn execute_bson_document(&self, command_document: bson::Document) -> Result<bson::Document> {
         let command = Command::from_bson_document(command_document)?;
         self.execute_command(command)?.to_bson_document()
+    }
+
+    pub fn batch(&self, commands: Vec<Command>) -> Result<BatchResult> {
+        let command = Command::Batch { commands };
+        command.validate_access_mode(self.access_mode)?;
+        match self.execute_command(command)? {
+            CommandResult::Batch(result) => Ok(result),
+            _ => Err(Error::new(
+                ErrorKind::InvalidData,
+                "Wardrobe returned an unexpected result for Batch",
+            )),
+        }
+    }
+
+    pub fn begin_transaction(&self) -> Result<WardrobeTransaction<'_>> {
+        self.begin_transaction_internal(None)
+    }
+
+    pub fn begin_transaction_in_scope(
+        &self,
+        scope: StorageScope,
+    ) -> Result<WardrobeTransaction<'_>> {
+        self.begin_transaction_internal(Some(scope))
+    }
+
+    fn begin_transaction_internal(
+        &self,
+        scope: Option<StorageScope>,
+    ) -> Result<WardrobeTransaction<'_>> {
+        let started = boundary_execution::begin_transaction_session(self, scope)?;
+        Ok(WardrobeTransaction {
+            engine: self,
+            transaction_id: started.transaction_id,
+            finished: false,
+        })
+    }
+
+    pub fn rollback_transaction(&self, transaction_id: &str) -> Result<TransactionResult> {
+        boundary_execution::rollback_transaction_session(self, transaction_id)
+    }
+}
+
+pub struct WardrobeTransaction<'a> {
+    engine: &'a WardrobeEngine,
+    transaction_id: String,
+    finished: bool,
+}
+
+impl<'a> WardrobeTransaction<'a> {
+    pub fn transaction_id(&self) -> &str {
+        &self.transaction_id
+    }
+
+    pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
+        boundary_execution::execute_in_transaction_session(
+            self.engine,
+            &self.transaction_id,
+            command,
+        )
+    }
+
+    pub fn upsert<P, F, O>(&self, payload: P, filter: F, options: O) -> Result<UpsertResult>
+    where
+        P: PayloadInput,
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        match self.execute_command(Command::Upsert {
+            payload: payload.into_document_value()?,
+            filter: filter.into_operation_filter()?,
+            options: options.into(),
+        })? {
+            CommandResult::Upsert(result) => Ok(result),
+            _ => Err(Error::new(
+                ErrorKind::InvalidData,
+                "Wardrobe returned an unexpected result for Upsert",
+            )),
+        }
+    }
+
+    pub fn upsert_json<F, O>(
+        &self,
+        payload_json: &str,
+        filter: F,
+        options: O,
+    ) -> Result<UpsertResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        let payload =
+            DocumentValue::from_json_value(wardrobe_client::parse_json_str(payload_json, false)?)?;
+        self.upsert(payload, filter, options)
+    }
+
+    pub fn read<F, O>(&self, filter: F, options: O) -> Result<ReadResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        match self.execute_command(Command::Read {
+            filter: filter.into_operation_filter()?,
+            options: options.into(),
+        })? {
+            CommandResult::Read(result) => Ok(result),
+            _ => Err(Error::new(
+                ErrorKind::InvalidData,
+                "Wardrobe returned an unexpected result for Read",
+            )),
+        }
+    }
+
+    pub fn read_json<O>(&self, filter_json: &str, options: O) -> Result<ReadResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.read(filter, options)
+    }
+
+    pub fn count<F, O>(&self, filter: F, options: O) -> Result<usize>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        match self.execute_command(Command::Count {
+            filter: filter.into_operation_filter()?,
+            options: options.into(),
+        })? {
+            CommandResult::Count(count) => Ok(count),
+            _ => Err(Error::new(
+                ErrorKind::InvalidData,
+                "Wardrobe returned an unexpected result for Count",
+            )),
+        }
+    }
+
+    pub fn count_json<O>(&self, filter_json: &str, options: O) -> Result<usize>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.count(filter, options)
+    }
+
+    pub fn delete<F, O>(&self, filter: F, options: O) -> Result<DeleteResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        match self.execute_command(Command::Delete {
+            filter: filter.into_operation_filter()?,
+            options: options.into(),
+        })? {
+            CommandResult::Delete(result) => Ok(result),
+            _ => Err(Error::new(
+                ErrorKind::InvalidData,
+                "Wardrobe returned an unexpected result for Delete",
+            )),
+        }
+    }
+
+    pub fn delete_json<O>(&self, filter_json: &str, options: O) -> Result<DeleteResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.delete(filter, options)
+    }
+
+    pub fn inspect<F, O>(&self, filter: F, options: O) -> Result<InspectResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        match self.execute_command(Command::Inspect {
+            filter: filter.into_operation_filter()?,
+            options: options.into(),
+        })? {
+            CommandResult::Inspect(result) => Ok(result),
+            _ => Err(Error::new(
+                ErrorKind::InvalidData,
+                "Wardrobe returned an unexpected result for Inspect",
+            )),
+        }
+    }
+
+    pub fn inspect_json<O>(&self, filter_json: &str, options: O) -> Result<InspectResult>
+    where
+        O: Into<OperationOptions>,
+    {
+        let filter = OperationFilter::from_json_str(filter_json)?;
+        self.inspect(filter, options)
+    }
+
+    pub fn commit(mut self) -> Result<TransactionResult> {
+        self.finished = true;
+        boundary_execution::commit_transaction_session(self.engine, &self.transaction_id)
+    }
+
+    pub fn rollback(mut self) -> Result<TransactionResult> {
+        self.finished = true;
+        boundary_execution::rollback_transaction_session(self.engine, &self.transaction_id)
+    }
+}
+
+impl Drop for WardrobeTransaction<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = boundary_execution::rollback_transaction_session(
+                self.engine,
+                &self.transaction_id,
+            );
+        }
     }
 }
 

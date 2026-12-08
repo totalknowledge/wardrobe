@@ -407,3 +407,182 @@ fn protocol_stream_accepts_bson_123_byte_extjson_and_json_frames_identically() {
     drop(engine);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn issue_32_remote_batches_interactive_transactions_and_disconnect_auto_rollback() {
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use wardrobe_embedded::{
+        AlterRequest, Command, CommandResult, OperationFilter, OperationOptions, ProtocolFrame,
+        ProtocolOpcode, WardrobeClient, WardrobeEngine,
+    };
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system time should be after unix epoch")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("wardrobe_server_issue_32_tx_{nanos}"));
+    let engine = Arc::new(
+        WardrobeEngine::open(&root.to_string_lossy()).expect("server engine should open"),
+    );
+
+    engine
+        .upsert(
+            serde_json::json!({ "_id": "u1", "email": "seed@example.com" }),
+            OperationFilter::drawer("users"),
+            None::<OperationOptions>,
+        )
+        .expect("seed user");
+    engine
+        .alter(AlterRequest::schema_rule(
+            "users",
+            "add",
+            "constraint",
+            "email",
+            serde_json::json!({ "type": "unique" }),
+        ))
+        .expect("unique constraint");
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind tcp");
+    let address = listener.local_addr().expect("local addr");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let server_engine = Arc::clone(&engine);
+    let server_thread = thread::spawn(move || {
+        wardrobe_server::serve_tcp_listener(listener, server_engine, Some(4))
+            .expect("server exits cleanly");
+    });
+
+    let uri = format!("wardrobe://127.0.0.1:{}", address.port());
+    let client_a = WardrobeClient::open(&uri).expect("remote client A should connect");
+    let client_b = WardrobeClient::open(&uri).expect("remote client B should connect");
+
+    let batch_res = client_a
+        .batch(vec![
+            Command::Upsert {
+                payload: serde_json::json!({ "_id": "u2", "email": "b@example.com" }).into(),
+                filter: OperationFilter::drawer("users"),
+                options: OperationOptions::default(),
+            },
+            Command::Count {
+                filter: OperationFilter::drawer("users"),
+                options: OperationOptions::default(),
+            },
+        ])
+        .expect("remote batch commits");
+    assert_eq!(batch_res.results.len(), 2);
+    assert_eq!(batch_res.results[1], CommandResult::Count(2));
+
+    let failed_batch = client_a.batch(vec![
+        Command::Upsert {
+            payload: serde_json::json!({ "_id": "u3", "email": "c@example.com" }).into(),
+            filter: OperationFilter::drawer("users"),
+            options: OperationOptions::default(),
+        },
+        Command::Upsert {
+            payload: serde_json::json!({ "_id": "u4", "email": "b@example.com" }).into(),
+            filter: OperationFilter::drawer("users"),
+            options: OperationOptions::default(),
+        },
+    ]);
+    assert!(failed_batch.is_err());
+    assert_eq!(
+        client_b
+            .count(OperationFilter::drawer("users"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+
+    let tx = client_a
+        .begin_transaction()
+        .expect("remote interactive tx starts");
+    let tx_id = tx.transaction_id().to_string();
+    tx.upsert(
+        serde_json::json!({ "_id": "u5", "email": "tx@example.com" }),
+        OperationFilter::drawer("users"),
+        None::<OperationOptions>,
+    )
+    .expect("remote tx upsert succeeds");
+    assert_eq!(
+        tx.count(OperationFilter::drawer("users"), None::<OperationOptions>)
+            .unwrap(),
+        3
+    );
+    assert_eq!(
+        client_b
+            .count(OperationFilter::drawer("users"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+
+    let hijack_err = client_b.execute_command(Command::CommitTransaction {
+        transaction_id: tx_id.clone(),
+    });
+    assert!(hijack_err.is_err());
+
+    tx.commit().expect("remote tx commits");
+    assert_eq!(
+        client_b
+            .count(OperationFilter::drawer("users"), None::<OperationOptions>)
+            .unwrap(),
+        3
+    );
+
+    {
+        let mut raw_stream = TcpStream::connect(address).expect("raw tcp connects");
+        let begin_payload = Command::BeginTransaction { scope: None }
+            .to_json_vec()
+            .unwrap();
+        ProtocolFrame::write_payload_to_stream(
+            ProtocolOpcode::Command,
+            &begin_payload,
+            &mut raw_stream,
+        )
+        .expect("write begin");
+        let begin_resp = ProtocolFrame::read_from_stream(&mut raw_stream).expect("read begin");
+        assert_eq!(begin_resp.opcode, ProtocolOpcode::Result);
+        let CommandResult::Transaction(started) =
+            CommandResult::from_bytes(&begin_resp.payload).unwrap()
+        else {
+            panic!("expected Transaction result");
+        };
+
+        let staged_payload = Command::ExecuteInTransaction {
+            transaction_id: started.transaction_id,
+            command: Box::new(Command::Upsert {
+                payload: serde_json::json!({
+                    "_id": "u_abandoned",
+                    "email": "abandoned@example.com"
+                })
+                .into(),
+                filter: OperationFilter::drawer("users"),
+                options: OperationOptions::default(),
+            }),
+        }
+        .to_json_vec()
+        .unwrap();
+        ProtocolFrame::write_payload_to_stream(
+            ProtocolOpcode::Command,
+            &staged_payload,
+            &mut raw_stream,
+        )
+        .expect("write staged upsert");
+        let staged_resp = ProtocolFrame::read_from_stream(&mut raw_stream).expect("read staged");
+        assert_eq!(staged_resp.opcode, ProtocolOpcode::Result);
+        // Drop raw_stream without committing -> server must auto-rollback!
+    }
+
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        client_b
+            .count(OperationFilter::drawer("users"), None::<OperationOptions>)
+            .unwrap(),
+        3
+    );
+
+    client_a.close();
+    client_b.close();
+    server_thread.join().expect("server thread");
+    drop(engine);
+    let _ = fs::remove_dir_all(root);
+}

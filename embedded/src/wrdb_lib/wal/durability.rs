@@ -67,6 +67,13 @@ fn command_operation(command: &Command) -> Option<WalOperation> {
         Command::Delete { .. } => Some(WalOperation::Delete),
         Command::Compact(_) => Some(WalOperation::Maintenance),
         Command::Create(_) | Command::Alter(_) | Command::Drop(_) => Some(WalOperation::Define),
+        Command::Batch { commands } => {
+            if commands.iter().any(|c| command_operation(c).is_some()) {
+                Some(WalOperation::Upsert)
+            } else {
+                None
+            }
+        }
         _ => None,
     }
 }

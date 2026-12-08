@@ -1920,3 +1920,44 @@ fn issue_2_cli_structural_commands_emit_wardrobe_and_bay_protocol_requests() {
         run_command(&client, &args, false).expect("cli structural command");
     }
 }
+
+#[test]
+fn issue_32_cli_batch_command_commits_and_rolls_back_atomically() {
+    let storage_directory = temp_storage_directory("issue_32_cli_batch");
+    let client = WardrobeClient::open(&storage_directory.to_string_lossy()).unwrap();
+
+    run_command(
+        &client,
+        &[
+            "batch".to_string(),
+            r#"[{"upsert":{"payload":{"_id":"b1","name":"First"},"filter":{"Drawer":"items"},"options":{}}},{"upsert":{"payload":{"_id":"b2","name":"Second"},"filter":{"Drawer":"items"},"options":{}}}]"#.to_string(),
+        ],
+        false,
+    )
+    .expect("cli batch should commit");
+
+    assert_eq!(
+        client
+            .count(OperationFilter::drawer("items"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+
+    let err = run_command(
+        &client,
+        &[
+            "batch".to_string(),
+            r#"[{"upsert":{"payload":{"_id":"b3","name":"Rollback"},"filter":{"Drawer":"items"},"options":{}}},{"create":{"Wardrobe":{"wardrobe_name":"forbidden"}}}]"#.to_string(),
+        ],
+        false,
+    );
+    assert!(err.is_err());
+    assert_eq!(
+        client
+            .count(OperationFilter::drawer("items"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+
+    let _ = fs::remove_dir_all(storage_directory);
+}

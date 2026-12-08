@@ -5,34 +5,67 @@ impl Drawer {
         &mut self,
         record: impl Into<DocumentValue>,
     ) -> std::io::Result<Result<(), String>> {
-        self.upsert_record_internal(record.into())
+        self.upsert_record_with_options(record.into(), false, true)
             .map(|result| result.map(|_| ()))
+    }
+
+    pub(crate) fn upsert_record_returning_stored(
+        &mut self,
+        record: DocumentValue,
+    ) -> std::io::Result<Result<(Option<DocumentValue>, DocumentValue), String>> {
+        self.upsert_record_with_options(record, false, true)
+            .map(|result| result.map(|(_, previous, stored)| (previous, stored)))
+    }
+
+    pub(crate) fn put_record_exact(
+        &mut self,
+        record: DocumentValue,
+        validate: bool,
+    ) -> std::io::Result<Result<Option<DocumentValue>, String>> {
+        self.upsert_record_with_options(record, true, validate)
+            .map(|result| result.map(|(_, previous, _)| previous))
     }
 
     pub fn upsert_records_atomic(
         &mut self,
         records: Vec<DocumentValue>,
     ) -> std::io::Result<Result<(), String>> {
+        self.upsert_records_atomic_returning_stored(records)
+            .map(|result| result.map(|_| ()))
+    }
+
+    pub(crate) fn upsert_records_atomic_returning_stored(
+        &mut self,
+        records: Vec<DocumentValue>,
+    ) -> std::io::Result<Result<Vec<(String, Option<DocumentValue>, DocumentValue)>, String>> {
         if let Err(validation_error) = self.validate_bulk_upsert_records(&records)? {
             return Ok(Err(validation_error));
         }
 
+        let mut written = Vec::with_capacity(records.len());
         for record in records {
-            match self.upsert_record_internal(record)? {
-                Ok(_) => {}
+            let key = record
+                .get(&self.primary_key)
+                .and_then(DocumentValue::as_str)
+                .unwrap_or_default()
+                .to_string();
+            match self.upsert_record_with_options(record, false, true)? {
+                Ok((_, previous, stored)) => written.push((key, previous, stored)),
                 Err(validation_error) => return Ok(Err(validation_error)),
             }
         }
 
         self.flush_metadata_if_dirty()?;
 
-        Ok(Ok(()))
+        Ok(Ok(written))
     }
 
-    pub(super) fn upsert_record_internal(
+    fn upsert_record_with_options(
         &mut self,
         mut record: DocumentValue,
-    ) -> std::io::Result<Result<bool, String>> {
+        preserve_timestamps: bool,
+        validate: bool,
+    ) -> std::io::Result<Result<(bool, Option<DocumentValue>, DocumentValue), String>> {
         let primary_key_value = match record.get(&self.primary_key).and_then(|v| v.as_str()) {
             Some(val) => val.to_string(),
             None => {
@@ -51,7 +84,7 @@ impl Drawer {
             None
         };
 
-        if self.timestamps_enabled {
+        if self.timestamps_enabled && !preserve_timestamps {
             if let Some(map) = record.as_object_mut() {
                 let now = current_iso8601_timestamp();
                 if is_new_record || old_record.is_none() {
@@ -75,14 +108,16 @@ impl Drawer {
             }
         }
 
-        if let Err(validation_error) = self.validate_schema(&record) {
-            return Ok(Err(validation_error));
-        }
+        if validate {
+            if let Err(validation_error) = self.validate_schema(&record) {
+                return Ok(Err(validation_error));
+            }
 
-        if let Some(validation_error) =
-            self.validate_relationship_constraints(&record, &primary_key_value)?
-        {
-            return Ok(Err(validation_error));
+            if let Some(validation_error) =
+                self.validate_relationship_constraints(&record, &primary_key_value)?
+            {
+                return Ok(Err(validation_error));
+            }
         }
 
         let mut historical_tombstone_block: Option<(u64, DataBlockIndexEntry)> = None;
@@ -91,17 +126,19 @@ impl Drawer {
                 self.historical_block_entry(stale_offset, old_record.as_ref())?;
         }
 
-        for unique_field in &self.unique_constraints {
-            let unique_value = query::resolve_field_path(&record, unique_field);
-            if let Some(field_value) = unique_value.and_then(Self::secondary_index_key) {
-                if let Some(field_map) = self.secondary_memory_index.get(unique_field) {
-                    if let Some(offsets) = field_map.get(&field_value) {
-                        if offsets.iter().any(|&o| Some(o) != old_data_offset) {
-                            return Ok(Err(format!(
-                                "Unique constraint violation: Field '{}' with value '{}' already exists",
-                                unique_field,
-                                unique_value.unwrap_or(&DocumentValue::Null)
-                            )));
+        if validate {
+            for unique_field in &self.unique_constraints {
+                let unique_value = query::resolve_field_path(&record, unique_field);
+                if let Some(field_value) = unique_value.and_then(Self::secondary_index_key) {
+                    if let Some(field_map) = self.secondary_memory_index.get(unique_field) {
+                        if let Some(offsets) = field_map.get(&field_value) {
+                            if offsets.iter().any(|&o| Some(o) != old_data_offset) {
+                                return Ok(Err(format!(
+                                    "Unique constraint violation: Field '{}' with value '{}' already exists",
+                                    unique_field,
+                                    unique_value.unwrap_or(&DocumentValue::Null)
+                                )));
+                            }
                         }
                     }
                 }
@@ -166,7 +203,7 @@ impl Drawer {
             self.mark_metadata_dirty();
         }
 
-        Ok(Ok(is_new_record))
+        Ok(Ok((is_new_record, old_record, record)))
     }
 
     pub(super) fn update_secondary_index_for_record_change(

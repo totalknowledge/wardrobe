@@ -1146,6 +1146,62 @@ where
     handle_protocol_stream_with_policy(engine, stream, runtime, ProtocolWritePolicy::Flush)
 }
 
+struct ConnectionTransactionsGuard {
+    engine: Arc<WardrobeEngine>,
+    active_ids: std::collections::HashSet<String>,
+}
+
+impl ConnectionTransactionsGuard {
+    fn new(engine: Arc<WardrobeEngine>) -> Self {
+        Self {
+            engine,
+            active_ids: std::collections::HashSet::new(),
+        }
+    }
+
+    fn execute_command(&mut self, command: Command) -> io::Result<wardrobe_embedded::CommandResult> {
+        match &command {
+            Command::ExecuteInTransaction { transaction_id, .. }
+            | Command::CommitTransaction { transaction_id }
+            | Command::RollbackTransaction { transaction_id } => {
+                if !self.active_ids.contains(transaction_id) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("Transaction '{transaction_id}' is not active on this connection"),
+                    ));
+                }
+            }
+            _ => {}
+        }
+
+        let is_begin = matches!(command, Command::BeginTransaction { .. });
+        let closing_tx_id = match &command {
+            Command::CommitTransaction { transaction_id }
+            | Command::RollbackTransaction { transaction_id } => Some(transaction_id.clone()),
+            _ => None,
+        };
+
+        let result = self.engine.execute_command(command);
+        if let Some(tx_id) = closing_tx_id {
+            self.active_ids.remove(&tx_id);
+        }
+        if is_begin {
+            if let Ok(wardrobe_embedded::CommandResult::Transaction(ref tx)) = result {
+                self.active_ids.insert(tx.transaction_id.clone());
+            }
+        }
+        result
+    }
+}
+
+impl Drop for ConnectionTransactionsGuard {
+    fn drop(&mut self) {
+        for tx_id in self.active_ids.drain() {
+            let _ = self.engine.rollback_transaction(&tx_id);
+        }
+    }
+}
+
 fn handle_protocol_stream_with_policy<S>(
     engine: Arc<WardrobeEngine>,
     stream: &mut S,
@@ -1155,6 +1211,7 @@ fn handle_protocol_stream_with_policy<S>(
 where
     S: Read + Write,
 {
+    let mut connection_transactions = ConnectionTransactionsGuard::new(Arc::clone(&engine));
     loop {
         let receive_started = Instant::now();
         let frame = match ProtocolFrame::read_from_stream(&mut *stream) {
@@ -1234,7 +1291,7 @@ where
         );
 
         let execution_started = Instant::now();
-        match engine.execute_command(command) {
+        match connection_transactions.execute_command(command) {
             Ok(result) => {
                 let engine_execution = execution_started.elapsed();
                 let serialization_started = Instant::now();
@@ -1359,6 +1416,11 @@ fn command_label(command: &Command) -> &'static str {
         Command::Grant(_) => "grant",
         Command::Revoke(_) => "revoke",
         Command::Status(_) => "status",
+        Command::Batch { .. } => "batch",
+        Command::BeginTransaction { .. } => "begin_transaction",
+        Command::ExecuteInTransaction { .. } => "execute_in_transaction",
+        Command::CommitTransaction { .. } => "commit_transaction",
+        Command::RollbackTransaction { .. } => "rollback_transaction",
         Command::ExecuteForTenant { .. } => "execute_for_tenant",
         Command::Execute { .. } => "execute",
         Command::ExecuteInScope { .. } => "execute_in_scope",

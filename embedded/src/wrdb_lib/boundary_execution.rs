@@ -1,6 +1,7 @@
 use super::{
-    BackupArchive, CheckReport, Command, CommandResult, DrawerInspectionMetrics, RestoreReport,
-    StorageCoordinate, StorageDiagnosis, StorageInventory, StorageScope, WardrobeEngine,
+    ActiveTransaction, BackupArchive, CheckReport, Command, CommandResult, DrawerInspectionMetrics,
+    RestoreReport, StorageCoordinate, StorageDiagnosis, StorageInventory, StorageScope,
+    TransactionResult, TransactionStatus, TransactionTarget, WardrobeEngine,
 };
 use crate::wrdb_lib::catalog_lifecycle;
 use crate::wrdb_lib::catalog_validation;
@@ -289,6 +290,215 @@ pub(super) fn execute_for_tenant(
         &result,
     )?;
     Ok(result)
+}
+
+pub(super) fn begin_transaction_session(
+    engine: &WardrobeEngine,
+    scope: Option<StorageScope>,
+) -> Result<TransactionResult> {
+    crate::CommandAccess::TRANSACTION.validate(engine.access_mode())?;
+
+    let (target, drawer_namespace, catalog_schema) = match scope {
+        None => (TransactionTarget::Root, None, None),
+        Some(scope) => {
+            routing::validate_scope(&scope)?;
+            match scope {
+                StorageScope::Wardrobe { wardrobe } => {
+                    let db = engine.database_for_route(DatabaseRoute::Database(wardrobe))?;
+                    (TransactionTarget::Routed(db), None, None)
+                }
+                StorageScope::Bay { wardrobe, bay } => {
+                    let schema_path =
+                        routing::schema_scope_path(&engine.root_directory, &wardrobe, &bay)?;
+                    let db = engine.database_for_route(DatabaseRoute::Schema {
+                        database: wardrobe.clone(),
+                        schema: bay.clone(),
+                    })?;
+                    (
+                        TransactionTarget::Routed(db),
+                        None,
+                        Some((wardrobe, bay, schema_path)),
+                    )
+                }
+                StorageScope::Drawer { namespace } => {
+                    (TransactionTarget::Root, Some(namespace), None)
+                }
+                StorageScope::Tenant {
+                    tenant_id,
+                    wardrobe,
+                    bay,
+                } => {
+                    catalog_validation::validate_tenant_identifier(&tenant_id)?;
+                    catalog_validation::validate_database_name(&wardrobe)?;
+                    catalog_validation::validate_schema_name(&bay)?;
+                    let tenant_route = {
+                        let registry = WardrobeEngine::read_lock(&engine.registry)?;
+                        registry.tenant_route(&tenant_id).ok_or_else(|| {
+                            Error::new(
+                                ErrorKind::NotFound,
+                                format!("Tenant '{tenant_id}' is not registered in the catalog"),
+                            )
+                        })?
+                    };
+                    if tenant_route.database != wardrobe {
+                        return Err(Error::new(
+                            ErrorKind::NotFound,
+                            format!(
+                                "Tenant '{tenant_id}' is not routed to wardrobe '{wardrobe}'"
+                            ),
+                        ));
+                    }
+                    let route_path = catalog_validation::catalog_location_path(
+                        &engine.root_directory,
+                        &tenant_route.location,
+                    );
+                    let schema_path = routing::tenant_schema_path(&route_path, &bay);
+                    let routed_db = std::sync::Arc::new(RwLock::new(
+                        Database::initialize_with_access_mode(
+                            &schema_path,
+                            engine.max_cached_drawers,
+                            engine.wal_size_threshold_bytes,
+                            engine.wal_ops_threshold_count,
+                            engine.durability_policy.clone(),
+                            engine.access_mode(),
+                        )?,
+                    ));
+                    if engine.access_mode() == crate::AccessMode::ReadWrite {
+                        wal::recover_database::<WardrobeEngine>(&routed_db)?;
+                    }
+                    (
+                        TransactionTarget::Routed(routed_db),
+                        None,
+                        Some((wardrobe, bay, schema_path)),
+                    )
+                }
+            }
+        }
+    };
+
+    let session = match &target {
+        TransactionTarget::Root => wal::TransactionSession::begin(&engine.database_core)?,
+        TransactionTarget::Routed(db) => wal::TransactionSession::begin(db)?,
+    };
+    let transaction_id = session.tx_id.clone();
+
+    let mut active = engine
+        .active_transactions
+        .lock()
+        .map_err(|_| Error::other("Wardrobe active transactions lock was poisoned"))?;
+    active.insert(
+        transaction_id.clone(),
+        ActiveTransaction {
+            session,
+            target,
+            drawer_namespace,
+            catalog_schema,
+        },
+    );
+
+    Ok(TransactionResult {
+        transaction_id,
+        status: TransactionStatus::Active,
+    })
+}
+
+pub(super) fn execute_in_transaction_session(
+    engine: &WardrobeEngine,
+    transaction_id: &str,
+    command: Command,
+) -> Result<CommandResult> {
+    let mut active_map = engine
+        .active_transactions
+        .lock()
+        .map_err(|_| Error::other("Wardrobe active transactions lock was poisoned"))?;
+    let active = active_map.get_mut(transaction_id).ok_or_else(|| {
+        Error::new(
+            ErrorKind::NotFound,
+            format!("Transaction '{transaction_id}' is not active"),
+        )
+    })?;
+
+    if let Some((database_name, schema_name, _)) = &active.catalog_schema {
+        let registry = WardrobeEngine::read_lock(&engine.registry)?;
+        validate_command_against_registry(&registry, database_name, schema_name, &command)?;
+    }
+
+    WardrobeEngine::execute_command_in_session(
+        &mut active.session,
+        command,
+        active.drawer_namespace.as_deref(),
+    )
+}
+
+pub(super) fn commit_transaction_session(
+    engine: &WardrobeEngine,
+    transaction_id: &str,
+) -> Result<TransactionResult> {
+    let active = {
+        let mut active_map = engine
+            .active_transactions
+            .lock()
+            .map_err(|_| Error::other("Wardrobe active transactions lock was poisoned"))?;
+        active_map.remove(transaction_id).ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                format!("Transaction '{transaction_id}' is not active"),
+            )
+        })?
+    };
+
+    let touched_drawers = active.session.touched_drawers.clone();
+    let catalog_schema = active.catalog_schema;
+    let commit_result = match &active.target {
+        TransactionTarget::Root => active
+            .session
+            .commit_to(&engine.database_core, WardrobeEngine::apply_wal_operations),
+        TransactionTarget::Routed(db) => active
+            .session
+            .commit_to(db, WardrobeEngine::apply_wal_operations),
+    };
+    commit_result?;
+
+    if let Some((database_name, schema_name, schema_path)) = catalog_schema {
+        for drawer_name in touched_drawers {
+            let _ = register_implicit_drawer(
+                engine,
+                &database_name,
+                &schema_name,
+                &drawer_name,
+                schema_path.join(format!("{drawer_name}.drw")),
+            );
+        }
+    }
+
+    Ok(TransactionResult {
+        transaction_id: transaction_id.to_string(),
+        status: TransactionStatus::Committed,
+    })
+}
+
+pub(super) fn rollback_transaction_session(
+    engine: &WardrobeEngine,
+    transaction_id: &str,
+) -> Result<TransactionResult> {
+    let active = {
+        let mut active_map = engine
+            .active_transactions
+            .lock()
+            .map_err(|_| Error::other("Wardrobe active transactions lock was poisoned"))?;
+        active_map.remove(transaction_id).ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                format!("Transaction '{transaction_id}' is not active"),
+            )
+        })?
+    };
+    drop(active);
+
+    Ok(TransactionResult {
+        transaction_id: transaction_id.to_string(),
+        status: TransactionStatus::RolledBack,
+    })
 }
 
 pub(super) fn execute_command(engine: &WardrobeEngine, command: Command) -> Result<CommandResult> {
@@ -585,5 +795,25 @@ impl command_dispatch::BoundaryCommandExecutor for WardrobeEngine {
                 None,
             ),
         }
+    }
+
+    fn begin_transaction(&self, scope: Option<StorageScope>) -> Result<TransactionResult> {
+        begin_transaction_session(self, scope)
+    }
+
+    fn execute_in_transaction(
+        &self,
+        transaction_id: &str,
+        command: Command,
+    ) -> Result<CommandResult> {
+        execute_in_transaction_session(self, transaction_id, command)
+    }
+
+    fn commit_transaction(&self, transaction_id: &str) -> Result<TransactionResult> {
+        commit_transaction_session(self, transaction_id)
+    }
+
+    fn rollback_transaction(&self, transaction_id: &str) -> Result<TransactionResult> {
+        rollback_transaction_session(self, transaction_id)
     }
 }

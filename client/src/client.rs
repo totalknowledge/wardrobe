@@ -337,6 +337,154 @@ impl WardrobeClient {
         )?;
         S::decode_status_payload(payload)
     }
+
+    pub fn batch(&self, commands: Vec<Command>) -> Result<BatchResult> {
+        expect_client_result!(self.execute_command(Command::Batch { commands }), Batch)
+    }
+
+    pub fn begin_transaction(&self) -> Result<RemoteTransaction<'_>> {
+        self.begin_transaction_internal(None)
+    }
+
+    pub fn begin_transaction_in_scope(&self, scope: StorageScope) -> Result<RemoteTransaction<'_>> {
+        self.begin_transaction_internal(Some(scope))
+    }
+
+    fn begin_transaction_internal(
+        &self,
+        scope: Option<StorageScope>,
+    ) -> Result<RemoteTransaction<'_>> {
+        let started = expect_client_result!(
+            self.execute_command(Command::BeginTransaction { scope }),
+            Transaction
+        )?;
+        Ok(RemoteTransaction {
+            client: self,
+            transaction_id: started.transaction_id,
+            finished: false,
+        })
+    }
+}
+
+pub struct RemoteTransaction<'a> {
+    client: &'a WardrobeClient,
+    transaction_id: String,
+    finished: bool,
+}
+
+impl<'a> RemoteTransaction<'a> {
+    pub fn transaction_id(&self) -> &str {
+        &self.transaction_id
+    }
+
+    pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
+        self.client.execute_command(Command::ExecuteInTransaction {
+            transaction_id: self.transaction_id.clone(),
+            command: Box::new(command),
+        })
+    }
+
+    pub fn upsert<P, F, O>(&self, payload: P, filter: F, options: O) -> Result<UpsertResult>
+    where
+        P: PayloadInput,
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Upsert {
+                payload: payload.into_document_value()?,
+                filter: filter.into_operation_filter()?,
+                options: options.into(),
+            }),
+            Upsert
+        )
+    }
+
+    pub fn read<F, O>(&self, filter: F, options: O) -> Result<ReadResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Read {
+                filter: filter.into_operation_filter()?,
+                options: options.into(),
+            }),
+            Read
+        )
+    }
+
+    pub fn count<F, O>(&self, filter: F, options: O) -> Result<usize>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Count {
+                filter: filter.into_operation_filter()?,
+                options: options.into(),
+            }),
+            Count
+        )
+    }
+
+    pub fn delete<F, O>(&self, filter: F, options: O) -> Result<DeleteResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Delete {
+                filter: filter.into_operation_filter()?,
+                options: options.into(),
+            }),
+            Delete
+        )
+    }
+
+    pub fn inspect<F, O>(&self, filter: F, options: O) -> Result<InspectResult>
+    where
+        F: FilterInput,
+        O: Into<OperationOptions>,
+    {
+        expect_client_result!(
+            self.execute_command(Command::Inspect {
+                filter: filter.into_operation_filter()?,
+                options: options.into(),
+            }),
+            Inspect
+        )
+    }
+
+    pub fn commit(mut self) -> Result<TransactionResult> {
+        self.finished = true;
+        expect_client_result!(
+            self.client.execute_command(Command::CommitTransaction {
+                transaction_id: self.transaction_id.clone(),
+            }),
+            Transaction
+        )
+    }
+
+    pub fn rollback(mut self) -> Result<TransactionResult> {
+        self.finished = true;
+        expect_client_result!(
+            self.client.execute_command(Command::RollbackTransaction {
+                transaction_id: self.transaction_id.clone(),
+            }),
+            Transaction
+        )
+    }
+}
+
+impl Drop for RemoteTransaction<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.client.execute_command(Command::RollbackTransaction {
+                transaction_id: self.transaction_id.clone(),
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -789,6 +937,77 @@ mod tests {
                 .deleted,
             1
         );
+
+        handle.join().unwrap();
+        let _ = std::fs::remove_file(sock_path);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_wardrobe_client_batch_and_remote_transaction_lifecycle() {
+        use crate::wrdb_lib::protocol::{ProtocolFrame, ProtocolOpcode};
+        use std::os::unix::net::UnixListener;
+
+        let sock_path = std::env::temp_dir().join(format!(
+            "test_client_tx_{}.sock",
+            uuid::Uuid::new_v4()
+        ));
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let responses = vec![
+                serde_json::json!({"batch": {"results": [{"count": 1}]}}),
+                serde_json::json!({"transaction": {"transaction_id": "tx-1", "status": "active"}}),
+                serde_json::json!({"count": 2}),
+                serde_json::json!({"transaction": {"transaction_id": "tx-1", "status": "committed"}}),
+                serde_json::json!({"transaction": {"transaction_id": "tx-2", "status": "active"}}),
+                serde_json::json!({"transaction": {"transaction_id": "tx-2", "status": "rolled_back"}}),
+                serde_json::json!({"transaction": {"transaction_id": "tx-3", "status": "active"}}),
+                serde_json::json!({"transaction": {"transaction_id": "tx-3", "status": "rolled_back"}}),
+            ];
+            for response in responses {
+                let frame = ProtocolFrame::read_from_stream(&mut stream).unwrap();
+                assert_eq!(frame.opcode, ProtocolOpcode::Command);
+                ProtocolFrame::new(
+                    ProtocolOpcode::Result,
+                    serde_json::to_vec(&response).unwrap(),
+                )
+                .write_to_stream(&mut stream)
+                .unwrap();
+            }
+        });
+
+        let uri = format!("wardrobe+unix://{}", sock_path.display());
+        let client = WardrobeClient::open(&uri).unwrap();
+
+        let batch = client
+            .batch(vec![Command::Count {
+                filter: OperationFilter::drawer("books"),
+                options: OperationOptions::default(),
+            }])
+            .unwrap();
+        assert_eq!(batch.results, vec![CommandResult::Count(1)]);
+
+        let tx1 = client.begin_transaction().unwrap();
+        assert_eq!(tx1.transaction_id(), "tx-1");
+        let step = tx1
+            .count(OperationFilter::drawer("books"), OperationOptions::default())
+            .unwrap();
+        assert_eq!(step, 2);
+        let committed = tx1.commit().unwrap();
+        assert_eq!(committed.status, TransactionStatus::Committed);
+
+        let tx2 = client
+            .begin_transaction_in_scope(StorageScope::drawer("ns"))
+            .unwrap();
+        assert_eq!(tx2.transaction_id(), "tx-2");
+        let rolled_back = tx2.rollback().unwrap();
+        assert_eq!(rolled_back.status, TransactionStatus::RolledBack);
+
+        {
+            let tx3 = client.begin_transaction().unwrap();
+            assert_eq!(tx3.transaction_id(), "tx-3");
+        }
 
         handle.join().unwrap();
         let _ = std::fs::remove_file(sock_path);

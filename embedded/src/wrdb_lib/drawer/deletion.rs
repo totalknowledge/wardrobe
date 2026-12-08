@@ -9,6 +9,17 @@ impl Drawer {
     where
         I: IntoIterator<Item = String>,
     {
+        self.delete_by_primary_keys_set_based_returning_deleted(keys)
+            .map(|deleted| deleted.len())
+    }
+
+    pub(crate) fn delete_by_primary_keys_set_based_returning_deleted<I>(
+        &mut self,
+        keys: I,
+    ) -> std::io::Result<Vec<(String, DocumentValue)>>
+    where
+        I: IntoIterator<Item = String>,
+    {
         let mut candidates = Vec::new();
         let mut seen_keys = HashSet::new();
 
@@ -31,7 +42,7 @@ impl Drawer {
             });
         }
 
-        self.delete_candidates_set_based(candidates)
+        self.delete_candidates_set_based_returning_deleted(candidates)
     }
 
     pub fn delete_by_filter_set_based(
@@ -138,7 +149,18 @@ impl Drawer {
     where
         I: IntoIterator<Item = DeleteCandidate>,
     {
-        let mut deleted_count = 0usize;
+        self.delete_candidates_set_based_returning_deleted(candidates)
+            .map(|deleted| deleted.len())
+    }
+
+    pub(super) fn delete_candidates_set_based_returning_deleted<I>(
+        &mut self,
+        candidates: I,
+    ) -> std::io::Result<Vec<(String, DocumentValue)>>
+    where
+        I: IntoIterator<Item = DeleteCandidate>,
+    {
+        let mut deleted_records = Vec::new();
         let mut seen_keys = HashSet::new();
         let mut seen_offsets = HashSet::new();
         let mut deleted_records_info = Vec::new();
@@ -154,28 +176,25 @@ impl Drawer {
                 continue;
             }
 
-            if self
-                .delete_known_primary_key_without_lifecycle_side_effects(
-                    &candidate.key,
-                    candidate.offset,
-                    candidate.record.clone(),
-                    false, // mark_metadata_dirty
-                    false, // update_secondary_indexes
-                )?
-                .is_some()
-            {
-                deleted_count += 1;
+            if let Some(deleted) = self.delete_known_primary_key_without_lifecycle_side_effects(
+                &candidate.key,
+                candidate.offset,
+                candidate.record.clone(),
+                false, // mark_metadata_dirty
+                false, // update_secondary_indexes
+            )? {
                 deleted_records_info.push((candidate.record, candidate.offset));
+                deleted_records.push((candidate.key, deleted));
             }
         }
 
-        if deleted_count > 0 {
+        if !deleted_records.is_empty() {
             self.batch_update_secondary_indexes_for_deletions(&deleted_records_info)?;
             self.mark_metadata_dirty();
             self.flush_metadata_if_dirty()?;
         }
 
-        Ok(deleted_count)
+        Ok(deleted_records)
     }
 
     pub(super) fn batch_update_secondary_indexes_for_deletions(
