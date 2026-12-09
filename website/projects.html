@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Projects and integrations · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Projects and integrations · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#blue-lava">Blue Lava</a></li>
+<li><a href="#armoire">Armoire</a></li>
+<li><a href="#what-wardrobe-is-designed-for">What Wardrobe is designed for</a></li>
+<li><a href="#integrations">Integrations</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Ecosystem</p>
+
+<h1 id="projects-and-integrations">Projects and integrations</h1>
+<p>This page lists real projects that use or integrate with Wardrobe, and the kinds of applications Wardrobe is designed for. It does not list adopters or testimonials that do not exist. If you build something with Wardrobe, <a href="https://github.com/totalknowledge/wardrobe/issues">tell us about it</a> and we will add it here.</p>
+<h2 id="blue-lava">Blue Lava</h2>
+<p>Blue Lava is a modular, general-purpose game and interactive simulation engine built on <a href="https://totalknowledge.github.io/sulfur/">Sulfur</a> for compute, graphics and media and on Wardrobe for structured persistence. Its repository is not public yet.</p>
+<p>Wardrobe is the planned foundation for Blue Lava's project storage, distributed game content, binary resources, compiled artifacts, configuration and persistent state. Blue Lava's Wardrobe integration boundary is in development and uses the native C client (<code>libwardrobe-client</code>) and BSON command execution, with tests that store and reload engine resources such as shader records.</p>
+<p>Blue Lava's needs already shape Wardrobe. Installed game content is opened as an immutable database during play, which led to Wardrobe's shared read-only access: many processes can read the same installed database at once, including from read-only locations, after the content build finalizes it with a checked close.</p>
+<h2 id="armoire">Armoire</h2>
+<p><a href="armoire.html">Armoire</a> is Wardrobe's graphical administration application, built with Angular and Tauri on the Wardrobe Rust client. It is source-available and has no published packages yet.</p>
+<h2 id="what-wardrobe-is-designed-for">What Wardrobe is designed for</h2>
+<table>
+<thead>
+<tr>
+<th>Application</th>
+<th>How Wardrobe fits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Desktop applications</strong></td>
+<td>Embed the engine for a local document store with no service to install. Store the user's objects as they are, with relationships hydrated on read, and ship read-only reference data alongside the application.</td>
+</tr>
+<tr>
+<td><strong>Games</strong></td>
+<td>Keep saves, characters, inventories and world state as related documents with native binary payloads for assets. Finalize content databases at build time and open them read-only, from many processes, at run time.</td>
+</tr>
+<tr>
+<td><strong>Scientific applications</strong></td>
+<td>Persist experiments, samples, instruments and results as linked records with typed numeric values, binary arrays and secondary indexes for range queries, in a portable directory you can archive with the data.</td>
+</tr>
+<tr>
+<td><strong>SaaS platforms</strong></td>
+<td>Run Wardrobe Server with mutual TLS, per-user path-scoped permissions and tenant routing that isolates tenant data and rejects cross-tenant traversal. Note the <a href="contributing.html#licensing">server license</a> for production use.</td>
+</tr>
+<tr>
+<td><strong>Embedded software</strong></td>
+<td>A small Rust engine and a C library with static linking, one storage directory, write-ahead logging, crash recovery and bounded caching for constrained devices.</td>
+</tr>
+<tr>
+<td><strong>Self-hosted services</strong></td>
+<td>A single daemon with TCP or Unix socket listeners, certificate lifecycle tooling, structural backups and a container image.</td>
+</tr>
+<tr>
+<td><strong>Developer tools</strong></td>
+<td>Use the CLI or the embedded engine for local caches, indexes and project metadata, with the same commands available in scripts.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="integrations">Integrations</h2>
+<table>
+<thead>
+<tr>
+<th>Integration</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rust crates <code>wardrobe-embedded</code>, <code>wardrobe-client</code></td>
+<td>Published on crates.io</td>
+</tr>
+<tr>
+<td>npm packages <code>@wardrobe/client</code>, <code>@wardrobe/embedded</code></td>
+<td>Published on npm</td>
+</tr>
+<tr>
+<td>Python packages <code>wardrobe-client</code>, <code>wardrobe-embedded</code></td>
+<td>Published on PyPI</td>
+</tr>
+<tr>
+<td>Native C and C++ library <code>libwardrobe-client</code></td>
+<td>Built by the release workflow; not yet attached to a release</td>
+</tr>
+<tr>
+<td>Container image <code>totalknowledge/wardrobe-server</code></td>
+<td>Published on Docker Hub</td>
+</tr>
+<tr>
+<td>AI agent skill (<code>skill/wardrobe</code>)</td>
+<td>In the repository; teaches coding agents Wardrobe's model, commands and bindings</td>
+</tr>
+</tbody>
+</table>
+<p>The published package versions and their differences from <code>master</code> are on the <a href="downloads.html#language-packages">downloads page</a>.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

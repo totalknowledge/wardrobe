@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Language bindings · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Language bindings · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#shared-contract">Shared contract</a></li>
+<li><a href="#rust">Rust</a></li>
+<li><a href="#c-and-c">C and C++</a><ul>
+<li><a href="#install-and-link">Install and link</a></li>
+<li><a href="#use-the-handle">Use the handle</a></li>
+<li><a href="#ownership-rules">Ownership rules</a></li>
+</ul>
+</li>
+<li><a href="#javascript-and-typescript">JavaScript and TypeScript</a></li>
+<li><a href="#python">Python</a></li>
+<li><a href="#cli">CLI</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Languages</p>
+
+<h1 id="language-bindings">Language bindings</h1>
+<p>Every binding speaks the same canonical <code>Command</code> and <code>CommandResult</code> model and offers the same client lifecycle: <strong>open once, reuse, close</strong>. A client chooses embedded or remote access from its connection target. Bindings keep server-only packages separate from native embedded packages, so network-only applications never load a storage engine.</p>
+<table>
+<thead>
+<tr>
+<th>Language</th>
+<th>Server client</th>
+<th>Embedded storage</th>
+<th>Requires</th>
+<th>API reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rust</td>
+<td><code>wardrobe-client</code></td>
+<td><code>wardrobe-embedded</code> (also includes the unified client)</td>
+<td>Rust 2024 edition</td>
+<td><a href="https://docs.rs/wardrobe-embedded">rustdoc</a></td>
+</tr>
+<tr>
+<td>C and C++</td>
+<td><code>libwardrobe-client</code></td>
+<td>Same library; the engine is included</td>
+<td>C11 or C++, x86-64 GNU/Linux archive</td>
+<td><a href="api/c.html">C API</a></td>
+</tr>
+<tr>
+<td>JavaScript and TypeScript</td>
+<td><code>@wardrobe/client</code></td>
+<td><code>@wardrobe/embedded</code> (Node-API addon)</td>
+<td>Node.js 24 or newer</td>
+<td><a href="api/typescript.html">TypeScript API</a></td>
+</tr>
+<tr>
+<td>Python</td>
+<td><code>wardrobe-client</code></td>
+<td><code>wardrobe-embedded</code> (PyO3 extension)</td>
+<td>Python 3.10 or newer</td>
+<td><a href="api/python.html">Python API</a></td>
+</tr>
+</tbody>
+</table>
+<div class="callout warn">
+<p><strong>Published packages lag <code>master</code>.</strong> The registry packages at version 0.26.725 were published in July 2026 and predate the APIs shown here: the unified local and remote client, read-only access, transactions and batches, certificate profiles in Python and JavaScript, raw BSON intake and the C library. Install from source for these until the next release (see <a href="getting-started.html#install-from-source">install from source</a>). In addition, the published <code>@wardrobe/embedded</code> package does not include the native addon, and <code>wardrobe-embedded</code> on PyPI ships a prebuilt wheel only for CPython 3.14 on x86-64 Linux; other platforms build from the source distribution, which needs a Rust toolchain.</p>
+</div>
+<h2 id="shared-contract">Shared contract</h2>
+<ul>
+<li><strong>Connection targets.</strong> Local: a path, <code>file://path</code>, <code>wardrobe://local/path</code> or <code>wardrobe+file://path</code>. Remote: <code>wardrobe://host[:port]</code> (default port 24842) or <code>wardrobe+unix:///path/to/socket</code>.</li>
+<li><strong>Access modes.</strong> Local clients default to read-write and accept read-only. Remote clients are read-write only; the server enforces permissions.</li>
+<li><strong>Certificate profiles</strong> apply to TCP only. Passing a profile for a local path or Unix socket is an error.</li>
+<li><strong>Relationships.</strong> Rust <code>AlterRequest::relationship</code>, JavaScript <code>relationshipRequest</code>, Python <code>relationship_request</code> and C <code>wardrobe_relationship_command</code> all build the same declaration.</li>
+<li><strong>Status results.</strong> Wardrobe, bay and drawer status requests return arrays directly, without wrapper keys.</li>
+<li><strong>Read results.</strong> JavaScript and TypeScript unwrap reads to <code>object | null</code> or <code>object[]</code>. Python keeps the result variant (<code>{"Record": ...}</code>, <code>{"Records": [...]}</code> or <code>{"Page": ...}</code>). Rust returns the <code>ReadResult</code> enum. C returns the canonical JSON or BSON envelope.</li>
+<li><strong>Binary data and BSON.</strong> Local clients store native binary values and execute raw BSON commands. Remote transport carries JSON and rejects binary payloads explicitly rather than converting them.</li>
+</ul>
+<h2 id="rust">Rust</h2>
+<div class="codehilite"><pre><span></span><code>cargo<span class="w"> </span>add<span class="w"> </span>wardrobe-embedded<span class="w"> </span>serde_json<span class="w">   </span><span class="c1"># embedded engine and unified client</span>
+cargo<span class="w"> </span>add<span class="w"> </span>wardrobe-client<span class="w">                </span><span class="c1"># server-only applications</span>
+</code></pre></div>
+
+<p><code>wardrobe-embedded</code> exports <code>WardrobeEngine</code> (direct engine ownership), <code>WardrobeEngineBuilder</code>, the unified <code>WardrobeClient</code> (local or remote) and the whole shared command, query, configuration and result model. <code>wardrobe-client</code> exports the server-only <code>WardrobeClient</code>, TLS profiles, connection targets and protocol framing; it never links the storage engine.</p>
+<div class="codehilite"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">serde_json</span><span class="p">::</span><span class="n">json</span><span class="p">;</span>
+<span class="k">use</span><span class="w"> </span><span class="n">wardrobe_embedded</span><span class="p">::{</span><span class="n">AlterRequest</span><span class="p">,</span><span class="w"> </span><span class="n">OperationFilter</span><span class="p">,</span><span class="w"> </span><span class="n">OperationOptions</span><span class="p">,</span><span class="w"> </span><span class="n">ReadResult</span><span class="p">,</span><span class="w"> </span><span class="n">WardrobeClient</span><span class="p">};</span>
+
+<span class="k">fn</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">std</span><span class="p">::</span><span class="n">io</span><span class="p">::</span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WardrobeClient</span><span class="p">::</span><span class="n">open</span><span class="p">(</span><span class="s">"./wardrobe"</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="n">client</span><span class="p">.</span><span class="n">upsert</span><span class="p">(</span>
+<span class="w">        </span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s">"b1"</span><span class="p">,</span><span class="w"> </span><span class="s">"title"</span><span class="p">:</span><span class="w"> </span><span class="s">"Tidewater"</span><span class="p">,</span><span class="w"> </span><span class="s">"author"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="s">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s">"@person:p1"</span><span class="p">,</span><span class="w"> </span><span class="s">"name"</span><span class="p">:</span><span class="w"> </span><span class="s">"Ines Ward"</span><span class="p">}}),</span>
+<span class="w">        </span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"book"</span><span class="p">),</span>
+<span class="w">        </span><span class="n">OperationOptions</span><span class="p">::</span><span class="n">default</span><span class="p">(),</span>
+<span class="w">    </span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="c1">// Declare the relationship so later writes to `author` are validated against `person`.</span>
+<span class="w">    </span><span class="n">client</span><span class="p">.</span><span class="n">alter</span><span class="p">(</span><span class="n">AlterRequest</span><span class="p">::</span><span class="n">relationship</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="s">"author"</span><span class="p">,</span><span class="w"> </span><span class="s">"person"</span><span class="p">))</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="kd">let</span><span class="w"> </span><span class="n">ReadResult</span><span class="p">::</span><span class="n">Record</span><span class="p">(</span><span class="nb">Some</span><span class="p">(</span><span class="n">book</span><span class="p">))</span><span class="w"> </span><span class="o">=</span>
+<span class="w">        </span><span class="n">client</span><span class="p">.</span><span class="n">read</span><span class="p">(</span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">pointer</span><span class="p">(</span><span class="s">"@book:b1"</span><span class="p">),</span><span class="w"> </span><span class="n">OperationOptions</span><span class="p">::</span><span class="n">default</span><span class="p">())</span><span class="o">?</span>
+<span class="w">    </span><span class="p">{</span>
+<span class="w">        </span><span class="fm">println!</span><span class="p">(</span><span class="s">"{book:?}"</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">tx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">client</span><span class="p">.</span><span class="n">begin_transaction</span><span class="p">()</span><span class="o">?</span><span class="p">;</span><span class="w">          </span><span class="c1">// rolls back on drop unless committed</span>
+<span class="w">    </span><span class="n">tx</span><span class="p">.</span><span class="n">upsert</span><span class="p">(</span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s">"b2"</span><span class="p">,</span><span class="w"> </span><span class="s">"title"</span><span class="p">:</span><span class="w"> </span><span class="s">"Glasshouse"</span><span class="p">}),</span><span class="w"> </span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"book"</span><span class="p">),</span><span class="w"> </span><span class="n">OperationOptions</span><span class="p">::</span><span class="n">default</span><span class="p">())</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="n">tx</span><span class="p">.</span><span class="n">commit</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="n">client</span><span class="p">.</span><span class="n">close_checked</span><span class="p">()</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<ul>
+<li>Typed status constructors return concrete values: <code>status(StatusRequest::wardrobes())</code> is a <code>Vec&lt;StorageInventory&gt;</code>, <code>status(StatusRequest::bays("shop"))</code> a <code>Vec&lt;String&gt;</code>.</li>
+<li><code>PayloadInput</code> and <code>FilterInput</code> accept <code>serde_json::Value</code>, <code>DocumentValue</code>, BSON documents or raw bytes; <code>upsert_json</code>, <code>read_json</code> and friends take UTF-8 JSON strings.</li>
+<li>Use <code>WardrobeEngine</code> directly for tenant routing (<code>execute</code>, <code>execute_in_scope</code>, <code>execute_for_tenant</code>) and server integration.</li>
+<li>Sample: <a href="https://github.com/totalknowledge/wardrobe/tree/master/samples/basic-usage"><code>samples/basic-usage</code></a> (<code>cargo run -p basic-usage</code>).</li>
+</ul>
+<h2 id="c-and-c">C and C++</h2>
+<p>Applications that consume Wardrobe directly link the native <strong><code>libwardrobe-client</code></strong> library. It is the only native library Wardrobe distributes: both the shared <code>libwardrobe-client.so</code> and the static <code>libwardrobe-client.a</code> include the storage engine, so one handle API opens local storage or connects to a server.</p>
+<h3 id="install-and-link">Install and link</h3>
+<p>The Linux release archive <code>wardrobe-client_&lt;version&gt;_amd64.tar.gz</code> contains <code>include/wardrobe-client.h</code>, <code>lib/libwardrobe-client.so</code>, <code>lib/libwardrobe-client.a</code>, <code>BUILD-INFO</code>, <code>LICENSE</code> and third-party notices. It is produced by <code>utilities/scripts/build-native-client.sh</code> and attached to release tags by the release workflow; it is not part of v0.26.725 (see <a href="downloads.html#download-client">downloads</a>).</p>
+<div class="codehilite"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>external/wardrobe
+tar<span class="w"> </span>-xzf<span class="w"> </span>wardrobe-client_0.26.725_amd64.tar.gz<span class="w"> </span>-C<span class="w"> </span>external/wardrobe
+
+<span class="c1"># Shared library, found relative to the executable at run time</span>
+cc<span class="w"> </span>-std<span class="o">=</span>c11<span class="w"> </span>-Iexternal/wardrobe/include<span class="w"> </span>client.c<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-Lexternal/wardrobe/lib<span class="w"> </span>-lwardrobe-client<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-Wl,-rpath,<span class="s1">'$ORIGIN/external/wardrobe/lib'</span><span class="w"> </span>-o<span class="w"> </span>client-shared
+
+<span class="c1"># Static library</span>
+cc<span class="w"> </span>-std<span class="o">=</span>c11<span class="w"> </span>-Iexternal/wardrobe/include<span class="w"> </span>client.c<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>external/wardrobe/lib/libwardrobe-client.a<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-lm<span class="w"> </span>-lrt<span class="w"> </span>-pthread<span class="w"> </span>-lgcc_s<span class="w"> </span>-lutil<span class="w"> </span>-ldl<span class="w"> </span>-o<span class="w"> </span>client-static
+</code></pre></div>
+
+<p><code>BUILD-INFO</code> records the target, the minimum glibc symbol version, runtime library names and the static link flags. C++ code includes the same header; it declares <code>extern "C"</code>.</p>
+<h3 id="use-the-handle">Use the handle</h3>
+<div class="codehilite"><pre><span></span><code><span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdio.h&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;wardrobe-client.h&gt;</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">error</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">NULL</span><span class="p">;</span>
+<span class="w">    </span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">wardrobe_open</span><span class="p">(</span><span class="s">"./wardrobe"</span><span class="p">,</span><span class="w"> </span><span class="n">WARDROBE_READ_WRITE</span><span class="p">,</span><span class="w"> </span><span class="nb">NULL</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">error</span><span class="p">);</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">client</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span><span class="w"> </span><span class="s">"open failed: %s</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span><span class="w"> </span><span class="n">error</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">error</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"unknown"</span><span class="p">);</span>
+<span class="w">        </span><span class="n">wardrobe_free_string</span><span class="p">(</span><span class="n">error</span><span class="p">);</span>
+<span class="w">        </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+
+<span class="w">    </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">wardrobe_upsert_json</span><span class="p">(</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="s">"{</span><span class="se">\"</span><span class="s">_id</span><span class="se">\"</span><span class="s">:</span><span class="se">\"</span><span class="s">@book:one</span><span class="se">\"</span><span class="s">,</span><span class="se">\"</span><span class="s">title</span><span class="se">\"</span><span class="s">:</span><span class="se">\"</span><span class="s">Native example</span><span class="se">\"</span><span class="s">}"</span><span class="p">,</span><span class="w"> </span><span class="nb">NULL</span><span class="p">,</span><span class="w"> </span><span class="nb">NULL</span><span class="p">);</span>
+<span class="w">    </span><span class="n">puts</span><span class="p">(</span><span class="n">result</span><span class="p">);</span><span class="w">                       </span><span class="cm">/* {"upsert":{"Pointers":["@book:one"]}} */</span>
+<span class="w">    </span><span class="n">wardrobe_free_string</span><span class="p">(</span><span class="n">result</span><span class="p">);</span>
+
+<span class="w">    </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">wardrobe_read_json</span><span class="p">(</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="s">"</span><span class="se">\"</span><span class="s">@book:one</span><span class="se">\"</span><span class="s">"</span><span class="p">,</span><span class="w"> </span><span class="nb">NULL</span><span class="p">);</span>
+<span class="w">    </span><span class="n">puts</span><span class="p">(</span><span class="n">result</span><span class="p">);</span>
+<span class="w">    </span><span class="n">wardrobe_free_string</span><span class="p">(</span><span class="n">result</span><span class="p">);</span>
+
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">wardrobe_close_checked</span><span class="p">(</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">error</span><span class="p">))</span><span class="w"> </span><span class="p">{</span><span class="w">   </span><span class="cm">/* syncs and checkpoints local writes */</span>
+<span class="w">        </span><span class="n">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span><span class="w"> </span><span class="s">"close failed: %s</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span><span class="w"> </span><span class="n">error</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">error</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"unknown"</span><span class="p">);</span>
+<span class="w">        </span><span class="n">wardrobe_free_string</span><span class="p">(</span><span class="n">error</span><span class="p">);</span>
+<span class="w">        </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<h3 id="ownership-rules">Ownership rules</h3>
+<ul>
+<li>Pass <code>NULL</code> as the profile for local paths, Unix sockets and unsecured loopback TCP; pass a <code>profile.toml</code> path for certificate-authenticated TCP. Remote handles are read-write.</li>
+<li><code>*_json</code> functions take NUL-terminated UTF-8 JSON and return an owned JSON string, or <code>{"error": ...}</code>. Explicit-length functions such as <code>wardrobe_execute_bson</code>, <code>wardrobe_upsert</code> and <code>wardrobe_read</code> take <code>(buffer, length)</code> input, auto-detect BSON or JSON, return <code>1</code> with an owned BSON result buffer or <code>0</code> with an owned JSON error.</li>
+<li>Free strings with <code>wardrobe_free_string</code> and buffers with <code>wardrobe_free_bytes(buffer, length)</code>, exactly once, from the same library. Never call <code>free()</code> on them. Results may outlive the handle.</li>
+<li>Serialize all calls on one handle, including close, across threads.</li>
+<li><code>wardrobe_close</code> and <code>wardrobe_close_checked</code> consume the handle even when they report an error.</li>
+<li>Transactions: <code>wardrobe_begin_transaction</code> returns an owned transaction id; execute with <code>wardrobe_transaction_execute_json</code> or <code>_bson</code>, then <code>wardrobe_commit_transaction</code> or <code>wardrobe_rollback_transaction</code>.</li>
+<li><code>wardrobe_version()</code> returns a borrowed string; do not free it.</li>
+</ul>
+<p>The complete declaration list with comments is in the <a href="api/c.html">C API reference</a>. Sample: <a href="https://github.com/totalknowledge/wardrobe/blob/master/samples/c-abi/client.c"><code>samples/c-abi/client.c</code></a>.</p>
+<h2 id="javascript-and-typescript">JavaScript and TypeScript</h2>
+<div class="codehilite"><pre><span></span><code>npm<span class="w"> </span>install<span class="w"> </span>@wardrobe/client<span class="w">      </span><span class="c1"># server connections (pure JavaScript)</span>
+npm<span class="w"> </span>install<span class="w"> </span>@wardrobe/embedded<span class="w">    </span><span class="c1"># adds local storage through a Node-API addon</span>
+</code></pre></div>
+
+<p>Both packages export the same asynchronous <code>WardrobeClient</code> and ship TypeScript declarations. Commands on one client run in submission order.</p>
+<div class="codehilite"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">WardrobeClient</span><span class="p">,</span><span class="w"> </span><span class="nx">relationshipRequest</span><span class="p">,</span><span class="w"> </span><span class="kr">type</span><span class="w"> </span><span class="nx">StorageInventory</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">'@wardrobe/embedded'</span><span class="p">;</span>
+
+<span class="kd">const</span><span class="w"> </span><span class="nx">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">WardrobeClient</span><span class="p">.</span><span class="nx">open</span><span class="p">(</span><span class="s1">'./wardrobe'</span><span class="p">);</span>
+<span class="k">try</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">Pointers</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">upsert</span><span class="p">(</span>
+<span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">_id</span><span class="o">:</span><span class="w"> </span><span class="s1">'b1'</span><span class="p">,</span><span class="w"> </span><span class="nx">title</span><span class="o">:</span><span class="w"> </span><span class="s1">'Tidewater'</span><span class="p">,</span><span class="w"> </span><span class="nx">author</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">_id</span><span class="o">:</span><span class="w"> </span><span class="s1">'@person:p1'</span><span class="p">,</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s1">'Ines Ward'</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="s1">'book'</span><span class="p">,</span>
+<span class="w">  </span><span class="p">);</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">alter</span><span class="p">(</span><span class="nx">relationshipRequest</span><span class="p">(</span><span class="s1">'book'</span><span class="p">,</span><span class="w"> </span><span class="s1">'author'</span><span class="p">,</span><span class="w"> </span><span class="s1">'person'</span><span class="p">));</span><span class="w">  </span><span class="c1">// validate later writes</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">book</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">read</span><span class="p">(</span><span class="nx">Pointers</span><span class="p">[</span><span class="mf">0</span><span class="p">]);</span><span class="w">                      </span><span class="c1">// object | null, hydrated</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="kr">long</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">read</span><span class="p">([</span><span class="s1">'book'</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">pages</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">$gte</span><span class="o">:</span><span class="w"> </span><span class="kt">300</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}],</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">orderBy</span><span class="o">:</span><span class="w"> </span><span class="s1">'title'</span><span class="p">,</span><span class="w"> </span><span class="nx">limit</span><span class="o">:</span><span class="w"> </span><span class="kt">10</span><span class="w"> </span><span class="p">});</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">drawers</span><span class="o">:</span><span class="w"> </span><span class="kt">StorageInventory</span><span class="p">[]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">status</span><span class="p">({</span><span class="w"> </span><span class="nx">Drawers</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">wardrobe_name</span><span class="o">:</span><span class="w"> </span><span class="s1">'shop'</span><span class="p">,</span><span class="w"> </span><span class="nx">bay_name</span><span class="o">:</span><span class="w"> </span><span class="s1">'main'</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
+
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span><span class="w">                           </span><span class="c1">// commit on return, rollback on throw</span>
+<span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">tx</span><span class="p">.</span><span class="nx">upsert</span><span class="p">({</span><span class="w"> </span><span class="nx">_id</span><span class="o">:</span><span class="w"> </span><span class="s1">'b2'</span><span class="p">,</span><span class="w"> </span><span class="nx">title</span><span class="o">:</span><span class="w"> </span><span class="s1">'Glasshouse'</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="s1">'book'</span><span class="p">);</span>
+<span class="w">  </span><span class="p">});</span>
+<span class="p">}</span><span class="w"> </span><span class="k">finally</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">close</span><span class="p">();</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<ul>
+<li>Remote: <code>WardrobeClient.openWithProfile('wardrobe://host:24842', './profile.toml')</code>, <code>openWithTls(...)</code> or <code>open('wardrobe+unix:///tmp/wardrobe.sock')</code>.</li>
+<li>Read-only local access: <code>WardrobeClient.open('./wardrobe', { accessMode: 'read_only' })</code>.</li>
+<li>Options are camelCase (<code>orderBy</code>, <code>pageSize</code>, <code>excludeHydration</code>, ...). <code>client.execute(command)</code> returns the raw canonical envelope.</li>
+<li>Binary fields accept <code>Uint8Array</code>, <code>Buffer</code> or <code>ArrayBuffer</code> and read back as <code>Uint8Array</code> on local clients; <code>executeBson</code> runs raw BSON commands locally.</li>
+<li>Samples: <a href="https://github.com/totalknowledge/wardrobe/tree/master/samples/javascript"><code>samples/javascript</code></a> and <a href="https://github.com/totalknowledge/wardrobe/tree/master/samples/typescript"><code>samples/typescript</code></a>.</li>
+</ul>
+<h2 id="python">Python</h2>
+<div class="codehilite"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>wardrobe-client<span class="w">                       </span><span class="c1"># server connections (pure Python)</span>
+pip<span class="w"> </span>install<span class="w"> </span>wardrobe-client<span class="w"> </span>wardrobe-embedded<span class="w">     </span><span class="c1"># adds local storage (PyO3 extension)</span>
+</code></pre></div>
+
+<p><code>wardrobe-client</code> provides <code>WardrobeClient</code> for every target and loads <code>wardrobe-embedded</code> when you open a local path. <code>wardrobe-embedded</code> also exposes <code>WardrobeEmbedded</code> directly. It is built with PyO3 and maturin and does not use the C library.</p>
+<div class="codehilite"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">wardrobe_client</span><span class="w"> </span><span class="kn">import</span> <span class="n">WardrobeClient</span><span class="p">,</span> <span class="n">relationship_request</span>
+
+<span class="k">with</span> <span class="n">WardrobeClient</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"./wardrobe"</span><span class="p">)</span> <span class="k">as</span> <span class="n">client</span><span class="p">:</span>
+    <span class="n">pointer</span> <span class="o">=</span> <span class="n">client</span><span class="o">.</span><span class="n">upsert</span><span class="p">(</span>
+        <span class="p">{</span><span class="s2">"_id"</span><span class="p">:</span> <span class="s2">"b1"</span><span class="p">,</span> <span class="s2">"title"</span><span class="p">:</span> <span class="s2">"Tidewater"</span><span class="p">,</span> <span class="s2">"author"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"_id"</span><span class="p">:</span> <span class="s2">"@person:p1"</span><span class="p">,</span> <span class="s2">"name"</span><span class="p">:</span> <span class="s2">"Ines Ward"</span><span class="p">}},</span>
+        <span class="s2">"book"</span><span class="p">,</span>
+    <span class="p">)[</span><span class="s2">"Pointers"</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span>
+    <span class="n">client</span><span class="o">.</span><span class="n">alter</span><span class="p">(</span><span class="n">relationship_request</span><span class="p">(</span><span class="s2">"book"</span><span class="p">,</span> <span class="s2">"author"</span><span class="p">,</span> <span class="s2">"person"</span><span class="p">))</span>  <span class="c1"># validate later writes</span>
+    <span class="n">book</span> <span class="o">=</span> <span class="n">client</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">pointer</span><span class="p">)[</span><span class="s2">"Record"</span><span class="p">]</span>                       <span class="c1"># hydrated author</span>
+    <span class="n">long</span> <span class="o">=</span> <span class="n">client</span><span class="o">.</span><span class="n">read</span><span class="p">([</span><span class="s2">"book"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"pages"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"$gte"</span><span class="p">:</span> <span class="mi">300</span><span class="p">}}],</span> <span class="p">{</span><span class="s2">"order_by"</span><span class="p">:</span> <span class="s2">"title"</span><span class="p">,</span> <span class="s2">"limit"</span><span class="p">:</span> <span class="mi">10</span><span class="p">})[</span><span class="s2">"Records"</span><span class="p">]</span>
+
+    <span class="k">with</span> <span class="n">client</span><span class="o">.</span><span class="n">begin_transaction</span><span class="p">()</span> <span class="k">as</span> <span class="n">tx</span><span class="p">:</span>                     <span class="c1"># rolls back unless committed</span>
+        <span class="n">tx</span><span class="o">.</span><span class="n">upsert</span><span class="p">({</span><span class="s2">"_id"</span><span class="p">:</span> <span class="s2">"b2"</span><span class="p">,</span> <span class="s2">"title"</span><span class="p">:</span> <span class="s2">"Glasshouse"</span><span class="p">},</span> <span class="s2">"book"</span><span class="p">)</span>
+        <span class="n">tx</span><span class="o">.</span><span class="n">commit</span><span class="p">()</span>
+</code></pre></div>
+
+<ul>
+<li>Remote: <code>WardrobeClient.open("wardrobe://host:24842", profile="./profile.toml", timeout=10.0)</code>, a <code>tls={...}</code> dictionary, or <code>wardrobe+unix:///...</code>.</li>
+<li>Read-only local access: <code>WardrobeClient.open("./wardrobe", access_mode="read_only")</code>.</li>
+<li>Options use snake_case keys. <code>bytes</code>, <code>bytearray</code> and <code>memoryview</code> values are stored as native binary on local clients; <code>execute_bson</code> runs raw BSON locally.</li>
+<li>Calling a method after <code>close()</code> raises <code>RuntimeError</code>; unsupported remote features raise <code>NotImplementedError</code>.</li>
+<li>Sample: <a href="https://github.com/totalknowledge/wardrobe/tree/master/samples/python"><code>samples/python</code></a>.</li>
+</ul>
+<h2 id="cli">CLI</h2>
+<p>The <code>wardrobe</code> command uses the same commands from shell scripts and an interactive shell. See the <a href="cli.html">CLI reference</a>.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

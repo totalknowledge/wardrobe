@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Downloads and releases · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Downloads and releases · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html" aria-current="page">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#latest-release">Latest release</a><ul>
+<li><a href="#verifying-downloads">Verifying downloads</a></li>
+</ul>
+</li>
+<li><a href="#language-packages">Language packages</a></li>
+<li><a href="#container-image">Container image</a></li>
+<li><a href="#building-from-source">Building from source</a></li>
+<li><a href="#release-history">Release history</a></li>
+<li><a href="#licensing-of-downloads">Licensing of downloads</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Get Wardrobe</p>
+
+<h1 id="downloads-and-releases">Downloads and releases</h1>
+<p>Release packages are built by the <a href="https://github.com/totalknowledge/wardrobe/blob/master/.github/workflows/build-release.yml">release workflow</a> on Ubuntu for 64-bit x86 Linux and attached to each tagged GitHub release. Every link below points straight at a file on the latest release.</p>
+<h2 id="latest-release">Latest release</h2>
+<p class="release-line"><strong>Wardrobe 0.26.725</strong> · published 2026-07-25 · <a href="https://github.com/totalknowledge/wardrobe/releases/tag/v0.26.725">Release notes</a> · <a href="https://github.com/totalknowledge/wardrobe/releases">All releases</a></p><div class="table-scroll"><table class="downloads"><thead><tr><th>Component</th><th>Platform</th><th>Architecture</th><th>Direct download</th><th>License</th></tr></thead><tbody><tr id="download-cli"><th scope="row">Wardrobe CLI<span>The <code>wardrobe</code> command for embedded and remote administration.</span></th><td>Linux</td><td>x86-64 (amd64)</td><td class="dl"><a class="button small primary" href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-cli_0.26.725_amd64.deb">.deb<span class="size">1.9 MB</span></a> <a class="button small" href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-cli_0.26.725_amd64.tar.gz">.tar.gz<span class="size">2.4 MB</span></a></td><td>MIT</td></tr><tr id="download-server"><th scope="row">Wardrobe Server<span>The <code>wardrobe-server</code> daemon for TCP and Unix socket access.</span></th><td>Linux</td><td>x86-64 (amd64)</td><td class="dl"><a class="button small primary" href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-server_0.26.725_amd64.deb">.deb<span class="size">2.0 MB</span></a> <a class="button small" href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-server_0.26.725_amd64.tar.gz">.tar.gz<span class="size">2.5 MB</span></a></td><td>BSL 1.1</td></tr><tr id="download-client"><th scope="row">Native client for C and C++<span><code>wardrobe-client.h</code>, <code>libwardrobe-client.so</code> and <code>libwardrobe-client.a</code>.</span></th><td>Linux</td><td>x86-64 (amd64)</td><td class="dl"><span class="status planned">Not published in v0.26.725</span></td><td>MIT</td></tr></tbody></table></div>
+
+<p>The <code>.deb</code> packages install the binary into <code>/usr/bin</code> and the component's license into <code>/usr/share/doc</code>:</p>
+<div class="codehilite"><pre><span></span><code>curl<span class="w"> </span>-LO<span class="w"> </span>https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-cli_0.26.725_amd64.deb
+sudo<span class="w"> </span>apt<span class="w"> </span>install<span class="w"> </span>./wardrobe-cli_0.26.725_amd64.deb
+wardrobe<span class="w"> </span>--version
+</code></pre></div>
+
+<p>The <code>.tar.gz</code> archives hold the same binary and the component's README, for systems without <code>dpkg</code>. The license for each component is in the repository (<a href="https://github.com/totalknowledge/wardrobe/blob/master/cli/LICENSE">CLI</a>, <a href="https://github.com/totalknowledge/wardrobe/blob/master/server/LICENSE">server</a>).</p>
+<div class="codehilite"><pre><span></span><code>curl<span class="w"> </span>-LO<span class="w"> </span>https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-server_0.26.725_amd64.tar.gz
+tar<span class="w"> </span>-xzf<span class="w"> </span>wardrobe-server_0.26.725_amd64.tar.gz
+./wardrobe-server<span class="w"> </span>--help
+</code></pre></div>
+
+<div class="callout warn">
+<p><strong>Native client archive.</strong> The release workflow on <code>master</code> now builds <code>wardrobe-client_&lt;version&gt;_amd64.tar.gz</code>, which carries <code>wardrobe-client.h</code>, <code>libwardrobe-client.so</code>, <code>libwardrobe-client.a</code>, licenses and a third-party notice. Release v0.26.725 was tagged before that step existed, so it does not contain the archive. It will be attached to the next tagged release. Until then, build it from source with <code>bash utilities/scripts/build-native-client.sh</code>; see <a href="bindings.html#c-and-c">C and C++</a>.</p>
+</div>
+<h3 id="verifying-downloads">Verifying downloads</h3>
+<p>Wardrobe does not publish a separate checksum file. GitHub records a SHA-256 digest for every release asset, which you can compare after downloading:</p>
+<div class="codehilite"><pre><span></span><code>sha256sum<span class="w"> </span>wardrobe-cli_0.26.725_amd64.deb
+curl<span class="w"> </span>-s<span class="w"> </span>https://api.github.com/repos/totalknowledge/wardrobe/releases/tags/v0.26.725<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">'"(name|digest)"'</span>
+</code></pre></div>
+
+<h2 id="language-packages">Language packages</h2>
+<p>The registries carry the language libraries. Published versions trail <code>master</code>: features listed as <em>on master</em> on the <a href="capabilities.html">capabilities page</a> are not in these packages until the next release.</p>
+<div class="table-scroll"><table><thead><tr><th>Registry</th><th>Package</th><th>Latest published</th><th>Install</th></tr></thead><tbody><tr><td>crates.io</td><td><a href="https://crates.io/crates/wardrobe-embedded"><code>wardrobe-embedded</code></a></td><td><code>0.26.725</code></td><td><code>cargo add wardrobe-embedded</code></td></tr><tr><td>crates.io</td><td><a href="https://crates.io/crates/wardrobe-client"><code>wardrobe-client</code></a></td><td><code>0.26.725</code></td><td><code>cargo add wardrobe-client</code></td></tr><tr><td>npm</td><td><a href="https://www.npmjs.com/package/@wardrobe/client"><code>@wardrobe/client</code></a></td><td><code>0.26.725</code></td><td><code>npm install @wardrobe/client</code></td></tr><tr><td>npm</td><td><a href="https://www.npmjs.com/package/@wardrobe/embedded"><code>@wardrobe/embedded</code></a></td><td><code>0.26.725</code></td><td><code>npm install @wardrobe/embedded</code></td></tr><tr><td>PyPI</td><td><a href="https://pypi.org/project/wardrobe-client/"><code>wardrobe-client</code></a></td><td><code>0.26.725</code></td><td><code>pip install wardrobe-client</code></td></tr><tr><td>PyPI</td><td><a href="https://pypi.org/project/wardrobe-embedded/"><code>wardrobe-embedded</code></a></td><td><code>0.26.725</code></td><td><code>pip install wardrobe-embedded</code></td></tr><tr><td>Docker Hub</td><td><a href="https://hub.docker.com/r/totalknowledge/wardrobe-server"><code>totalknowledge/wardrobe-server</code></a></td><td><code>0.26.725</code></td><td><code>docker pull totalknowledge/wardrobe-server</code></td></tr></tbody></table></div>
+
+<p>Notes on the published packages:</p>
+<ul>
+<li><code>@wardrobe/embedded</code> on npm does not include a compiled native addon. Use <code>@wardrobe/client</code> against a server, or build the binding from source for embedded use.</li>
+<li>The PyPI wheels are built for CPython 3.14 on x86-64 Linux. Other interpreters and platforms need a source build.</li>
+<li>There is no published package for the C library yet; see the archive note above.</li>
+</ul>
+<h2 id="container-image">Container image</h2>
+<p>Wardrobe Server is available as <a href="https://hub.docker.com/r/totalknowledge/wardrobe-server"><code>totalknowledge/wardrobe-server</code></a> on Docker Hub. Run it with a mounted data directory and certificates; the <a href="deployment.html">deployment guide</a> covers secure configuration.</p>
+<div class="codehilite"><pre><span></span><code>docker<span class="w"> </span>pull<span class="w"> </span>totalknowledge/wardrobe-server:0.26.725
+</code></pre></div>
+
+<h2 id="building-from-source">Building from source</h2>
+<p>Wardrobe builds with a stable Rust toolchain from a clone of the repository:</p>
+<div class="codehilite"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/totalknowledge/wardrobe.git
+<span class="nb">cd</span><span class="w"> </span>wardrobe
+cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>wardrobe-cli<span class="w"> </span>-p<span class="w"> </span>wardrobe-server
+ls<span class="w"> </span>target/release/wardrobe<span class="w"> </span>target/release/wardrobe-server
+</code></pre></div>
+
+<p>To build the Debian packages and archives exactly as the release workflow does, follow the steps in <a href="https://github.com/totalknowledge/wardrobe/blob/master/.github/workflows/build-release.yml"><code>build-release.yml</code></a>. Language bindings build from their directories under <a href="https://github.com/totalknowledge/wardrobe/tree/master/bindings"><code>bindings/</code></a>; <a href="getting-started.html#install-from-source">Getting started</a> has the commands.</p>
+<h2 id="release-history">Release history</h2>
+<p>All releases, with generated release notes, are on <a href="https://github.com/totalknowledge/wardrobe/releases">GitHub Releases</a>. Release v0.26.725 was published on July 25, 2026.</p>
+<h2 id="licensing-of-downloads">Licensing of downloads</h2>
+<p>Each package carries its own license. The CLI, the client libraries, the embedded engine and the bindings are MIT licensed. Wardrobe Server is licensed under the Business Source License 1.1. See <a href="contributing.html#licensing">licensing</a> for the details.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

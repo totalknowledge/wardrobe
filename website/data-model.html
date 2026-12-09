@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Data model · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Data model · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html" aria-current="page">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#wardrobes-bays-and-drawers">Wardrobes, bays and drawers</a></li>
+<li><a href="#tenants-and-storage-routing">Tenants and storage routing</a></li>
+<li><a href="#record-identifiers-and-pointers">Record identifiers and pointers</a></li>
+<li><a href="#embedded-documents-and-native-relationships">Embedded documents and native relationships</a></li>
+<li><a href="#declaring-relationships">Declaring relationships</a></li>
+<li><a href="#automatic-hydration">Automatic hydration</a></li>
+<li><a href="#virtual-relationships">Virtual relationships</a></li>
+<li><a href="#referential-integrity">Referential integrity</a></li>
+<li><a href="#cascading-updates-and-deletes">Cascading updates and deletes</a></li>
+<li><a href="#document-validation">Document validation</a></li>
+<li><a href="#putting-it-together">Putting it together</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Concepts</p>
+
+<h1 id="data-model">Data model</h1>
+<p>Wardrobe separates two ideas that other databases often blur: <strong>where a record is stored</strong> and <strong>how records relate</strong>. Tenants, wardrobes, bays and drawers are storage scopes. Relationships are pointers between records. This page explains both, and how a complex object is persisted, related and read back.</p>
+<h2 id="wardrobes-bays-and-drawers">Wardrobes, bays and drawers</h2>
+<p>Wardrobe uses one structural vocabulary across the Rust API, CLI, protocol, bindings and documentation: <strong>wardrobe</strong>, <strong>bay</strong> and <strong>drawer</strong>.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="scopes-title">
+<title id="scopes-title">Storage scopes: a wardrobe contains flat bays, and each bay contains drawers that hold records</title>
+<rect x="10" y="10" width="740" height="280" rx="14" class="dg-scope dg-brass" stroke-width="1.5"/>
+<text x="28" y="38" class="dg-label">wardrobe  publishing-house</text>
+<text x="28" y="56" class="dg-small">database-like storage scope</text>
+<rect x="30" y="74" width="420" height="200" rx="12" class="dg-scope dg-teal" stroke-width="1.5"/>
+<text x="46" y="98" class="dg-label">bay  public</text>
+<text x="46" y="115" class="dg-small">flat namespace, never nested</text>
+<rect x="48" y="132" width="122" height="124" rx="9" class="dg-box"/><text x="62" y="155" class="dg-label">drawer book</text>
+<text x="62" y="181" class="dg-code">book_001</text><text x="62" y="201" class="dg-code">book_002</text><text x="62" y="240" class="dg-small">indexes · rules</text>
+<rect x="182" y="132" width="122" height="124" rx="9" class="dg-box"/><text x="196" y="155" class="dg-label">drawer person</text>
+<text x="196" y="181" class="dg-code">author_001</text><text x="196" y="201" class="dg-code">editor_001</text><text x="196" y="240" class="dg-small">indexes · rules</text>
+<rect x="316" y="132" width="122" height="124" rx="9" class="dg-box"/><text x="330" y="155" class="dg-label">drawer publisher</text>
+<text x="330" y="181" class="dg-code">pub_001</text><text x="330" y="240" class="dg-small">indexes · rules</text>
+<rect x="470" y="74" width="262" height="200" rx="12" class="dg-scope dg-teal" stroke-width="1.5"/>
+<text x="486" y="98" class="dg-label">bay  archive</text>
+<text x="486" y="115" class="dg-small">another namespace</text>
+<rect x="488" y="132" width="226" height="124" rx="9" class="dg-box"/><text x="502" y="155" class="dg-label">drawer book</text>
+<text x="502" y="181" class="dg-code">same drawer name,</text><text x="502" y="199" class="dg-code">separate storage</text>
+</svg>
+<figcaption>Storage scopes nest: a wardrobe holds bays and a bay holds drawers. They organise storage; they are not relationships between documents.</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Role</th>
+<th>Comparable to</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>wardrobe</strong></td>
+<td>Top-level logical storage boundary for most lifecycle commands</td>
+<td>A database</td>
+</tr>
+<tr>
+<td><strong>bay</strong></td>
+<td>Namespace inside a wardrobe. Bays are flat and cannot be nested</td>
+<td>A schema or namespace</td>
+</tr>
+<tr>
+<td><strong>drawer</strong></td>
+<td>The primary record container. It carries its own indexes, relationship metadata, delete rules and validation metadata</td>
+<td>A collection or table</td>
+</tr>
+<tr>
+<td><strong>record</strong></td>
+<td>A typed document stored in a drawer</td>
+<td>A document or row</td>
+</tr>
+</tbody>
+</table>
+<p>Structural paths are written <code>wardrobe/bay/drawer</code>, for example <code>publishing-house/public/book</code>. When an embedded connection points at a storage root without naming a wardrobe or bay, Wardrobe routes execution into the defaults named <code>default</code> and <code>default</code>.</p>
+<p>Records are typed <code>DocumentValue</code> documents. Supported values are null, booleans, signed and unsigned 64-bit integers, finite doubles, strings, native binary payloads with BSON binary subtypes, arrays and nested objects. Full unsigned 64-bit values are preserved internally and in JSON; at standard BSON boundaries a value above <code>i64::MAX</code> is rejected rather than truncated.</p>
+<h2 id="tenants-and-storage-routing">Tenants and storage routing</h2>
+<p>A <strong>tenant</strong> is a separate routing dimension for isolated execution. It is not a filesystem path chosen by the caller.</p>
+<ul>
+<li>Commands can be routed with a <code>StorageCoordinate</code> (tenant, wardrobe, bay) or a <code>StorageScope</code> (wardrobe and bay).</li>
+<li>Tenant data lives in separate files beneath the drawer level, such as <code>drawername.tenant.drw</code>, while indexes and metadata stay with the drawer so uniqueness checks and aggregate inspection stay fast.</li>
+<li>When execution is scoped to a tenant, cross-tenant traversal is rejected.</li>
+<li><code>inspect</code> and <code>count</code> without a tenant aggregate across the drawer's active tenant files.</li>
+<li>Cross-wardrobe or cross-bay traversal requires explicit fully qualified paths and a context with direct clearance.</li>
+</ul>
+<div class="codehilite"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">serde_json</span><span class="p">::</span><span class="n">json</span><span class="p">;</span>
+<span class="k">use</span><span class="w"> </span><span class="n">wardrobe_embedded</span><span class="p">::{</span><span class="n">Command</span><span class="p">,</span><span class="w"> </span><span class="n">DocumentValue</span><span class="p">,</span><span class="w"> </span><span class="n">OperationFilter</span><span class="p">,</span><span class="w"> </span><span class="n">OperationOptions</span><span class="p">,</span><span class="w"> </span><span class="n">StorageCoordinate</span><span class="p">,</span><span class="w"> </span><span class="n">WardrobeEngine</span><span class="p">};</span>
+
+<span class="k">fn</span><span class="w"> </span><span class="nf">routed</span><span class="p">(</span><span class="n">engine</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">WardrobeEngine</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">std</span><span class="p">::</span><span class="n">io</span><span class="p">::</span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">tenant</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">StorageCoordinate</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="s">"tenant_a"</span><span class="p">,</span><span class="w"> </span><span class="s">"production"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">);</span>
+<span class="w">    </span><span class="n">engine</span><span class="p">.</span><span class="n">execute</span><span class="p">(</span><span class="n">tenant</span><span class="p">,</span><span class="w"> </span><span class="n">Command</span><span class="p">::</span><span class="n">Upsert</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">payload</span><span class="p">:</span><span class="w"> </span><span class="nc">DocumentValue</span><span class="p">::</span><span class="n">from</span><span class="p">(</span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="w"> </span><span class="s">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s">"@account:acme"</span><span class="p">,</span><span class="w"> </span><span class="s">"name"</span><span class="p">:</span><span class="w"> </span><span class="s">"Acme Manufacturing"</span><span class="w"> </span><span class="p">})),</span>
+<span class="w">        </span><span class="n">filter</span><span class="p">:</span><span class="w"> </span><span class="nc">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"account"</span><span class="p">),</span>
+<span class="w">        </span><span class="n">options</span><span class="p">:</span><span class="w"> </span><span class="nc">OperationOptions</span><span class="p">::</span><span class="n">default</span><span class="p">(),</span>
+<span class="w">    </span><span class="p">})</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="nb">Ok</span><span class="p">(())</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<h2 id="record-identifiers-and-pointers">Record identifiers and pointers</h2>
+<p>Every record has an <code>_id</code>. A <strong>pointer</strong> names a record, or a drawer, as a string value:</p>
+<table>
+<thead>
+<tr>
+<th>Form</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@book</code></td>
+<td>A drawer. As an upsert <code>_id</code>, it creates a new record in <code>book</code> with a generated id</td>
+</tr>
+<tr>
+<td><code>@book:123</code></td>
+<td>Record <code>123</code> in drawer <code>book</code>, within the current scope</td>
+</tr>
+<tr>
+<td><code>@publishing-house/public/book:123</code></td>
+<td>A fully qualified record pointer that names the wardrobe, bay and drawer</td>
+</tr>
+<tr>
+<td><code>123</code></td>
+<td>A local id. The drawer must come from the filter or path</td>
+</tr>
+</tbody>
+</table>
+<p>Pointers are how relationships are stored. Upsert returns the stored pointers in input order, and every operation resolves pointers through the same parser, so upsert, read, delete, routing and hydration agree on their meaning.</p>
+<h2 id="embedded-documents-and-native-relationships">Embedded documents and native relationships</h2>
+<p>The shape of an upsert payload says what is embedded and what is related. Wardrobe classifies <strong>each nested object and each array element independently</strong> by its <code>_id</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Nested value</th>
+<th>What Wardrobe does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No <code>_id</code> field</td>
+<td><strong>Embedded.</strong> Stored inside the parent record</td>
+</tr>
+<tr>
+<td><code>_id</code> only, for example <code>{"_id": "@customer:c-42"}</code></td>
+<td><strong>Linked.</strong> The parent stores the pointer; the child record is not touched</td>
+</tr>
+<tr>
+<td><code>_id</code> plus other fields</td>
+<td><strong>Updated.</strong> The child record is upserted in its drawer (a cascading upsert) and the parent stores the pointer</td>
+</tr>
+<tr>
+<td><code>_id</code> present but blank (<code>null</code> or <code>""</code>)</td>
+<td><strong>Created.</strong> A new child record is written to the field's target drawer and its generated pointer replaces the element</td>
+</tr>
+<tr>
+<td>A pointer string, for example <code>"@customer:c-42"</code></td>
+<td><strong>Linked.</strong> Stored as a reference</td>
+</tr>
+</tbody>
+</table>
+<p>The target drawer for a created child is the declared relationship's <code>target_drawer</code>, otherwise it is inferred from the field name (<code>line_items</code> → <code>line_item</code>). A populated <code>_id</code> must be a drawer pointer unless the field declares a relationship with a <code>target_drawer</code>; a plain <code>_id</code> string in an undeclared field stays inline as data. A field whose relationship rule sets <code>"inline": true</code> is never decomposed, even when its objects carry <code>_id</code>. Removing a field dissolves its relationship edge.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="decompose-title">
+<title id="decompose-title">An order upsert stores an embedded address in the order record, links an existing customer and creates line item records</title>
+<defs><marker id="dm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#46c2b4"/></marker></defs>
+<rect x="10" y="14" width="330" height="300" rx="12" class="dg-box"/>
+<text x="28" y="42" class="dg-label">upsert into drawer order</text>
+<text x="28" y="74" class="dg-code">{ "_id": "o-1001",</text>
+<text x="40" y="98" class="dg-code">"customer": { "_id": "@customer:c-42" },</text>
+<text x="40" y="122" class="dg-code">"line_items": [</text>
+<text x="56" y="146" class="dg-code">{ "_id": "", "sku": "LAMP-01", "qty": 2 },</text>
+<text x="56" y="170" class="dg-code">{ "_id": "", "sku": "BULB-09", "qty": 4 } ],</text>
+<text x="40" y="194" class="dg-code">"ship_to": { "city": "Asheville" },</text>
+<text x="40" y="218" class="dg-code">"notes": ["gift"] }</text>
+<text x="28" y="262" class="dg-small">customer: _id only → link</text>
+<text x="28" y="280" class="dg-small">line_items: blank _id → create</text>
+<text x="28" y="298" class="dg-small">ship_to, notes: no _id → embed</text>
+<rect x="420" y="14" width="330" height="96" rx="12" class="dg-box" stroke="#e3a94f"/>
+<text x="438" y="40" class="dg-label">order o-1001 (stored)</text>
+<text x="438" y="64" class="dg-code">customer: "@customer:c-42"</text>
+<text x="438" y="84" class="dg-code">line_items: ["@line_item:…", "@line_item:…"]</text>
+<text x="438" y="102" class="dg-code">ship_to: { city }  notes: ["gift"]</text>
+<rect x="420" y="140" width="155" height="90" rx="12" class="dg-box"/>
+<text x="436" y="166" class="dg-label">customer</text><text x="436" y="190" class="dg-code">c-42</text><text x="436" y="212" class="dg-small">unchanged</text>
+<rect x="595" y="140" width="155" height="90" rx="12" class="dg-box"/>
+<text x="611" y="166" class="dg-label">line_item</text><text x="611" y="190" class="dg-code">2 new records</text><text x="611" y="212" class="dg-small">generated ids</text>
+<path d="M340 98 C 380 98, 380 190, 418 190" fill="none" stroke="#46c2b4" stroke-width="2" marker-end="url(#dm-arrow)"/>
+<path d="M340 158 C 470 158, 520 250, 672 234" fill="none" stroke="#46c2b4" stroke-width="2" marker-end="url(#dm-arrow)"/>
+<path d="M340 206 C 380 206, 380 62, 418 62" fill="none" stroke="#e3a94f" stroke-width="2" stroke-dasharray="5 4"/>
+<rect x="420" y="252" width="330" height="62" rx="12" fill="rgba(70,194,180,.06)" stroke="#46c2b4" stroke-dasharray="4 4"/>
+<text x="438" y="278" class="dg-label">read @order:o-1001</text>
+<text x="438" y="300" class="dg-small">returns customer and line_items hydrated</text>
+</svg>
+<figcaption>One upsert persists an object graph. Teal arrows are relationships stored as pointers; the dashed brass path is data that stays embedded in the order.</figcaption>
+</figure>
+
+<p>The same rules apply in every language. In the CLI:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe<span class="w"> </span>./shop<span class="w"> </span>upsert<span class="w"> </span>order<span class="w"> </span><span class="s1">'{"_id":"o-1001",</span>
+<span class="s1">  "customer":{"_id":"@customer:c-42","name":"Rowan Ellis"},</span>
+<span class="s1">  "line_items":[{"_id":"","sku":"LAMP-01","qty":2}],</span>
+<span class="s1">  "ship_to":{"city":"Asheville"}}'</span>
+</code></pre></div>
+
+<p>Wardrobe stores the order, upserts the customer, creates a <code>line_item</code> record and keeps <code>ship_to</code> inside the order. Drawers named by pointers are created on first write.</p>
+<h2 id="declaring-relationships">Declaring relationships</h2>
+<p>Relationship rules are declared per drawer field with <code>alter</code>. They control how a field is validated, decomposed, hydrated and deleted.</p>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Declaration</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Many-to-one (default)</td>
+<td><code>alter relationship shop/main/order customer shop/main/customer</code></td>
+<td>The field must hold a pointer into the target drawer</td>
+</tr>
+<tr>
+<td>One-to-one</td>
+<td><code>... customer shop/main/customer 1:1</code></td>
+<td>As many-to-one, and no two records may point at the same target</td>
+</tr>
+<tr>
+<td>Many-to-many</td>
+<td><code>... tags shop/main/tag M:M</code></td>
+<td>The field must be an array of pointers into the target drawer</td>
+</tr>
+<tr>
+<td>One-to-many (virtual)</td>
+<td><code>alter relationship shop/main/customer orders shop/main/order 1:M customer</code></td>
+<td>Not stored. Reads of a customer include the orders whose <code>customer</code> field points back at it</td>
+</tr>
+<tr>
+<td>Inline</td>
+<td><code>alter relationship shop/main/order address inline</code></td>
+<td>Never decomposed, even when nested objects carry <code>_id</code></td>
+</tr>
+<tr>
+<td>Cascade delete</td>
+<td><code>alter cascade-delete shop/main/order line_items</code></td>
+<td>Deleting an order also deletes the records its <code>line_items</code> point to</td>
+</tr>
+</tbody>
+</table>
+<p>In Rust the same declaration is <code>AlterRequest::relationship("order", "customer", "customer")</code>; JavaScript and TypeScript use <code>relationshipRequest</code>, Python uses <code>relationship_request</code> and C uses <code>wardrobe_relationship_command</code>.</p>
+<h2 id="automatic-hydration">Automatic hydration</h2>
+<p>Reads hydrate by default: stored pointers are replaced with the records they point to, recursively, and virtual one-to-many relationships are attached. Use options to control it:</p>
+<ul>
+<li><code>hydrate: false</code> returns the stored pointer strings.</li>
+<li><code>exclude_hydration: ["field", ...]</code> keeps chosen fields as pointers.</li>
+<li><code>return_shape: "pointers"</code> returns matching record pointers instead of records.</li>
+</ul>
+<div class="codehilite"><pre><span></span><code>wardrobe<span class="w"> </span>./shop<span class="w"> </span>--pretty<span class="w"> </span><span class="nb">read</span><span class="w"> </span><span class="s1">'@order:o-1001'</span><span class="w">                      </span><span class="c1"># hydrated</span>
+wardrobe<span class="w"> </span>./shop<span class="w"> </span><span class="nb">read</span><span class="w"> </span>order<span class="w"> </span><span class="s1">'{"_id":"o-1001"}'</span><span class="w"> </span><span class="s1">'{"hydrate":false}'</span><span class="w">   </span><span class="c1"># stored pointers</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="p">{</span><span class="nt">"customer"</span><span class="p">:</span><span class="s2">"@customer:c-42"</span><span class="p">,</span><span class="nt">"line_items"</span><span class="p">:[</span><span class="s2">"@line_item:55c3…"</span><span class="p">],</span><span class="nt">"ship_to"</span><span class="p">:{</span><span class="nt">"city"</span><span class="p">:</span><span class="s2">"Asheville"</span><span class="p">}}</span>
+</code></pre></div>
+
+<h2 id="virtual-relationships">Virtual relationships</h2>
+<p>A one-to-many relationship declared with <code>mapped_by</code> is <strong>virtual</strong>: nothing extra is stored in the parent. When you read the parent, Wardrobe finds the child records whose <code>mapped_by</code> field points at it and attaches them under the declared field. Reverse relationship mappings are kept in drawer index storage, so this lookup does not scan unrelated drawers.</p>
+<div class="codehilite"><pre><span></span><code>wardrobe<span class="w"> </span>./data<span class="w"> </span>alter<span class="w"> </span>relationship<span class="w"> </span>shop/main/customer<span class="w"> </span>orders<span class="w"> </span>shop/main/order<span class="w"> </span><span class="m">1</span>:M<span class="w"> </span>customer
+wardrobe<span class="w"> </span>./data<span class="w"> </span>--pretty<span class="w"> </span><span class="nb">read</span><span class="w"> </span>shop/main/customer<span class="w"> </span><span class="s1">'{"_id":"c-42"}'</span>
+<span class="c1"># → { "name": "Rowan Ellis", "orders": [ { "customer": { ... }, "line_items": [ ... ] }, ... ] }</span>
+</code></pre></div>
+
+<h2 id="referential-integrity">Referential integrity</h2>
+<p>Wardrobe enforces relationships where they are declared:</p>
+<ul>
+<li>A declared many-to-one or one-to-one field must hold a well-formed pointer into the declared target drawer. A pointer into another drawer is rejected, for example <em>relationship field 'customer' expected target drawer 'shop/main/customer' but pointer targets 'line_item'</em>.</li>
+<li>One-to-one fields reject a second record pointing at the same target.</li>
+<li>Many-to-many fields must be arrays of pointers into the target drawer.</li>
+</ul>
+<div class="callout warn">
+<p><strong>Current limit.</strong> Declared relationships validate the pointer's form and target drawer. Writing a pointer does not yet check that the target record exists, and deleting a referenced record does not block or update referrers unless a delete rule applies. See the <a href="roadmap.html">roadmap</a>.</p>
+</div>
+<h2 id="cascading-updates-and-deletes">Cascading updates and deletes</h2>
+<ul>
+<li><strong>Cascading upserts.</strong> An <code>_id</code>-bearing nested object with other fields updates or creates the related record in the same upsert. Arrays may mix linked, updated, created and embedded elements.</li>
+<li><strong>Cascading deletes.</strong> <code>alter cascade-delete &lt;drawer_path&gt; &lt;field&gt;</code> makes deleting a record also delete the records referenced by that field.</li>
+<li><strong>Delete semantics.</strong> <code>delete</code> removes records only. Deleting by query applies the same delete rules as deleting each record individually, and returns the exact number of records removed. Drawer-wide deletes without a query are rejected.</li>
+</ul>
+<p>The engine's delete-rule evaluator also understands <em>Restrict</em> and <em>SetNull</em> actions for one-to-many relationships, but the public <code>alter</code> surface currently declares only <em>Cascade</em>.</p>
+<h2 id="document-validation">Document validation</h2>
+<p>Drawers can validate records before they are written:</p>
+<table>
+<thead>
+<tr>
+<th>Constraint</th>
+<th>Declaration</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unique</td>
+<td><code>alter constraint shop/main/customer email unique</code></td>
+<td>Rejects a second record with the same value</td>
+</tr>
+<tr>
+<td>Required</td>
+<td><code>alter constraint shop/main/customer name non-null</code></td>
+<td>Rejects records without the field: <em>$.name is required by schema</em></td>
+</tr>
+<tr>
+<td>Secondary key</td>
+<td><code>alter key shop/main/customer profile_id secondary</code></td>
+<td>A unique secondary key</td>
+</tr>
+<tr>
+<td>Relationship</td>
+<td><code>alter relationship ...</code></td>
+<td>Pointer form and target drawer, as above</td>
+</tr>
+<tr>
+<td>Index</td>
+<td><code>alter index shop/main/order placed</code></td>
+<td>Not a constraint; speeds up equality and range queries</td>
+</tr>
+</tbody>
+</table>
+<p>Triggers can be recorded with <code>alter trigger</code>; they are stored as drawer metadata and are not executed by the engine today.</p>
+<h2 id="putting-it-together">Putting it together</h2>
+<p>The repository's sample application stores a publishing house: publishers, people and books in one bay, with books pointing at their publisher, author and editor. Run it with <code>cargo run -p basic-usage</code>, or follow the <a href="getting-started.html">getting started guide</a>. The <a href="api-guide.html">canonical API guide</a> documents every filter, option and result shape.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

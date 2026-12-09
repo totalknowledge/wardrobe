@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="BSON documents with native relationships · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>BSON documents with native relationships · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content"><section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="eyebrow"><span class="signal"></span> Document database · Written in Rust</p>
+      <h1>Documents that know<br><em>their relationships.</em></h1>
+      <p class="intro">Wardrobe stores BSON documents and the links between them in one engine. Save a complex object as it is. Wardrobe keeps embedded values in place, stores related records in their own drawers, validates declared relationships and hydrates the graph when you read it back.</p>
+      <div class="actions">
+        <a class="button primary" href="downloads.html">Download Wardrobe <span aria-hidden="true">↓</span></a>
+        <a class="button" href="getting-started.html">Get started <span aria-hidden="true">→</span></a>
+        <a class="button" href="api/index.html">Explore the docs</a>
+      </div>
+      <p class="meta">v0.26.725 <span>/</span> Embedded or server <span>/</span> Rust · C/C++ · JS/TS · Python</p>
+    </div>
+    <figure class="hero-figure" aria-labelledby="hero-caption">
+      <svg viewBox="0 0 540 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="hero-caption">
+        <defs>
+          <marker id="hero-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#46c2b4"/></marker>
+          <linearGradient id="hero-card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c232d"/><stop offset="1" stop-color="#141921"/></linearGradient>
+        </defs>
+        <rect x="8" y="40" width="262" height="300" rx="12" fill="url(#hero-card)" stroke="#e3a94f" stroke-opacity=".6"/>
+        <text x="26" y="70" class="dg-small">drawer: order</text>
+        <text x="26" y="98" class="dg-code"><tspan fill="#ff7b72">"_id"</tspan>: <tspan fill="#a5d6ff">"@order:o-1001"</tspan>,</text>
+        <text x="26" y="124" class="dg-code"><tspan fill="#ff7b72">"placed"</tspan>: <tspan fill="#a5d6ff">"2026-12-01"</tspan>,</text>
+        <text x="26" y="150" class="dg-code"><tspan fill="#ff7b72">"customer"</tspan>: {</text>
+        <text x="44" y="172" class="dg-code"><tspan fill="#ff7b72">"_id"</tspan>: <tspan fill="#8fe3d8">"@customer:c-42"</tspan> }</text>
+        <text x="26" y="198" class="dg-code"><tspan fill="#ff7b72">"line_items"</tspan>: [</text>
+        <text x="44" y="220" class="dg-code">{ <tspan fill="#ff7b72">"_id"</tspan>: <tspan fill="#8fe3d8">""</tspan>, <tspan fill="#ff7b72">"sku"</tspan>: <tspan fill="#a5d6ff">"LAMP-01"</tspan> }</text>
+        <text x="26" y="242" class="dg-code">],</text>
+        <rect x="18" y="256" width="240" height="66" rx="8" fill="rgba(227,169,79,.08)" stroke="#e3a94f" stroke-dasharray="4 4"/>
+        <text x="26" y="278" class="dg-code"><tspan fill="#ff7b72">"ship_to"</tspan>: {</text>
+        <text x="44" y="300" class="dg-code"><tspan fill="#ff7b72">"city"</tspan>: <tspan fill="#a5d6ff">"Asheville"</tspan> }</text>
+        <text x="152" y="316" class="dg-small" fill="#f4c97c" style="fill:#f4c97c">embedded value</text>
+
+        <rect x="340" y="56" width="190" height="96" rx="10" class="dg-box"/>
+        <rect x="340" y="56" width="190" height="26" rx="10" fill="#222a35"/>
+        <text x="354" y="74" class="dg-label">drawer: customer</text>
+        <text x="354" y="106" class="dg-code">c-42 · Rowan Ellis</text>
+        <text x="354" y="128" class="dg-small">linked by pointer</text>
+        <text x="354" y="144" class="dg-small">declared relationship</text>
+
+        <rect x="340" y="190" width="190" height="96" rx="10" class="dg-box"/>
+        <rect x="340" y="190" width="190" height="26" rx="10" fill="#222a35"/>
+        <text x="354" y="208" class="dg-label">drawer: line_item</text>
+        <text x="354" y="240" class="dg-code">li-7f3a · LAMP-01</text>
+        <text x="354" y="262" class="dg-small">created and linked</text>
+        <text x="354" y="278" class="dg-small">cascade on upsert</text>
+
+        <path d="M232 166 C 290 166, 290 110, 336 110" fill="none" stroke="#46c2b4" stroke-width="2" marker-end="url(#hero-arrow)"/>
+        <path d="M250 216 C 296 216, 296 240, 336 240" fill="none" stroke="#46c2b4" stroke-width="2" marker-end="url(#hero-arrow)"/>
+
+        <rect x="8" y="366" width="522" height="52" rx="10" fill="#11151c" stroke="#2a3340"/>
+        <text x="26" y="388" class="dg-label">read @order:o-1001</text>
+        <text x="26" y="406" class="dg-small">→ returns the order with customer and line_items hydrated from their drawers</text>
+      </svg>
+      <figcaption id="hero-caption" class="muted" style="font-size:.85rem;margin-top:.6rem">One upsert. Objects without <code>_id</code> stay embedded; objects with <code>_id</code> become linked records.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="wrap section">
+  <div class="section-heading">
+    <p class="eyebrow">The platform</p>
+    <h2>A document store that understands references.</h2>
+    <p>Most document databases treat a reference as just another string. Wardrobe recognises pointers between records and enforces them, cascades changes along them and follows them when it reads.</p>
+  </div>
+  <div class="cap-grid">
+    <article><span class="cap-icon" aria-hidden="true">{ }</span><h3>BSON documents, native relationships</h3><p>Typed BSON-compatible values, including native binary payloads, with pointers that the engine understands and indexes.</p><a href="data-model.html#embedded-documents-and-native-relationships">How relationships work →</a></article>
+    <article><span class="cap-icon teal" aria-hidden="true">⇄</span><h3>Embedded or server</h3><p>Link the engine into your process, or run <code>wardrobe-server</code> over TCP with mutual TLS or a Unix socket.</p><a href="deployment.html">Deployment options →</a></article>
+    <article><span class="cap-icon" aria-hidden="true">↻</span><h3>Automatic hydration</h3><p>Reads resolve stored pointers into nested objects by default. Turn hydration off to get the raw pointers.</p><a href="data-model.html#automatic-hydration">Hydration →</a></article>
+    <article><span class="cap-icon teal" aria-hidden="true">⛓</span><h3>Integrity and cascades</h3><p>Declared relationships validate the pointer's form and target drawer. Nested upserts cascade into related drawers, and cascade-delete rules remove dependents.</p><a href="data-model.html#referential-integrity">Integrity rules →</a></article>
+    <article><span class="cap-icon" aria-hidden="true">≣</span><h3>Indexes and queries</h3><p>Primary keys, ordered secondary indexes, equality and range filters, ordering, and cursor or page pagination.</p><a href="capabilities.html#filtering-ordering-and-pagination">Query capabilities →</a></article>
+    <article><span class="cap-icon teal" aria-hidden="true">▦</span><h3>Multi-tenant storage</h3><p>Route commands by tenant, wardrobe and bay. Tenant data lives in its own files and cross-tenant traversal is rejected.</p><a href="data-model.html#tenants-and-storage-routing">Tenants and routing →</a></article>
+    <article><span class="cap-icon" aria-hidden="true">◫</span><h3>Lightweight integration</h3><p>No external services. One storage directory, one exclusive writer lock, shared read-only readers and a small native library.</p><a href="getting-started.html">Get started →</a></article>
+    <article><span class="cap-icon teal" aria-hidden="true">⚙</span><h3>Rust storage engine</h3><p>Versioned binary records, write-ahead logging, crash recovery, transactions, backup archives, compaction and bounded caching.</p><a href="architecture.html">Architecture →</a></article>
+    <article><span class="cap-icon" aria-hidden="true">⌘</span><h3>Language-independent clients</h3><p>The same canonical commands from Rust, C and C++, JavaScript and TypeScript, Python and the CLI.</p><a href="bindings.html">Language bindings →</a></article>
+  </div>
+</section>
+
+<section class="band section">
+  <div class="wrap code-grid">
+    <div>
+      <p class="eyebrow">One client surface</p>
+      <h2>Persist the object you already have.</h2>
+      <p>Open a client with a directory for embedded storage or a <code>wardrobe://</code> address for a server. The commands are the same either way: <code>read</code>, <code>upsert</code>, <code>delete</code>, <code>inspect</code> and <code>count</code>, plus structural and maintenance operations.</p>
+      <p>No object-relational mapper and no separate graph store. The shape of your payload says what is embedded and what is related.</p>
+      <div class="actions"><a class="button" href="getting-started.html">Walk through the basics →</a></div>
+    </div>
+    <div class="code-panel" data-tabs>
+      <div class="tabs" role="tablist" aria-label="Example language">
+        <button role="tab" id="tab-rust" aria-controls="panel-rust" aria-selected="true">Rust</button>
+        <button role="tab" id="tab-ts" aria-controls="panel-ts" aria-selected="false" tabindex="-1">TypeScript</button>
+        <button role="tab" id="tab-py" aria-controls="panel-py" aria-selected="false" tabindex="-1">Python</button>
+        <button role="tab" id="tab-cli" aria-controls="panel-cli" aria-selected="false" tabindex="-1">CLI</button>
+      </div>
+<pre role="tabpanel" id="panel-rust" aria-labelledby="tab-rust"><code><span class="syntax-k">use</span> serde_json::json;
+<span class="syntax-k">use</span> wardrobe_embedded::{<span class="syntax-t">OperationFilter</span>, <span class="syntax-t">OperationOptions</span>, <span class="syntax-t">WardrobeClient</span>};
+
+<span class="syntax-c">// A directory opens the embedded engine; "wardrobe://host:24842" opens a server.</span>
+<span class="syntax-k">let</span> client = <span class="syntax-t">WardrobeClient</span>::<span class="syntax-f">open</span>(<span class="syntax-s">"./shop"</span>)?;
+
+client.<span class="syntax-f">upsert</span>(json!({
+    <span class="syntax-s">"_id"</span>: <span class="syntax-s">"@order:o-1001"</span>,
+    <span class="syntax-s">"customer"</span>: { <span class="syntax-s">"_id"</span>: <span class="syntax-s">"@customer:c-42"</span>, <span class="syntax-s">"name"</span>: <span class="syntax-s">"Rowan Ellis"</span> },
+    <span class="syntax-s">"ship_to"</span>: { <span class="syntax-s">"city"</span>: <span class="syntax-s">"Asheville"</span> }
+}), <span class="syntax-t">OperationFilter</span>::<span class="syntax-f">none</span>(), <span class="syntax-t">OperationOptions</span>::<span class="syntax-f">default</span>())?;
+
+<span class="syntax-c">// The customer is hydrated from its own drawer.</span>
+<span class="syntax-k">let</span> order = client.<span class="syntax-f">read</span>(<span class="syntax-t">OperationFilter</span>::<span class="syntax-f">pointer</span>(<span class="syntax-s">"@order:o-1001"</span>),
+                        <span class="syntax-t">OperationOptions</span>::<span class="syntax-f">default</span>())?;</code></pre>
+<pre role="tabpanel" id="panel-ts" aria-labelledby="tab-ts" hidden><code><span class="syntax-k">import</span> { <span class="syntax-t">WardrobeClient</span> } <span class="syntax-k">from</span> <span class="syntax-s">'@wardrobe/embedded'</span>;
+
+<span class="syntax-k">const</span> client = <span class="syntax-k">await</span> <span class="syntax-t">WardrobeClient</span>.<span class="syntax-f">open</span>(<span class="syntax-s">'./shop'</span>);
+<span class="syntax-k">try</span> {
+  <span class="syntax-k">await</span> client.<span class="syntax-f">upsert</span>({
+    _id: <span class="syntax-s">'@order:o-1001'</span>,
+    customer: { _id: <span class="syntax-s">'@customer:c-42'</span>, name: <span class="syntax-s">'Rowan Ellis'</span> },
+    ship_to: { city: <span class="syntax-s">'Asheville'</span> },
+  });
+  <span class="syntax-k">const</span> order = <span class="syntax-k">await</span> client.<span class="syntax-f">read</span>(<span class="syntax-s">'@order:o-1001'</span>);
+  console.<span class="syntax-f">log</span>(order.customer.name);   <span class="syntax-c">// hydrated</span>
+} <span class="syntax-k">finally</span> {
+  <span class="syntax-k">await</span> client.<span class="syntax-f">close</span>();
+}</code></pre>
+<pre role="tabpanel" id="panel-py" aria-labelledby="tab-py" hidden><code><span class="syntax-k">from</span> wardrobe_client <span class="syntax-k">import</span> <span class="syntax-t">WardrobeClient</span>
+
+<span class="syntax-k">with</span> <span class="syntax-t">WardrobeClient</span>.<span class="syntax-f">open</span>(<span class="syntax-s">"./shop"</span>) <span class="syntax-k">as</span> client:
+    client.<span class="syntax-f">upsert</span>({
+        <span class="syntax-s">"_id"</span>: <span class="syntax-s">"@order:o-1001"</span>,
+        <span class="syntax-s">"customer"</span>: {<span class="syntax-s">"_id"</span>: <span class="syntax-s">"@customer:c-42"</span>, <span class="syntax-s">"name"</span>: <span class="syntax-s">"Rowan Ellis"</span>},
+        <span class="syntax-s">"ship_to"</span>: {<span class="syntax-s">"city"</span>: <span class="syntax-s">"Asheville"</span>},
+    })
+    order = client.<span class="syntax-f">read</span>(<span class="syntax-s">"@order:o-1001"</span>)[<span class="syntax-s">"Record"</span>]
+    <span class="syntax-f">print</span>(order[<span class="syntax-s">"customer"</span>][<span class="syntax-s">"name"</span>])  <span class="syntax-c"># hydrated</span></code></pre>
+<pre role="tabpanel" id="panel-cli" aria-labelledby="tab-cli" hidden><code><span class="syntax-c"># The same commands work against ./shop or wardrobe://host:24842</span>
+wardrobe ./shop upsert order \
+  <span class="syntax-s">'{"_id":"o-1001","customer":{"_id":"@customer:c-42","name":"Rowan Ellis"},
+    "ship_to":{"city":"Asheville"}}'</span>
+
+wardrobe ./shop --pretty read <span class="syntax-s">'@order:o-1001'</span>
+
+<span class="syntax-c"># Keep the stored pointers instead of hydrating them</span>
+wardrobe ./shop read order <span class="syntax-s">'{"_id":"o-1001"}'</span> <span class="syntax-s">'{"hydrate":false}'</span></code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="wrap section compare">
+  <div class="section-heading">
+    <p class="eyebrow">Why Wardrobe</p>
+    <h2>Between documents, tables and graphs.</h2>
+    <p>Wardrobe keeps the flexibility of a document store and adds the relationship guarantees you would otherwise rebuild in application code.</p>
+  </div>
+  <div class="compare-grid">
+    <article><h3>Document databases</h3><p>Flexible documents, but references are plain strings. Integrity, cascades and joins are left to the application.</p></article>
+    <article><h3>Relational databases</h3><p>Strong integrity, but nested objects must be flattened into tables and reassembled, usually through an ORM.</p></article>
+    <article><h3>Graph databases</h3><p>First-class edges, but a separate model and query language from the documents your application already uses.</p></article>
+    <article class="us"><h3>Wardrobe</h3><p>Store documents as they are. Nested <code>_id</code> objects become declared, cascading, hydrated relationships in the same engine.</p></article>
+  </div>
+  <p class="muted" style="margin-top:1.4rem">See <a href="about.html#why-not-a-conventional-database">why applications choose Wardrobe</a> and the <a href="data-model.html">data model</a> in depth.</p>
+</section>
+
+<section class="band section">
+  <div class="wrap">
+    <div class="section-heading">
+      <p class="eyebrow">Deployment-neutral</p>
+      <h2>Start in-process. Grow to a server.</h2>
+      <p>Applications use the same commands for local and remote storage. Choose the deployment, not a different database interaction model.</p>
+    </div>
+    <div class="deploy-grid">
+      <article><h3>Embedded</h3><p>The Rust engine runs inside your application and owns a storage directory. No network listener and no external services. Ideal for desktop software, games, developer tools and devices.</p><p><code>WardrobeClient::open("./data")</code></p><a href="deployment.html#embedded-deployments">Embedded deployments →</a></article>
+      <article><h3>Server</h3><p><code>wardrobe-server</code> hosts one engine for many clients over TCP with mutual TLS or over a Unix socket, with users and path-scoped permissions.</p><p><code>wardrobe://db.example.com:24842</code></p><a href="deployment.html#standalone-server-deployments">Server deployments →</a></article>
+    </div>
+    <div class="lang-strip" aria-label="Supported languages">
+      <a href="bindings.html#rust">Rust <small>wardrobe-embedded</small></a>
+      <a href="bindings.html#c-and-c">C and C++ <small>libwardrobe-client</small></a>
+      <a href="bindings.html#javascript-and-typescript">JavaScript / TypeScript <small>@wardrobe/client</small></a>
+      <a href="bindings.html#python">Python <small>wardrobe-client</small></a>
+      <a href="cli.html">CLI <small>wardrobe</small></a>
+    </div>
+  </div>
+</section>
+
+<section class="wrap section">
+  <div class="support" id="support-wardrobe">
+    <div><p class="eyebrow">Open development</p><h2>Support Wardrobe <span class="heart" aria-hidden="true">♥</span></h2></div>
+    <div>
+      <p>If you find Wardrobe useful, please consider making a donation to support its continued development. Your support helps fund new features, performance improvements, testing, documentation and ongoing maintenance.</p>
+      <p>Donations, code contributions, bug reports and GitHub stars are all greatly appreciated.</p>
+      <div class="actions">
+        <a class="button primary" href="https://github.com/sponsors/totalknowledge">Donate on GitHub Sponsors <span aria-hidden="true">↗</span></a>
+        <a class="button" href="contributing.html">Contribute</a>
+        <a class="button" href="https://github.com/totalknowledge/wardrobe">Star on GitHub</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+document.querySelectorAll('[data-tabs]').forEach((panel) => {
+  const tabs = [...panel.querySelectorAll('[role="tab"]')];
+  function select(tab) {
+    tabs.forEach((other) => {
+      const active = other === tab;
+      other.setAttribute('aria-selected', String(active));
+      other.tabIndex = active ? 0 : -1;
+      document.getElementById(other.getAttribute('aria-controls')).hidden = !active;
+    });
+  }
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', (event) => {
+      const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+      if (step) { const next = tabs[(index + step + tabs.length) % tabs.length]; select(next); next.focus(); }
+    });
+  });
+});
+</script>
+</main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

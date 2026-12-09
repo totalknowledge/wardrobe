@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Armoire · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Armoire · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#purpose">Purpose</a></li>
+<li><a href="#current-capabilities">Current capabilities</a></li>
+<li><a href="#supported-platforms">Supported platforms</a></li>
+<li><a href="#installation-status">Installation status</a></li>
+<li><a href="#licensing">Licensing</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Graphical administration</p>
+
+<h1 id="armoire">Armoire</h1>
+<p>Armoire is the graphical database administration application for Wardrobe. It is a desktop application built with Angular and Tauri that uses Wardrobe's Rust client and engine through Tauri commands, so it works with the same storage roots and servers as the CLI and your applications.</p>
+<div class="callout warn">
+<p><strong>Not yet distributed.</strong> Armoire has no published installers or packages. It was developed inside the Wardrobe repository under <code>utilities/armoire</code> until December 2026, when it was moved out of the Wardrobe workspace into its own project. Its new source repository has not been published yet. This page will link to it, and to downloads, when they exist.</p>
+</div>
+<h2 id="purpose">Purpose</h2>
+<p>Armoire gives operators and developers a visual way to explore and manage Wardrobe data without writing commands: browse wardrobes, bays and drawers, look at records, and make routine changes against an embedded storage directory or a running server.</p>
+<h2 id="current-capabilities">Current capabilities</h2>
+<p>As last released inside the Wardrobe repository, Armoire supports:</p>
+<ul>
+<li><strong>Source locations.</strong> Add, open and remove the storage directories and server connections you work with.</li>
+<li><strong>Connection persistence.</strong> Remember configured connections between sessions.</li>
+<li><strong>Structural discovery.</strong> Browse wardrobes, bays and drawers in a connection tree with list views for bays and drawers.</li>
+<li><strong>Drawer creation.</strong> Create drawers from the interface.</li>
+<li><strong>Record reads.</strong> View the records in a drawer.</li>
+<li><strong>Record creation.</strong> Add new records.</li>
+</ul>
+<p>Advanced administration such as relationship rules, users and permissions, backups and compaction remains available through the <a href="cli.html">CLI</a> and the client libraries.</p>
+<h2 id="supported-platforms">Supported platforms</h2>
+<p>Armoire is a Tauri application, a platform that targets Linux, macOS and Windows desktops. While it lived in the Wardrobe repository, its automated tests ran on Linux. No platform has a published build yet.</p>
+<h2 id="installation-status">Installation status</h2>
+<table>
+<thead>
+<tr>
+<th>Platform</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Linux</td>
+<td><span class="status planned">No published package</span></td>
+</tr>
+<tr>
+<td>macOS</td>
+<td><span class="status planned">No published package</span></td>
+</tr>
+<tr>
+<td>Windows</td>
+<td><span class="status planned">No published package</span></td>
+</tr>
+</tbody>
+</table>
+<p>There are no screenshots on this page because no release build has been published to take them from.</p>
+<h2 id="licensing">Licensing</h2>
+<p>Armoire is <strong>source-available, not open source</strong>. It uses the <strong>Armoire Source-Available Evaluation License (ASEL)</strong>:</p>
+<ul>
+<li>You may use, copy and modify Armoire freely for personal, hobby, educational and internal commercial evaluation purposes.</li>
+<li>Any deployment, embedding, execution or use in a production environment, a commercial product, a revenue-generating service, or internal business operations beyond evaluation requires a <strong>paid commercial license</strong> from the licensor, Bryan Patrick Coleman.</li>
+<li>The software is provided without warranty.</li>
+</ul>
+<p>The license file distributed with Armoire is authoritative. Armoire's licensing is separate from Wardrobe's: the Wardrobe engine, client, CLI and bindings are MIT, and Wardrobe Server is under the Business Source License 1.1. See <a href="contributing.html#licensing">licensing</a>.</p>
+<p>To ask about commercial licensing, open an issue or discussion on the <a href="https://github.com/totalknowledge/wardrobe/issues">Wardrobe repository</a>.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

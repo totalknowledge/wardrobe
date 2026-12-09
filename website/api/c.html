@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="C and C++ API · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>C and C++ API · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="../assets/wardrobe.svg"><link rel="stylesheet" href="../assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="../index.html"><img src="../assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="../data-model.html">Data model</a><a href="../capabilities.html">Capabilities</a><a href="../getting-started.html">Get started</a><a href="../api/index.html" aria-current="page">API</a><a href="../deployment.html">Deployment</a><a href="../downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout"><article class="prose"><p class="eyebrow">From <code>bindings/c/include/wardrobe-client.h</code></p><h1>C and C++ API</h1><p>The native client exposes one opaque handle for local storage and Wardrobe Server connections. Every declaration below comes from the public header. Ownership rules, linking and examples are in the <a href="../bindings.html#c-and-c">language guide</a>.</p><ul class="symbol-groups"><li><strong>Types and constants</strong> <a href="#WARDROBE_CLIENT_VERSION"><code>WARDROBE_CLIENT_VERSION</code></a> <a href="#WARDROBE_READ_WRITE"><code>WARDROBE_READ_WRITE</code></a> <a href="#WARDROBE_READ_ONLY"><code>WARDROBE_READ_ONLY</code></a> <a href="#WardrobeCClient"><code>WardrobeCClient</code></a> <a href="#WardrobeCStatus"><code>WardrobeCStatus</code></a></li><li><strong>Lifecycle</strong> <a href="#wardrobe_open"><code>wardrobe_open</code></a> <a href="#wardrobe_close"><code>wardrobe_close</code></a> <a href="#wardrobe_close_checked"><code>wardrobe_close_checked</code></a> <a href="#wardrobe_version"><code>wardrobe_version</code></a></li><li><strong>Commands</strong> <a href="#wardrobe_execute"><code>wardrobe_execute</code></a> <a href="#wardrobe_execute_json"><code>wardrobe_execute_json</code></a> <a href="#wardrobe_execute_bson"><code>wardrobe_execute_bson</code></a> <a href="#wardrobe_upsert"><code>wardrobe_upsert</code></a> <a href="#wardrobe_read"><code>wardrobe_read</code></a> <a href="#wardrobe_delete"><code>wardrobe_delete</code></a> <a href="#wardrobe_inspect"><code>wardrobe_inspect</code></a> <a href="#wardrobe_count"><code>wardrobe_count</code></a> <a href="#wardrobe_upsert_json"><code>wardrobe_upsert_json</code></a> <a href="#wardrobe_read_json"><code>wardrobe_read_json</code></a> <a href="#wardrobe_delete_json"><code>wardrobe_delete_json</code></a> <a href="#wardrobe_inspect_json"><code>wardrobe_inspect_json</code></a> <a href="#wardrobe_count_json"><code>wardrobe_count_json</code></a> <a href="#wardrobe_batch_json"><code>wardrobe_batch_json</code></a> <a href="#wardrobe_batch"><code>wardrobe_batch</code></a> <a href="#wardrobe_status_wardrobes"><code>wardrobe_status_wardrobes</code></a> <a href="#wardrobe_execute_command"><code>wardrobe_execute_command</code></a> <a href="#wardrobe_duplicate_path"><code>wardrobe_duplicate_path</code></a> <a href="#wardrobe_relationship_command"><code>wardrobe_relationship_command</code></a></li><li><strong>Transactions</strong> <a href="#wardrobe_begin_transaction"><code>wardrobe_begin_transaction</code></a> <a href="#wardrobe_transaction_execute_json"><code>wardrobe_transaction_execute_json</code></a> <a href="#wardrobe_transaction_execute_bson"><code>wardrobe_transaction_execute_bson</code></a> <a href="#wardrobe_commit_transaction"><code>wardrobe_commit_transaction</code></a> <a href="#wardrobe_rollback_transaction"><code>wardrobe_rollback_transaction</code></a></li><li><strong>Memory</strong> <a href="#wardrobe_free_string"><code>wardrobe_free_string</code></a> <a href="#wardrobe_free_bytes"><code>wardrobe_free_bytes</code></a></li></ul><section class="symbol" id="WARDROBE_CLIENT_VERSION"><h3><code>WARDROBE_CLIENT_VERSION</code><span class="kind">macro</span></h3><div class="codehilite"><pre><span></span><span class="cp">#define WARDROBE_CLIENT_VERSION "0.26.725"</span>
+</pre></div>
+</section><section class="symbol" id="WARDROBE_READ_WRITE"><h3><code>WARDROBE_READ_WRITE</code><span class="kind">macro</span></h3><div class="codehilite"><pre><span></span><span class="cp">#define WARDROBE_READ_WRITE 0</span>
+</pre></div>
+</section><section class="symbol" id="WARDROBE_READ_ONLY"><h3><code>WARDROBE_READ_ONLY</code><span class="kind">macro</span></h3><div class="codehilite"><pre><span></span><span class="cp">#define WARDROBE_READ_ONLY 1</span>
+</pre></div>
+</section><section class="symbol" id="WardrobeCClient"><h3><code>WardrobeCClient</code><span class="kind">type</span></h3><div class="codehilite"><pre><span></span><span class="k">typedef</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">WardrobeCClient</span><span class="w"> </span><span class="n">WardrobeCClient</span><span class="p">;</span>
+</pre></div>
+</section><section class="symbol" id="WardrobeCStatus"><h3><code>WardrobeCStatus</code><span class="kind">type</span></h3><div class="codehilite"><pre><span></span><span class="k">typedef</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">WardrobeCStatus</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">ok</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">wardrobe_count</span><span class="p">;</span>
+<span class="p">}</span><span class="w"> </span><span class="n">WardrobeCStatus</span><span class="p">;</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_open"><h3><code>wardrobe_open</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_open</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">target</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">access_mode</span><span class="p">,</span>
+<span class="w">                               </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">profile</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+<p>All input strings must be readable, NUL-terminated UTF-8 for the call.
+Use a local path or URI as target. Pass NULL for profile for local access;
+a profile path supplies credentials for certificate-authenticated TCP.
+Local ReadOnly requires existing storage that is ready to read. Both local
+modes acquire an exclusive storage lock. Remote access accepts ReadWrite.</p><p>On success, open returns a caller-owned handle, valid until close. On failure
+it returns NULL. Pass NULL for out_error to skip error details, or a writable
+pointer slot. Open sets that slot to NULL on success or an owned JSON error
+string on failure when available. Release an earlier error before reusing
+the slot. The client retains no pointers to the input strings or error slot.</p></section><section class="symbol" id="wardrobe_execute"><h3><code>wardrobe_execute</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_execute</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">command_json</span><span class="p">);</span>
+</pre></div>
+<p>Execute one canonical JSON Command against a live handle. The result is a
+JSON CommandResult or an object with an &quot;error&quot; field. NULL means no string
+could be returned. A NULL handle or command is reported as an error.</p><p>A non-null handle must come from a successful open and still be live.
+Callers must serialize calls on each handle, including close, using their
+own synchronization if they share the handle across threads. Each result
+has independent ownership and can outlive the handle.</p></section><section class="symbol" id="wardrobe_execute_json"><h3><code>wardrobe_execute_json</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_execute_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">command_json</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_execute_bson"><h3><code>wardrobe_execute_bson</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_execute_bson</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                          </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">command_bson</span><span class="p">,</span>
+<span class="w">                          </span><span class="kt">size_t</span><span class="w"> </span><span class="n">command_length</span><span class="p">,</span>
+<span class="w">                          </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                          </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                          </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_upsert"><h3><code>wardrobe_upsert</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_upsert</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                    </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">payload</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">payload_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">filter</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">filter_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">options</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">options_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_read"><h3><code>wardrobe_read</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_read</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                  </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">filter</span><span class="p">,</span>
+<span class="w">                  </span><span class="kt">size_t</span><span class="w"> </span><span class="n">filter_length</span><span class="p">,</span>
+<span class="w">                  </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">options</span><span class="p">,</span>
+<span class="w">                  </span><span class="kt">size_t</span><span class="w"> </span><span class="n">options_length</span><span class="p">,</span>
+<span class="w">                  </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                  </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                  </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_delete"><h3><code>wardrobe_delete</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_delete</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                    </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">filter</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">filter_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">options</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">options_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_inspect"><h3><code>wardrobe_inspect</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_inspect</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                     </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">filter</span><span class="p">,</span>
+<span class="w">                     </span><span class="kt">size_t</span><span class="w"> </span><span class="n">filter_length</span><span class="p">,</span>
+<span class="w">                     </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">options</span><span class="p">,</span>
+<span class="w">                     </span><span class="kt">size_t</span><span class="w"> </span><span class="n">options_length</span><span class="p">,</span>
+<span class="w">                     </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                     </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                     </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_count"><h3><code>wardrobe_count</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_count</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                   </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">filter</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">size_t</span><span class="w"> </span><span class="n">filter_length</span><span class="p">,</span>
+<span class="w">                   </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">options</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">size_t</span><span class="w"> </span><span class="n">options_length</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_upsert_json"><h3><code>wardrobe_upsert_json</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_upsert_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                           </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">payload_json</span><span class="p">,</span>
+<span class="w">                           </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">filter_json</span><span class="p">,</span>
+<span class="w">                           </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">options_json</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_read_json"><h3><code>wardrobe_read_json</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_read_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                         </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">filter_json</span><span class="p">,</span>
+<span class="w">                         </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">options_json</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_delete_json"><h3><code>wardrobe_delete_json</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_delete_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                           </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">filter_json</span><span class="p">,</span>
+<span class="w">                           </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">options_json</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_inspect_json"><h3><code>wardrobe_inspect_json</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_inspect_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                            </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">filter_json</span><span class="p">,</span>
+<span class="w">                            </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">options_json</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_count_json"><h3><code>wardrobe_count_json</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_count_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                          </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">filter_json</span><span class="p">,</span>
+<span class="w">                          </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">options_json</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_batch_json"><h3><code>wardrobe_batch_json</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_batch_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">commands_json</span><span class="p">);</span>
+</pre></div>
+<p>Execute an array of canonical commands atomically as one transaction.
+`commands_json` is a JSON array of canonical Command objects (or a JSON
+Batch command). `wardrobe_batch` accepts BSON or JSON bytes encoding either
+`{&quot;commands&quot;:[...]}` or a JSON array of commands and writes BSON bytes for
+`CommandResult::Batch` into `out_result`/`out_result_length`.</p></section><section class="symbol" id="wardrobe_batch"><h3><code>wardrobe_batch</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_batch</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                   </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">commands</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">size_t</span><span class="w"> </span><span class="n">commands_length</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_begin_transaction"><h3><code>wardrobe_begin_transaction</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_begin_transaction</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+<p>Interactive transactions built on the shared transaction engine.
+`wardrobe_begin_transaction` returns an owned transaction ID string on
+success or NULL on failure (writing an owned JSON error into `out_error`
+when non-null). Execute commands inside the transaction with
+`wardrobe_transaction_execute_json` or `wardrobe_transaction_execute_bson`,
+then finalize with `wardrobe_commit_transaction` or
+`wardrobe_rollback_transaction` (returning 1 on success, 0 on failure).</p></section><section class="symbol" id="wardrobe_transaction_execute_json"><h3><code>wardrobe_transaction_execute_json</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_transaction_execute_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                                        </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">transaction_id</span><span class="p">,</span>
+<span class="w">                                        </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">command_json</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_transaction_execute_bson"><h3><code>wardrobe_transaction_execute_bson</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_transaction_execute_bson</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                                      </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">transaction_id</span><span class="p">,</span>
+<span class="w">                                      </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">command_bson</span><span class="p">,</span>
+<span class="w">                                      </span><span class="kt">size_t</span><span class="w"> </span><span class="n">command_length</span><span class="p">,</span>
+<span class="w">                                      </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                                      </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                                      </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_commit_transaction"><h3><code>wardrobe_commit_transaction</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_commit_transaction</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                                </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">transaction_id</span><span class="p">,</span>
+<span class="w">                                </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_rollback_transaction"><h3><code>wardrobe_rollback_transaction</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_rollback_transaction</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                                  </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">transaction_id</span><span class="p">,</span>
+<span class="w">                                  </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_close"><h3><code>wardrobe_close</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">void</span><span class="w"> </span><span class="nf">wardrobe_close</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">);</span>
+</pre></div>
+<p>Close consumes a live handle and releases its resources, including the
+local storage lock. Discard all copies of the pointer after close. Existing
+durability guarantees apply to ReadWrite. ReadOnly preserves persistent
+database contents. NULL is accepted as a no-op.</p></section><section class="symbol" id="wardrobe_close_checked"><h3><code>wardrobe_close_checked</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_close_checked</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_free_string"><h3><code>wardrobe_free_string</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">void</span><span class="w"> </span><span class="nf">wardrobe_free_string</span><span class="p">(</span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">value</span><span class="p">);</span>
+</pre></div>
+<p>Treat owned strings as read-only and release each exactly once with this
+function, using the same library instance that returned it. Pass an
+outstanding pointer returned by Wardrobe or NULL. Arbitrary, interior,
+foreign, or previously freed pointers are invalid. NULL is a no-op.</p></section><section class="symbol" id="wardrobe_free_bytes"><h3><code>wardrobe_free_bytes</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">void</span><span class="w"> </span><span class="nf">wardrobe_free_bytes</span><span class="p">(</span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">buffer</span><span class="p">,</span><span class="w"> </span><span class="kt">size_t</span><span class="w"> </span><span class="n">length</span><span class="p">);</span>
+</pre></div>
+<p>Treat owned binary buffers as read-only and release each exactly once with
+this function using the exact pointer and byte length returned by
+wardrobe_execute_bson or the BSON RUDIC functions from the same library
+instance. Passing NULL or a zero length is a no-op. Arbitrary, interior,
+foreign, wrong-length, or previously freed buffers are invalid.</p></section><section class="symbol" id="wardrobe_version"><h3><code>wardrobe_version</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_version</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span>
+</pre></div>
+<p>Borrowed NUL-terminated version string for the lifetime of the library.
+Format: &quot;wardrobe-cabi-&quot; followed by WARDROBE_CLIENT_VERSION. Keep it
+read-only and leave it allocated.</p></section><section class="symbol" id="wardrobe_status_wardrobes"><h3><code>wardrobe_status_wardrobes</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="n">WardrobeCStatus</span><span class="w"> </span><span class="nf">wardrobe_status_wardrobes</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">target</span><span class="p">);</span>
+</pre></div>
+<p>Existing stateless helpers. Status and command execution open a default
+ReadWrite client for each call. Status reports success as ok == 1 or failure
+as {0, 0}. Execute returns an owned command result or JSON error, or NULL
+for missing/invalid input strings or when no string is available.</p></section><section class="symbol" id="wardrobe_execute_command"><h3><code>wardrobe_execute_command</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_execute_command</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">target</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">command_json</span><span class="p">);</span>
+</pre></div>
+</section><section class="symbol" id="wardrobe_duplicate_path"><h3><code>wardrobe_duplicate_path</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_duplicate_path</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">value</span><span class="p">);</span>
+</pre></div>
+<p>Return an owned copy of a path or an owned serialized relationship command.
+Both helpers return NULL on failure, including missing or invalid strings.</p></section><section class="symbol" id="wardrobe_relationship_command"><h3><code>wardrobe_relationship_command</code><span class="kind">function</span></h3><div class="codehilite"><pre><span></span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_relationship_command</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">drawer_name</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">field_name</span><span class="p">,</span>
+<span class="w">                                    </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">target_drawer</span><span class="p">);</span>
+</pre></div>
+</section><h2 id="header">Complete header</h2><div class="codehilite"><pre><span></span><span class="cp">#ifndef WARDROBE_CLIENT_H</span>
+<span class="cp">#define WARDROBE_CLIENT_H</span>
+
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stddef.h&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;stdint.h&gt;</span>
+
+<span class="cp">#ifdef __cplusplus</span>
+<span class="k">extern</span><span class="w"> </span><span class="s">"C"</span><span class="w"> </span><span class="p">{</span>
+<span class="cp">#endif</span>
+
+<span class="cp">#define WARDROBE_CLIENT_VERSION "0.26.725"</span>
+<span class="cp">#define WARDROBE_READ_WRITE 0</span>
+<span class="cp">#define WARDROBE_READ_ONLY 1</span>
+
+<span class="k">typedef</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">WardrobeCClient</span><span class="w"> </span><span class="n">WardrobeCClient</span><span class="p">;</span>
+
+<span class="k">typedef</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">WardrobeCStatus</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int</span><span class="w"> </span><span class="n">ok</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">wardrobe_count</span><span class="p">;</span>
+<span class="p">}</span><span class="w"> </span><span class="n">WardrobeCStatus</span><span class="p">;</span>
+
+<span class="cm">/* All input strings must be readable, NUL-terminated UTF-8 for the call.</span>
+<span class="cm"> * Use a local path or URI as target. Pass NULL for profile for local access;</span>
+<span class="cm"> * a profile path supplies credentials for certificate-authenticated TCP.</span>
+<span class="cm"> * Local ReadOnly requires existing storage that is ready to read. Both local</span>
+<span class="cm"> * modes acquire an exclusive storage lock. Remote access accepts ReadWrite.</span>
+<span class="cm"> *</span>
+<span class="cm"> * On success, open returns a caller-owned handle, valid until close. On failure</span>
+<span class="cm"> * it returns NULL. Pass NULL for out_error to skip error details, or a writable</span>
+<span class="cm"> * pointer slot. Open sets that slot to NULL on success or an owned JSON error</span>
+<span class="cm"> * string on failure when available. Release an earlier error before reusing</span>
+<span class="cm"> * the slot. The client retains no pointers to the input strings or error slot.</span>
+<span class="cm"> */</span>
+<span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_open</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">target</span><span class="p">,</span><span class="w"> </span><span class="kt">int</span><span class="w"> </span><span class="n">access_mode</span><span class="p">,</span>
+<span class="w">                               </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">profile</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="cm">/* Execute one canonical JSON Command against a live handle. The result is a</span>
+<span class="cm"> * JSON CommandResult or an object with an "error" field. NULL means no string</span>
+<span class="cm"> * could be returned. A NULL handle or command is reported as an error.</span>
+<span class="cm"> *</span>
+<span class="cm"> * A non-null handle must come from a successful open and still be live.</span>
+<span class="cm"> * Callers must serialize calls on each handle, including close, using their</span>
+<span class="cm"> * own synchronization if they share the handle across threads. Each result</span>
+<span class="cm"> * has independent ownership and can outlive the handle.</span>
+<span class="cm"> */</span>
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_execute</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">command_json</span><span class="p">);</span>
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_execute_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">command_json</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_execute_bson</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                          </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">command_bson</span><span class="p">,</span>
+<span class="w">                          </span><span class="kt">size_t</span><span class="w"> </span><span class="n">command_length</span><span class="p">,</span>
+<span class="w">                          </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                          </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                          </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_upsert</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                    </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">payload</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">payload_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">filter</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">filter_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">options</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">options_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_read</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                  </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">filter</span><span class="p">,</span>
+<span class="w">                  </span><span class="kt">size_t</span><span class="w"> </span><span class="n">filter_length</span><span class="p">,</span>
+<span class="w">                  </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">options</span><span class="p">,</span>
+<span class="w">                  </span><span class="kt">size_t</span><span class="w"> </span><span class="n">options_length</span><span class="p">,</span>
+<span class="w">                  </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                  </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                  </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_delete</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                    </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">filter</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">filter_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">options</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="n">options_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                    </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_inspect</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                     </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">filter</span><span class="p">,</span>
+<span class="w">                     </span><span class="kt">size_t</span><span class="w"> </span><span class="n">filter_length</span><span class="p">,</span>
+<span class="w">                     </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">options</span><span class="p">,</span>
+<span class="w">                     </span><span class="kt">size_t</span><span class="w"> </span><span class="n">options_length</span><span class="p">,</span>
+<span class="w">                     </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                     </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                     </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_count</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                   </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">filter</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">size_t</span><span class="w"> </span><span class="n">filter_length</span><span class="p">,</span>
+<span class="w">                   </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">options</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">size_t</span><span class="w"> </span><span class="n">options_length</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_upsert_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                           </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">payload_json</span><span class="p">,</span>
+<span class="w">                           </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">filter_json</span><span class="p">,</span>
+<span class="w">                           </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">options_json</span><span class="p">);</span>
+
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_read_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                         </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">filter_json</span><span class="p">,</span>
+<span class="w">                         </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">options_json</span><span class="p">);</span>
+
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_delete_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                           </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">filter_json</span><span class="p">,</span>
+<span class="w">                           </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">options_json</span><span class="p">);</span>
+
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_inspect_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                            </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">filter_json</span><span class="p">,</span>
+<span class="w">                            </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">options_json</span><span class="p">);</span>
+
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_count_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                          </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">filter_json</span><span class="p">,</span>
+<span class="w">                          </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">options_json</span><span class="p">);</span>
+
+<span class="cm">/* Execute an array of canonical commands atomically as one transaction.</span>
+<span class="cm"> * `commands_json` is a JSON array of canonical Command objects (or a JSON</span>
+<span class="cm"> * Batch command). `wardrobe_batch` accepts BSON or JSON bytes encoding either</span>
+<span class="cm"> * `{"commands":[...]}` or a JSON array of commands and writes BSON bytes for</span>
+<span class="cm"> * `CommandResult::Batch` into `out_result`/`out_result_length`.</span>
+<span class="cm"> */</span>
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_batch_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">commands_json</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_batch</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                   </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">commands</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">size_t</span><span class="w"> </span><span class="n">commands_length</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                   </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="cm">/* Interactive transactions built on the shared transaction engine.</span>
+<span class="cm"> * `wardrobe_begin_transaction` returns an owned transaction ID string on</span>
+<span class="cm"> * success or NULL on failure (writing an owned JSON error into `out_error`</span>
+<span class="cm"> * when non-null). Execute commands inside the transaction with</span>
+<span class="cm"> * `wardrobe_transaction_execute_json` or `wardrobe_transaction_execute_bson`,</span>
+<span class="cm"> * then finalize with `wardrobe_commit_transaction` or</span>
+<span class="cm"> * `wardrobe_rollback_transaction` (returning 1 on success, 0 on failure).</span>
+<span class="cm"> */</span>
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_begin_transaction</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_transaction_execute_json</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                                        </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">transaction_id</span><span class="p">,</span>
+<span class="w">                                        </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">command_json</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_transaction_execute_bson</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                                      </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">transaction_id</span><span class="p">,</span>
+<span class="w">                                      </span><span class="k">const</span><span class="w"> </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">command_bson</span><span class="p">,</span>
+<span class="w">                                      </span><span class="kt">size_t</span><span class="w"> </span><span class="n">command_length</span><span class="p">,</span>
+<span class="w">                                      </span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">**</span><span class="n">out_result</span><span class="p">,</span>
+<span class="w">                                      </span><span class="kt">size_t</span><span class="w"> </span><span class="o">*</span><span class="n">out_result_length</span><span class="p">,</span>
+<span class="w">                                      </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_commit_transaction</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                                </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">transaction_id</span><span class="p">,</span>
+<span class="w">                                </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_rollback_transaction</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span>
+<span class="w">                                  </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">transaction_id</span><span class="p">,</span>
+<span class="w">                                  </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="cm">/* Close consumes a live handle and releases its resources, including the</span>
+<span class="cm"> * local storage lock. Discard all copies of the pointer after close. Existing</span>
+<span class="cm"> * durability guarantees apply to ReadWrite. ReadOnly preserves persistent</span>
+<span class="cm"> * database contents. NULL is accepted as a no-op.</span>
+<span class="cm"> */</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">wardrobe_close</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">);</span>
+<span class="kt">int</span><span class="w"> </span><span class="nf">wardrobe_close_checked</span><span class="p">(</span><span class="n">WardrobeCClient</span><span class="w"> </span><span class="o">*</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">**</span><span class="n">out_error</span><span class="p">);</span>
+
+<span class="cm">/* Treat owned strings as read-only and release each exactly once with this</span>
+<span class="cm"> * function, using the same library instance that returned it. Pass an</span>
+<span class="cm"> * outstanding pointer returned by Wardrobe or NULL. Arbitrary, interior,</span>
+<span class="cm"> * foreign, or previously freed pointers are invalid. NULL is a no-op.</span>
+<span class="cm"> */</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">wardrobe_free_string</span><span class="p">(</span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">value</span><span class="p">);</span>
+
+<span class="cm">/* Treat owned binary buffers as read-only and release each exactly once with</span>
+<span class="cm"> * this function using the exact pointer and byte length returned by</span>
+<span class="cm"> * wardrobe_execute_bson or the BSON RUDIC functions from the same library</span>
+<span class="cm"> * instance. Passing NULL or a zero length is a no-op. Arbitrary, interior,</span>
+<span class="cm"> * foreign, wrong-length, or previously freed buffers are invalid.</span>
+<span class="cm"> */</span>
+<span class="kt">void</span><span class="w"> </span><span class="nf">wardrobe_free_bytes</span><span class="p">(</span><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">buffer</span><span class="p">,</span><span class="w"> </span><span class="kt">size_t</span><span class="w"> </span><span class="n">length</span><span class="p">);</span>
+
+<span class="cm">/* Borrowed NUL-terminated version string for the lifetime of the library.</span>
+<span class="cm"> * Format: "wardrobe-cabi-" followed by WARDROBE_CLIENT_VERSION. Keep it</span>
+<span class="cm"> * read-only and leave it allocated.</span>
+<span class="cm"> */</span>
+<span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_version</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span>
+
+<span class="cm">/* Existing stateless helpers. Status and command execution open a default</span>
+<span class="cm"> * ReadWrite client for each call. Status reports success as ok == 1 or failure</span>
+<span class="cm"> * as {0, 0}. Execute returns an owned command result or JSON error, or NULL</span>
+<span class="cm"> * for missing/invalid input strings or when no string is available.</span>
+<span class="cm"> */</span>
+<span class="n">WardrobeCStatus</span><span class="w"> </span><span class="nf">wardrobe_status_wardrobes</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">target</span><span class="p">);</span>
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_execute_command</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">target</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">command_json</span><span class="p">);</span>
+
+<span class="cm">/* Return an owned copy of a path or an owned serialized relationship command.</span>
+<span class="cm"> * Both helpers return NULL on failure, including missing or invalid strings.</span>
+<span class="cm"> */</span>
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_duplicate_path</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">value</span><span class="p">);</span>
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="nf">wardrobe_relationship_command</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">drawer_name</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">field_name</span><span class="p">,</span>
+<span class="w">                                    </span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">target_drawer</span><span class="p">);</span>
+
+<span class="cp">#ifdef __cplusplus</span>
+<span class="p">}</span>
+<span class="cp">#endif</span>
+
+<span class="cp">#endif</span>
+</pre></div>
+</article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="../index.html"><img src="../assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="../contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="../about.html">About</a><a href="../data-model.html">Data model</a><a href="../capabilities.html">Capabilities</a><a href="../architecture.html">Architecture</a><a href="../benchmarks.html">Benchmarks</a><a href="../roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="../getting-started.html">Get started</a><a href="../deployment.html">Deployment</a><a href="../api/index.html">API</a><a href="../cli.html">CLI</a><a href="../bindings.html">Languages</a></div><div><h2>Project</h2><a href="../armoire.html">Armoire</a><a href="../projects.html">Projects</a><a href="../downloads.html">Downloads</a><a href="../contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

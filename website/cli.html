@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="CLI reference · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>CLI reference · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout"><article class="prose"><p class="eyebrow">Command line</p>
+
+<h1 id="cli-reference">CLI reference</h1>
+<p>Wardrobe ships two command-line programs: <strong><code>wardrobe</code></strong>, the administration and data tool (crate <code>wardrobe-cli</code>), and <strong><code>wardrobe-server</code></strong>, the daemon. The command inventories and help text on this page are taken from the CLI and server source code on <code>master</code>.</p>
+<h2 id="wardrobe">wardrobe</h2>
+<div class="codehilite"><pre><span></span><code>wardrobe &lt;connection&gt; [options] [command [arguments]]
+</code></pre></div>
+
+<p>The first argument is always the <strong>connection context</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Connection</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>./data</code>, <code>/srv/wardrobe/data</code></td>
+<td>Embedded storage at that path</td>
+</tr>
+<tr>
+<td><code>file://./data</code>, <code>wardrobe://local/./data</code>, <code>wardrobe+file:///srv/data</code></td>
+<td>Embedded storage, as a URI</td>
+</tr>
+<tr>
+<td><code>wardrobe://host:24842</code></td>
+<td>A server over TCP; add <code>--profile</code> for certificate authentication</td>
+</tr>
+<tr>
+<td><code>wardrobe+unix:///tmp/wardrobe.sock</code></td>
+<td>A server over a Unix socket</td>
+</tr>
+<tr>
+<td><code>./security</code></td>
+<td>A local managed security directory, for <code>identity</code> and <code>certificate</code> commands</td>
+</tr>
+</tbody>
+</table>
+<p>With no command, <code>wardrobe</code> starts an <strong>interactive shell</strong> against the connection. When standard input is piped, it executes the piped command. Command output is JSON on stdout; add <code>--pretty</code> to indent it. Application logs, when enabled, go to stderr so scripts can parse stdout.</p>
+<h3 id="global-options">Global options</h3>
+<p>Options read by the argument parser:</p>
+<p><code>--help</code> <code>--log-destination</code> <code>--log-file</code> <code>--log-format</code> <code>--log-level</code> <code>--pretty</code> <code>--profile</code> <code>--version</code></p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-h</code>, <code>--help</code></td>
+<td>Show the help text and exit</td>
+</tr>
+<tr>
+<td><code>-v</code>, <code>--version</code></td>
+<td>Show the version and exit</td>
+</tr>
+<tr>
+<td><code>--pretty</code></td>
+<td>Pretty-print JSON command output</td>
+</tr>
+<tr>
+<td><code>--profile &lt;profile.toml&gt;</code></td>
+<td>Use an X.509 client certificate profile for a TCP connection</td>
+</tr>
+<tr>
+<td><code>--log-level &lt;level&gt;</code></td>
+<td><code>trace</code>, <code>debug</code>, <code>info</code>, <code>warn</code>, <code>error</code> or <code>off</code> (default)</td>
+</tr>
+<tr>
+<td><code>--log-format &lt;format&gt;</code></td>
+<td><code>pretty</code> or <code>json</code></td>
+</tr>
+<tr>
+<td><code>--log-destination &lt;dest&gt;</code></td>
+<td><code>stderr</code> (default), <code>stdout</code> or <code>file</code></td>
+</tr>
+<tr>
+<td><code>--log-file &lt;path&gt;</code></td>
+<td>Log file when the destination is <code>file</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="commands">Commands</h3>
+<p>Command names dispatched by the implementation:</p>
+<ul class="inventory"><li><code>status</code></li><li><code>inspect</code></li><li><code>read</code></li><li><code>count</code></li><li><code>upsert</code></li><li><code>batch</code></li><li><code>create</code></li><li><code>alter</code></li><li><code>drop</code></li><li><code>delete</code></li><li><code>compact</code></li><li><code>backup</code></li><li><code>restore</code></li></ul>
+<p>There are no compatibility aliases: removed names such as <code>FindAll</code>, <code>BulkUpsert</code> or <code>Vacuum</code> are rejected.</p>
+<h4 id="documents">Documents</h4>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>read &lt;path&gt; [filter] [options]</code></td>
+<td>Read records. A pointer such as <code>@book:b1</code> may replace the path</td>
+</tr>
+<tr>
+<td><code>upsert &lt;path&gt; &lt;payload&gt; [filter] [options]</code></td>
+<td>Insert or replace records. A JSON array is a bulk upsert. Prints the stored pointers</td>
+</tr>
+<tr>
+<td><code>delete &lt;pointer&gt;</code> · <code>delete &lt;path&gt; &lt;filter_or_id&gt; [options]</code></td>
+<td>Delete records (never structures)</td>
+</tr>
+<tr>
+<td><code>count &lt;path&gt; [filter] [options]</code></td>
+<td>Count matching records</td>
+</tr>
+<tr>
+<td><code>inspect &lt;path&gt; [filter] [options]</code></td>
+<td>Storage metrics and diagnostics; does not return documents</td>
+</tr>
+<tr>
+<td><code>batch &lt;json_array&gt;</code></td>
+<td><span class="status master">On master</span> Run canonical commands atomically, for example <code>[{"upsert":{"payload":{...},"filter":{"Drawer":"item"},"options":{}}}]</code></td>
+</tr>
+</tbody>
+</table>
+<p>Filters and options are JSON objects. Options use snake_case keys: <code>order_by</code>, <code>order_direction</code>, <code>limit</code>, <code>offset</code>, <code>page</code>, <code>page_size</code>, <code>cursor</code>, <code>hydrate</code>, <code>exclude_hydration</code>, <code>projection</code>, <code>return_shape</code>, <code>multi</code>, <code>create_if_missing</code>, <code>include_diagnostics</code>. Filters support <code>$eq</code>, <code>$ne</code>, <code>$gt</code>, <code>$gte</code>, <code>$lt</code>, <code>$lte</code>, <code>$in</code> and <code>%</code> string wildcards.</p>
+<h4 id="structure-and-rules">Structure and rules</h4>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>create wardrobe &lt;name&gt;</code> · <code>create bay &lt;w&gt;/&lt;b&gt;</code> · <code>create drawer &lt;w&gt;/&lt;b&gt;/&lt;d&gt;</code></td>
+<td>Create storage scopes</td>
+</tr>
+<tr>
+<td><code>drop wardrobe|bay|drawer &lt;path&gt;</code></td>
+<td>Remove storage scopes</td>
+</tr>
+<tr>
+<td><code>alter index &lt;drawer_path&gt; &lt;field&gt;</code></td>
+<td>Build a secondary index</td>
+</tr>
+<tr>
+<td><code>alter key &lt;drawer_path&gt; &lt;field&gt; secondary</code></td>
+<td>Add a unique secondary key</td>
+</tr>
+<tr>
+<td><code>alter constraint &lt;drawer_path&gt; &lt;field&gt; unique|non-null</code></td>
+<td>Add a validation constraint</td>
+</tr>
+<tr>
+<td><code>alter relationship &lt;drawer_path&gt; &lt;field&gt; &lt;target_drawer_path&gt; [M:1|1:1|M:M]</code></td>
+<td>Declare a relationship</td>
+</tr>
+<tr>
+<td><code>alter relationship &lt;drawer_path&gt; &lt;field&gt; &lt;target_drawer_path&gt; 1:M &lt;mapped_by&gt;</code></td>
+<td>Declare a virtual one-to-many relationship</td>
+</tr>
+<tr>
+<td><code>alter relationship &lt;drawer_path&gt; &lt;field&gt; inline</code></td>
+<td>Keep a field embedded even when it carries <code>_id</code></td>
+</tr>
+<tr>
+<td><code>alter cascade-delete &lt;drawer_path&gt; &lt;field&gt;</code></td>
+<td>Delete referenced records with their parent</td>
+</tr>
+<tr>
+<td><code>alter trigger &lt;drawer_path&gt; &lt;event&gt; &lt;command&gt;</code></td>
+<td>Record trigger metadata (not executed by the engine today)</td>
+</tr>
+<tr>
+<td><code>drop index|key|constraint|relationship|trigger|cascade-delete &lt;drawer_path&gt; &lt;field&gt;</code></td>
+<td>Remove a rule</td>
+</tr>
+</tbody>
+</table>
+<h4 id="maintenance">Maintenance</h4>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>compact &lt;wardrobe | wardrobe/bay | wardrobe/bay/drawer&gt;</code></td>
+<td>Reclaim space and rewrite to current formats</td>
+</tr>
+<tr>
+<td><code>backup &lt;source_path&gt; &lt;archive&gt;</code></td>
+<td>Write a structural archive</td>
+</tr>
+<tr>
+<td><code>restore &lt;destination_path&gt; &lt;archive&gt;</code></td>
+<td>Restore an archive into a scope</td>
+</tr>
+</tbody>
+</table>
+<h4 id="status">Status</h4>
+<p><code>status &lt;type&gt; [path]</code>, where type is <code>tenants</code>, <code>wardrobes</code>, <code>bays</code>, <code>drawers</code>, <code>wal</code>, <code>storage</code>, <code>path</code>, <code>drawer-names</code>, <code>cached-drawer-count</code>, <code>server</code> or <code>config</code>. <code>status wardrobes</code> and <code>status drawers</code> return raw JSON arrays of storage inventories; <code>status bays</code> returns an array of names.</p>
+<h4 id="server-administration">Server administration</h4>
+<p>These require a server-backed connection.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>create user &lt;json&gt;</code></td>
+<td>Register a user, for example <code>{"username":"alice","role":"operator","certificate_identities":["wardrobe:user:alice"]}</code></td>
+</tr>
+<tr>
+<td><code>drop user &lt;username&gt;</code></td>
+<td>Remove a user</td>
+</tr>
+<tr>
+<td><code>grant permission &lt;username&gt; &lt;path:rights&gt;</code></td>
+<td>Grant <code>r</code>, <code>u</code>, <code>d</code>, <code>i</code> rights on a wardrobe, bay or drawer</td>
+</tr>
+<tr>
+<td><code>revoke permission &lt;username&gt; &lt;path:rights&gt;</code></td>
+<td>Revoke rights</td>
+</tr>
+</tbody>
+</table>
+<h4 id="certificates">Certificates</h4>
+<p>With a local managed security directory as the connection:</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>identity create|enroll &lt;name&gt;</code></td>
+<td>Issue a client certificate and profile</td>
+</tr>
+<tr>
+<td><code>identity renew &lt;name&gt;</code></td>
+<td>Renew a device certificate, keeping the URI identity</td>
+</tr>
+<tr>
+<td><code>identity list</code> · <code>identity inspect &lt;name&gt;</code> · <code>identity remove &lt;name&gt;</code></td>
+<td>Inspect or remove identities</td>
+</tr>
+<tr>
+<td><code>certificate issue|renew|revoke &lt;identity_or_serial&gt;</code> · <code>certificate list</code></td>
+<td>Manage certificates by serial</td>
+</tr>
+</tbody>
+</table>
+<p>Options read for identity commands:</p>
+<p><code>--device</code> <code>--output</code> <code>--server-name</code> <code>--service</code></p>
+<p><code>--service</code> issues a <code>wardrobe:service:&lt;name&gt;</code> identity instead of <code>wardrobe:user:&lt;name&gt;</code>.</p>
+<h3 id="examples">Examples</h3>
+<div class="codehilite"><pre><span></span><code>wardrobe<span class="w"> </span>./data<span class="w"> </span>create<span class="w"> </span>wardrobe<span class="w"> </span>inventory
+wardrobe<span class="w"> </span>./data<span class="w"> </span>create<span class="w"> </span>bay<span class="w"> </span>inventory/public
+wardrobe<span class="w"> </span>./data<span class="w"> </span>create<span class="w"> </span>drawer<span class="w"> </span>inventory/public/book
+wardrobe<span class="w"> </span>./data<span class="w"> </span>upsert<span class="w"> </span>inventory/public/book<span class="w"> </span><span class="s1">'{"_id":"book-01","title":"The Lantern Index"}'</span>
+wardrobe<span class="w"> </span>./data<span class="w"> </span><span class="nb">read</span><span class="w"> </span>inventory/public/book<span class="w"> </span><span class="s1">'{"title":"The Lantern Index"}'</span>
+wardrobe<span class="w"> </span>./data<span class="w"> </span>--pretty<span class="w"> </span><span class="nb">read</span><span class="w"> </span><span class="s1">'@inventory/public/book:book-01'</span>
+wardrobe<span class="w"> </span>./data<span class="w"> </span>count<span class="w"> </span>inventory/public/book
+wardrobe<span class="w"> </span>./data<span class="w"> </span>compact<span class="w"> </span>inventory/public
+wardrobe<span class="w"> </span>./data<span class="w"> </span>status<span class="w"> </span>drawers<span class="w"> </span>inventory/public
+wardrobe<span class="w"> </span>./data<span class="w"> </span>backup<span class="w"> </span>inventory/public<span class="w"> </span>./backups/public.wrb
+
+wardrobe<span class="w"> </span>wardrobe://localhost:24842<span class="w"> </span>--profile<span class="w"> </span>./admin/profile.toml<span class="w"> </span>status<span class="w"> </span>wardrobes
+wardrobe<span class="w"> </span>./security<span class="w"> </span>identity<span class="w"> </span>create<span class="w"> </span>alice<span class="w"> </span>--device<span class="w"> </span>laptop<span class="w"> </span>--server-name<span class="w"> </span>localhost<span class="w"> </span>--output<span class="w"> </span>./profiles/alice-laptop
+<span class="nb">echo</span><span class="w"> </span><span class="s1">'count inventory/public/book'</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>wardrobe<span class="w"> </span>./data
+</code></pre></div>
+
+<h3 id="built-in-help">Built-in help</h3>
+<p>The text printed by <code>wardrobe --help</code>:</p>
+<div class="codehilite"><pre><code>wardrobe:
+    -h, --help                  Show this message and exit
+    -v, --version               Show the version and exit
+    --log-level &lt;level&gt;         Application log level: trace, debug, info, warn, error, off
+    --log-format &lt;format&gt;       Application log format: pretty or json
+    --log-destination &lt;dest&gt;    Application log destination: stderr, stdout, or file
+    --log-file &lt;path&gt;           File path when --log-destination file is used
+    --profile &lt;path&gt;            Use an X.509 client profile for a TCP connection
+
+    The first argument to the CLI is always the target connection context.
+    It can be a filesystem path (e.g., ./wardrobe) for embedded mode, or a network connection string or socket location
+    (e.g., wardrobe://127.0.0.1:24842) for remote execution.
+
+    If a targeted filesystem path does not explicitly point to a database or bay context,
+    the engine transparently routes execution into system defaults:
+    - Default Wardrobe fallback:         &quot;default&quot;
+    - Default Bay fallback:              &quot;default&quot;
+
+    ===========================================================================
+    STRUCTURAL COMMANDS
+    ===========================================================================
+    status &lt;type&gt; &lt;?parent_path&gt;
+        Show structural and runtime status information. &lt;type&gt; must be one of: wardrobes, bays, drawers, tenants, wal, storage, path, drawer-names, cached-drawer-count, server, config.
+        Example: status bays my_wardrobe
+
+    create &lt;type&gt; &lt;path&gt;
+        Provision a new structural resource. &lt;type&gt; must be one of: wardrobe, bay, drawer, user.
+        Example: create drawer my_wardrobe/my_bay/user
+
+    drop &lt;type&gt; &lt;path&gt;
+        Drop a structural resource. &lt;type&gt; must be one of: wardrobe, bay, drawer, user.
+        Example: drop drawer my_wardrobe/my_bay/user
+
+    compact &lt;path&gt;
+        Execute a space-reclaiming vacuum process on a drawer or group of drawers.
+        Example: compact my_wardrobe/my_bay (compacts all drawers in bay)
+
+    ===========================================================================
+    DOCUMENT MUTATIONS &amp; QUERIES (RUDIC)
+    ===========================================================================
+    upsert &lt;path&gt; &lt;json_payload&gt; &lt;?json_filter&gt; &lt;?json_options&gt;
+        Insert a new document or completely overwrite an existing document by its _id.
+        Example: upsert my_wardrobe/my_bay/user &#x27;{&quot;_id&quot;: &quot;user-01&quot;, &quot;name&quot;: &quot;Marcus&quot;}&#x27;
+
+    count &lt;path&gt; &lt;?json_filter&gt; &lt;?json_options&gt;
+        Count documents matching an optional criteria filter.
+        Example: count my_wardrobe/my_bay/user &#x27;{&quot;tool.type&quot;: &quot;Hammer&quot;}&#x27;
+
+    inspect &lt;path&gt; &lt;?json_filter&gt; &lt;?json_options&gt;
+        Expose raw storage metrics (sizes, record counts, tombstone fragmentation percentages).
+        Does not output documents.
+        Example: inspect my_wardrobe/my_bay/user
+
+    read &lt;path&gt; &lt;?json_filter&gt; &lt;?json_options&gt;
+        Retrieve documents matching an optional criteria filter.
+        Example: read my_wardrobe/my_bay/user &#x27;{&quot;tool._id&quot;: &quot;298234789328923489&quot;}&#x27;
+        Example: read my_wardrobe/my_bay/user &#x27;{&quot;_id&quot;: &quot;@tool:298234789328923489&quot;}&#x27;
+        Example: read my_wardrobe/my_bay/user &#x27;{&quot;tool.type&quot;: &quot;Hammer&quot;}&#x27;
+        Example: read my_wardrobe/my_bay/user &#x27;{&quot;tool.type&quot;: {&quot;$in&quot;: [&quot;Hammer&quot;, &quot;Sword&quot;]}}&#x27;
+        Example: read my_wardrobe/my_bay/user &#x27;{&quot;tool.type&quot;: {&quot;$nin&quot;: [&quot;Hammer&quot;, &quot;Sword&quot;]}}&#x27;
+        Example: read my_wardrobe/my_bay/user &#x27;{&quot;tool.type&quot;: {&quot;$exists&quot;: true}}&#x27;
+        Example: read my_wardrobe/my_bay/user &#x27;{&quot;tool.type&quot;: {&quot;$exists&quot;: false}}&#x27;
+        Example: read my_wardrobe/my_bay/user &#x27;{&quot;tool.type&quot;: {&quot;$regex&quot;: &quot;.*Sword.*&quot;}}&#x27;
+        Example: read my_wardrobe/my_bay/user &#x27;{&quot;tool.type.owner&quot;: &quot;@user:8723478929234786234&quot;}&#x27;
+
+    delete &lt;path&gt; &lt;json_filter_or_id&gt;
+        Delete documents from a drawer matching a specific structural ID or JSON filter criteria.
+        Example: delete my_wardrobe/my_bay/user &#x27;{&quot;_id&quot;: &quot;user-02&quot;}&#x27;
+
+    batch &lt;json_commands_array&gt;
+        Execute an array of canonical JSON commands atomically as a single transaction.
+        Example: batch &#x27;[{&quot;upsert&quot;:{&quot;payload&quot;:{&quot;_id&quot;:&quot;u1&quot;,&quot;name&quot;:&quot;Alice&quot;},&quot;filter&quot;:{&quot;Drawer&quot;:&quot;users&quot;},&quot;options&quot;:{}}}]&#x27;
+
+    ===========================================================================
+    SCHEMA ENGINE &amp; RELATIONSHIP MANAGEMENT
+    ===========================================================================
+    alter &lt;type&gt; &lt;path&gt; &lt;target_field&gt; &lt;?extra_args&gt;
+        Attach a structural modifier, index, rule, or side-effect routine to a field.
+        &lt;type&gt; must be one of: index, key, constraint, trigger, relationship, cascade-delete.
+
+        Examples:
+        alter index my_wardrobe/my_bay/user tool.type
+        alter key my_wardrobe/my_bay/user profile_id secondary
+        alter constraint my_wardrobe/my_bay/user email unique
+        alter constraint my_wardrobe/my_bay/user age non-null
+        alter relationship my_wardrobe/my_bay/user tool_id my_wardrobe/my_bay/tool
+        alter cascade-delete my_wardrobe/my_bay/user tool_id
+        alter trigger my_wardrobe/my_bay/user on_upsert ./scripts/sync_profile.sh
+
+    drop &lt;type&gt; &lt;path&gt; &lt;target_field&gt; &lt;?extra_args&gt;
+        Detach or drop an active modifier, index, rule, or routine from a field context.
+        &lt;type&gt; must be one of: index, key, constraint, trigger, relationship, cascade-delete.
+
+        Examples:
+        drop index my_wardrobe/my_bay/user tool.type
+        drop constraint my_wardrobe/my_bay/user email unique
+        drop cascade-delete my_wardrobe/my_bay/user tool_id
+
+    ===========================================================================
+    BACKUP &amp; DISASTER RECOVERY
+    ===========================================================================
+    backup &lt;source_path&gt; &lt;destination_archive_path&gt;
+        Snapshot a targeted layer (Wardrobe, Bay, or individual Drawer) into an isolated archive file.
+        Example: backup my_wardrobe/my_bay ./backups/bay_snapshot.wrb
+
+    restore &lt;destination_path&gt; &lt;source_archive_path&gt;
+        Hydrate and replace a target storage layer from a valid backup archive file.
+        Example: restore my_wardrobe/my_bay ./backups/bay_snapshot.wrb
+
+    ===========================================================================
+    SERVER ACCESS CONTROL &amp; USER ADMINISTRATION
+    ===========================================================================
+    create user &lt;json_user_payload&gt;
+        Register an authorized administrative or client identity with the Wardrobe instance.
+        Example: create user &#x27;{&quot;username&quot;: &quot;dev_admin&quot;, &quot;role&quot;: &quot;operator&quot;}&#x27;
+
+    drop user &lt;username&gt;
+        Remove an authorized administrative or client identity from the Wardrobe instance.
+        Example: drop user dev_admin
+
+    grant permission &lt;username&gt; &lt;permission_scope&gt;
+        Delegate functional access rights (Read, Update, Delete, Inspect) across a path scope.
+        Example: grant permission dev_admin my_wardrobe/my_bay:rud
+
+    revoke permission &lt;username&gt; &lt;permission_scope&gt;
+        Strip functional access rights from a user identity.
+        Example: revoke permission dev_admin my_wardrobe/my_bay:d
+
+    identity &lt;create|enroll|renew|list|inspect|remove&gt; [identity] [options]
+        Manage Wardrobe-issued client identities in the local security directory supplied as the connection context.
+        Example: wardrobe ./security identity create adminuser --device desktop --server-name localhost
+
+    certificate &lt;issue|renew|revoke|list&gt; [identity_or_serial] [options]
+        Issue, renew, revoke, and list Wardrobe-managed client certificates.
+        Example: wardrobe ./security certificate revoke 0123456789abcdef
+
+    ===========================================================================
+    CORE ARCHITECTURAL RULES
+    ===========================================================================
+    * Addressing Resolution: Document IDs can be targeted explicitly or implicitly. Fully
+      qualified URI references bypass path parameter dependencies entirely by mapping the
+      exact storage boundaries directly into the key token:
+      @storage_root/wardrobe_name/bay_name/drawer_name:document_id
+
+    * Cross-Boundary Traversal: Multi-wardrobe or cross-bay queries are explicitly allowed,
+      provided the executing context has been granted direct security clearance. These
+      requests require the fully qualified path string (wardrobe_name.bay_name.drawer_name)
+      to ensure the coordinator engine paths resolve without name collisions.
+
+    * Hierarchical Isolation Constraints: Bays are completely flat structures and cannot
+      be nested. When executing inquiries inside an explicitly passed tenant context,
+      the core boundary manager will explicitly block and reject any cross-tenant data traversal.
+
+    * Storage Strategy: Tenant data lives inside separate files underneath the drawer level
+      (e.g., drawername.tenant.drw), while the indexes and metadata remain per drawer name
+      to allow high-performance uniqueness constraints and fast non-tenant aggregation.
+
+    * Non-Tenant Inquiries: Executing a structural inquiry (inspect/count) without passing a
+      tenant context instructs the storage engine to aggregate results across all active tenant
+      sibling files, returning total global space and metadata metrics.
+
+    * Relational Document Graph Hydration: Nested JSON objects containing an &quot;_id&quot; field
+      trigger transactional graph processing. If a full object payload is passed with an &quot;_id&quot;,
+      the engine initiates a Cascade Upsert across targeted drawers. If only an &quot;_id&quot; field
+      is present, the engine treats it as a strict reference link mutation. Omitting the field
+      entirely breaks and dissolves the underlying database relationship graph.</code></pre></div>
+<div class="callout warn">
+<p><strong>Known gap.</strong> The built-in help lists the <code>$nin</code>, <code>$exists</code> and <code>$regex</code> filter operators and shows filters that reach into related records (such as <code>tool.type</code>). The current engine rejects those three operators, and filters match embedded fields and pointer values rather than fields of hydrated related records.</p>
+</div>
+<h2 id="wardrobe-server">wardrobe-server</h2>
+<div class="codehilite"><pre><span></span><code>wardrobe-server [&lt;config.toml&gt;] [options]
+wardrobe-server init | bootstrap-admin | reissue-server-certificate | rotate-ca [options]
+</code></pre></div>
+
+<h3 id="subcommands">Subcommands</h3>
+<p>Each subcommand is a local operation on the security and data directories; none of them opens a network endpoint. The options listed are read directly from the implementation.</p>
+<div class="table-scroll"><table><thead><tr><th>Subcommand</th><th>Options read by the implementation</th></tr></thead><tbody><tr><td><code>wardrobe-server init</code></td><td><code>--data-dir</code> <code>--security-dir</code> <code>--server-ip</code> <code>--server-name</code></td></tr><tr><td><code>wardrobe-server bootstrap-admin</code></td><td><code>--certificate</code> <code>--data-dir</code> <code>--output</code> <code>--security-dir</code> <code>--server-name</code> <code>--username</code></td></tr><tr><td><code>wardrobe-server reissue-server-certificate</code></td><td><code>--security-dir</code> <code>--server-ip</code> <code>--server-name</code></td></tr><tr><td><code>wardrobe-server rotate-ca</code></td><td><code>--security-dir</code> <code>--server-ip</code> <code>--server-name</code></td></tr></tbody></table></div>
+<table>
+<thead>
+<tr>
+<th>Subcommand</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>init</code></td>
+<td>Create the managed CA and the server identity. Fails rather than replacing existing files</td>
+</tr>
+<tr>
+<td><code>bootstrap-admin</code></td>
+<td>Create the first administrator: issue its certificate and profile (managed) or register a supplied certificate (<code>--certificate</code>, external)</td>
+</tr>
+<tr>
+<td><code>reissue-server-certificate</code></td>
+<td>Explicitly replace the managed server certificate, for example to add names</td>
+</tr>
+<tr>
+<td><code>rotate-ca</code></td>
+<td>Rotate the managed CA with an overlapping trust bundle</td>
+</tr>
+</tbody>
+</table>
+<h3 id="help-text">Help text</h3>
+<p>The text printed by <code>wardrobe-server --help</code>:</p>
+<div class="codehilite"><pre><code>wardrobe-server
+  init [options]             Initialize managed CA and persistent server identity
+  bootstrap-admin [options]  Locally create the first administrator and client profile
+  reissue-server-certificate [options]  Explicitly replace the managed server certificate
+  rotate-ca [options]        Rotate the managed CA with overlapping trust
+  &lt;config.toml&gt;              Optional first positional TOML config file
+  --config &lt;path&gt;            Load TOML config file
+  --data-dir &lt;path&gt;          Storage directory for the Wardrobe database
+  --tcp-bind &lt;addr:port&gt;     Bind TCP listener, default 127.0.0.1:24842
+  --no-tcp                   Disable TCP listener
+  --unix-socket &lt;path&gt;       Bind Unix domain socket listener on Unix
+  --connection-pool-limit &lt;count&gt;  Maximum active worker connections
+  --max-cached-drawers &lt;count&gt;  Maximum cached drawers in the embedded engine
+  --wal-checkpoint-size-bytes &lt;bytes&gt;  WAL checkpoint byte threshold
+  --wal-checkpoint-ops &lt;count&gt;  WAL checkpoint operation threshold
+  --durability &lt;mode&gt;        WAL durability mode: strict or grouped
+  --group-commit-window-ms &lt;ms&gt;  Grouped WAL commit window, default 5
+  --group-commit-max-batch &lt;count&gt;  Grouped WAL max batch, default 128
+  --profile-commands         Print per-command protocol and engine timings
+  --security-mode &lt;mode&gt;     Security mode: managed, external, or disabled
+  --security-dir &lt;path&gt;      Persistent managed security directory
+  --server-certificate &lt;path&gt;  External server certificate
+  --server-private-key &lt;path&gt;  External server private key
+  --trusted-client-ca &lt;path&gt;   Trusted external client CA bundle; repeatable
+  --unsafe-disable-auth      Allow disabled authentication on a non-local TCP bind
+  --log-level &lt;level&gt;        Application log level: trace, debug, info, warn, error, off
+  --log-format &lt;format&gt;      Application log format: pretty or json
+  --log-destination &lt;dest&gt;   Application log destination: stderr, stdout, or file
+  --log-file &lt;path&gt;          File path when --log-destination file is used
+  --check                    Initialize the daemon and exit without blocking</code></pre></div>
+<p>See <a href="deployment.html">deployment and administration</a> for configuration files, certificate setup and production guidance.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

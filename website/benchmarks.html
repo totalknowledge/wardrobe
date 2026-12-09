@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Benchmarks · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Benchmarks · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#workload-the-us-100-library-battery">Workload: the US-100 library battery</a><ul>
+<li><a href="#phases">Phases</a></li>
+</ul>
+</li>
+<li><a href="#methodology">Methodology</a><ul>
+<li><a href="#targets">Targets</a></li>
+</ul>
+</li>
+<li><a href="#run-it">Run it</a></li>
+<li><a href="#publishing-results">Publishing results</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Performance</p>
+
+<h1 id="benchmarks">Benchmarks</h1>
+<p>Wardrobe includes a reproducible, cross-engine benchmark harness, <code>wardrobe-benchmark</code>, in <a href="https://github.com/totalknowledge/wardrobe/tree/master/utilities/benchmark"><code>utilities/benchmark</code></a>. This page describes its workload and methodology and explains how to run it.</p>
+<div class="callout warn">
+<p><strong>No results are published yet.</strong> The repository contains the benchmark harness but no recorded result sets, hardware descriptions or reports. Rather than show numbers that cannot be traced to a recorded run, this page shows none. Results will be added here with their hardware, configuration and the exact command that produced them. Until then, Wardrobe makes no performance claims relative to other engines.</p>
+</div>
+<h2 id="workload-the-us-100-library-battery">Workload: the US-100 library battery</h2>
+<p>The harness models a library: <strong>entity</strong> records (people who author and edit) and <strong>book</strong> records that reference an author and an editor, with an ISBN, a numeric <code>quantity</code> and a purge bucket. Defaults:</p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+<th>Flag</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Entity records</td>
+<td>10,000</td>
+<td><code>--entities</code></td>
+</tr>
+<tr>
+<td>Book records</td>
+<td>50,000</td>
+<td><code>--books</code></td>
+</tr>
+<tr>
+<td>Ingestion chunk size</td>
+<td>500</td>
+<td></td>
+</tr>
+<tr>
+<td>Point lookups</td>
+<td>1,000</td>
+<td></td>
+</tr>
+<tr>
+<td>Range lookups</td>
+<td>100</td>
+<td><code>--range-lookups</code></td>
+</tr>
+<tr>
+<td>Traversal queries</td>
+<td>100</td>
+<td><code>--traversal-queries</code></td>
+</tr>
+<tr>
+<td>Deletes by id</td>
+<td>100</td>
+<td></td>
+</tr>
+<tr>
+<td>Purge buckets</td>
+<td>10</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="phases">Phases</h3>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>What it measures</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Massive ingestion</td>
+<td>Upsert all entity and book records</td>
+</tr>
+<tr>
+<td>Point lookup</td>
+<td>Read deterministic random books by primary id</td>
+</tr>
+<tr>
+<td>Range lookup</td>
+<td>Read <code>quantity BETWEEN low AND high</code> ranges, fully materialize matches and validate them</td>
+</tr>
+<tr>
+<td>Complex traversal</td>
+<td>Find books where author and editor criteria overlap, using each engine's server-side traversal, with no client-side N+1 fetches</td>
+</tr>
+<tr>
+<td>Index mutation</td>
+<td>Create, drop and rebuild the <code>books.isbn</code> index</td>
+</tr>
+<tr>
+<td>Delete by id</td>
+<td>Delete deterministic random books by id and verify they are gone</td>
+</tr>
+<tr>
+<td>Targeted purge</td>
+<td>Delete the books in a purge bucket with one native indexed transaction or server-side filter delete</td>
+</tr>
+<tr>
+<td>Compaction</td>
+<td>Run the engine's compact directive or the closest maintenance equivalent</td>
+</tr>
+</tbody>
+</table>
+<h2 id="methodology">Methodology</h2>
+<ul>
+<li><strong>Equivalent work.</strong> Every target uses equivalent set-based traversal and purge operations over the same relationship and purge-bucket predicates, the same deterministic numeric bounds for range lookups, and equivalent non-unique application indexes for traversal, purge and range phases where the engine supports them.</li>
+<li><strong>Persistent connections.</strong> Server targets use one persistent native Rust driver connection, so connection setup is not measured.</li>
+<li><strong>Deterministic inputs.</strong> Lookups, deletes and ranges use deterministic random sequences, so runs are comparable.</li>
+<li><strong>Validation.</strong> Range lookups and deletes verify their results; a phase that returns wrong data fails rather than reporting a time.</li>
+<li><strong>Graceful unavailability.</strong> If a target cannot start, the report includes an <em>Unavailable</em> row with diagnostics and the remaining targets continue.</li>
+<li><strong>Reported metrics.</strong> Operations per second, mean latency, p95 and p99 latency for each phase, and the final storage footprint in bytes. Progress goes to stderr so the Markdown report on stdout or in <code>--output</code> stays clean.</li>
+</ul>
+<h3 id="targets">Targets</h3>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>Kind</th>
+<th>Configuration</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wardrobe-embedded</code></td>
+<td>Wardrobe in process</td>
+<td>Default target; strict WAL durability unless <code>--wardrobe-durability grouped</code></td>
+</tr>
+<tr>
+<td><code>wardrobe-remote</code></td>
+<td>Wardrobe Server over TLS</td>
+<td>Starts an authenticated in-process server on loopback, or connects to <code>--wardrobe-remote-uri</code> with a client profile</td>
+</tr>
+<tr>
+<td><code>sqlite</code></td>
+<td>In-process SQL</td>
+<td>Persistent <code>rusqlite</code> connection with a WAL file</td>
+</tr>
+<tr>
+<td><code>redb</code></td>
+<td>In-process key-value</td>
+<td>Typed tables with multimap secondary indexes</td>
+</tr>
+<tr>
+<td><code>mongodb</code></td>
+<td>Document server</td>
+<td>Native Rust driver</td>
+</tr>
+<tr>
+<td><code>mysql</code></td>
+<td>Relational server</td>
+<td>Native Rust driver</td>
+</tr>
+<tr>
+<td><code>postgres</code></td>
+<td>Relational server</td>
+<td>Native Rust driver</td>
+</tr>
+<tr>
+<td><code>neo4j</code></td>
+<td>Graph server</td>
+<td>Native Rust driver; <code>MERGE</code> ingestion, graph-pattern traversal, <code>DETACH DELETE</code> purge, <code>db.checkpoint()</code> for compaction</td>
+</tr>
+<tr>
+<td><code>surrealdb</code></td>
+<td>Multi-model server</td>
+<td>Helper script and credentials file provided</td>
+</tr>
+</tbody>
+</table>
+<h2 id="run-it">Run it</h2>
+<div class="codehilite"><pre><span></span><code><span class="c1"># Embedded Wardrobe only, no external services</span>
+cargo<span class="w"> </span>run<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>wardrobe-benchmark
+
+<span class="c1"># A quick smoke profile</span>
+cargo<span class="w"> </span>run<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>wardrobe-benchmark<span class="w"> </span>--<span class="w"> </span>--entities<span class="w"> </span><span class="m">100</span><span class="w"> </span>--books<span class="w"> </span><span class="m">500</span><span class="w"> </span>--traversal-queries<span class="w"> </span><span class="m">10</span><span class="w"> </span>--range-lookups<span class="w"> </span><span class="m">10</span>
+
+<span class="c1"># The full comparison matrix, with each service started by its helper script</span>
+bash<span class="w"> </span>utilities/benchmark/start-postgres-docker.sh
+bash<span class="w"> </span>utilities/benchmark/start-mongodb-docker.sh
+cargo<span class="w"> </span>run<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>wardrobe-benchmark<span class="w"> </span>--<span class="w"> </span>--targets<span class="w"> </span>all<span class="w"> </span>--output<span class="w"> </span>target/wardrobe-benchmark/report.md
+</code></pre></div>
+
+<p>Helper scripts for MySQL, PostgreSQL, MongoDB, Neo4j, SurrealDB and Wardrobe Server start or reuse a named container, wait for readiness, write credentials under <code>target/wardrobe-benchmark</code> and print the matching flags. The <a href="https://github.com/totalknowledge/wardrobe/blob/master/utilities/benchmark/README.md">benchmark README</a> documents every option and credential setting.</p>
+<h2 id="publishing-results">Publishing results</h2>
+<p>When results are published they will state:</p>
+<ul>
+<li>the hardware (CPU model and core count, memory, storage device and filesystem) and operating system,</li>
+<li>the Wardrobe commit and each engine's version and configuration,</li>
+<li>the exact command line and data sizes,</li>
+<li>every phase's throughput, latency percentiles and storage footprint, including phases where Wardrobe is slower.</li>
+</ul>
+<p>If you run the matrix, please share your report in a <a href="https://github.com/totalknowledge/wardrobe/issues">GitHub issue</a> with the details above.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Concepts reference · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Concepts reference · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html" aria-current="page">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#command-model">Command model</a></li>
+<li><a href="#results">Results</a></li>
+<li><a href="#addressing-data">Addressing data</a></li>
+<li><a href="#relationships-and-hydration">Relationships and hydration</a></li>
+<li><a href="#atomic-batches-and-transactions-on-master">Atomic batches and transactions On master</a></li>
+<li><a href="#client-lifecycle-and-ownership">Client lifecycle and ownership</a></li>
+<li><a href="#errors">Errors</a></li>
+<li><a href="#values-and-encodings">Values and encodings</a></li>
+<li><a href="#configuration">Configuration</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Reference</p>
+
+<h1 id="concepts-reference">Concepts reference</h1>
+<p>This page explains the ideas that every Wardrobe API shares, whichever language you use. For individual types and functions, search the <a href="api/index.html">API reference</a>. For every operation, filter and option in detail, read the <a href="api-guide.html">canonical API guide</a>, which is published from the repository's <code>API.md</code>.</p>
+<div class="callout">
+<p><strong>Detailed references.</strong> <a href="https://docs.rs/wardrobe-embedded">Rust <code>wardrobe-embedded</code></a> · <a href="https://docs.rs/wardrobe-client">Rust <code>wardrobe-client</code></a> · <a href="api/c.html">C and C++</a> · <a href="api/typescript.html">JavaScript and TypeScript</a> · <a href="api/python.html">Python</a> · <a href="cli.html">CLI</a>. The C, TypeScript and Python pages follow <code>master</code>; docs.rs shows the latest published Rust crates.</p>
+</div>
+<h2 id="command-model">Command model</h2>
+<p>Every Wardrobe interface, from the Rust engine to the CLI to the server protocol, executes the same <code>Command</code> values and returns the same <code>CommandResult</code> values. The operation names are identical everywhere.</p>
+<table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Commands</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Data</td>
+<td><code>read</code>, <code>upsert</code>, <code>delete</code>, <code>inspect</code>, <code>count</code></td>
+</tr>
+<tr>
+<td>Structure</td>
+<td><code>create</code>, <code>alter</code>, <code>drop</code></td>
+</tr>
+<tr>
+<td>Maintenance</td>
+<td><code>compact</code>, <code>backup</code>, <code>restore</code></td>
+</tr>
+<tr>
+<td>Administration</td>
+<td><code>grant</code>, <code>revoke</code>, <code>status</code></td>
+</tr>
+<tr>
+<td>Atomic groups <span class="status master">On master</span></td>
+<td><code>batch</code>, and the interactive transaction commands begin, execute, commit and rollback</td>
+</tr>
+<tr>
+<td>Routing</td>
+<td>execute for a tenant, execute in a storage scope</td>
+</tr>
+</tbody>
+</table>
+<p>The data commands share one shape: a filter (for <code>upsert</code>, a payload first) and optional options.</p>
+<div class="codehilite"><pre><span></span><code>read    &lt;filter&gt; &lt;options&gt;
+upsert  &lt;payload&gt; &lt;filter&gt; &lt;options&gt;
+delete  &lt;filter or pointer&gt; &lt;options&gt;
+inspect &lt;filter&gt; &lt;options&gt;
+count   &lt;filter&gt; &lt;options&gt;
+</code></pre></div>
+
+<p>A <strong>filter</strong> names the drawer and narrows records with field conditions. <strong>Options</strong> carry ordering, pagination, projection, hydration, the return shape, and upsert behavior such as <code>multi</code> and <code>create_if_missing</code>. The command protocol is pre-stable: names that were removed, such as <code>FindAll</code> or <code>BulkUpsert</code>, are not accepted as aliases.</p>
+<h2 id="results">Results</h2>
+<p><code>CommandResult</code> has one variant per command. The important shapes are:</p>
+<table>
+<thead>
+<tr>
+<th>Result</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Upsert</code></td>
+<td>The pointers written, in input order.</td>
+</tr>
+<tr>
+<td><code>Read</code></td>
+<td>A single record, a list of records, a page with a cursor, pointers only, or an existence flag, depending on the options.</td>
+</tr>
+<tr>
+<td><code>Delete</code></td>
+<td>The number of records removed.</td>
+</tr>
+<tr>
+<td><code>Inspect</code></td>
+<td>Drawer and record metadata.</td>
+</tr>
+<tr>
+<td><code>Count</code></td>
+<td>A number.</td>
+</tr>
+<tr>
+<td><code>Batch</code></td>
+<td>One result per command, in order.</td>
+</tr>
+<tr>
+<td><code>Transaction</code></td>
+<td>The transaction's identifier and state.</td>
+</tr>
+<tr>
+<td><code>Create</code>, <code>Alter</code>, <code>Drop</code>, <code>Grant</code>, <code>Revoke</code>, <code>Status</code></td>
+<td>Structured reports. <code>status</code> returns raw arrays for wardrobe, bay and drawer listings.</td>
+</tr>
+</tbody>
+</table>
+<p>The JavaScript, Python and C bindings return the same results as plain objects, dictionaries or JSON and BSON documents.</p>
+<h2 id="addressing-data">Addressing data</h2>
+<ul>
+<li><strong>Storage scopes.</strong> A root holds wardrobes, a wardrobe holds bays and a bay holds drawers. A drawer holds records. Scopes organize storage and permissions; they are not relationships between documents.</li>
+<li><strong>Connection scope.</strong> A client opened on a root, a wardrobe or a bay resolves short drawer names inside that scope. Paths such as <code>shop/public/order</code> name a drawer from the root.</li>
+<li><strong>Tenants.</strong> Commands can be routed to a tenant, whose data lives in isolated files. Pointers cannot cross tenants.</li>
+<li><strong>Pointers.</strong> <code>@drawer:id</code> refers to a record. The engine stores the canonical form, such as <code>@shop/public/order:o-1001</code>.</li>
+</ul>
+<p>The <a href="data-model.html">data model</a> describes these in depth.</p>
+<h2 id="relationships-and-hydration">Relationships and hydration</h2>
+<p>A nested object's <code>_id</code> decides what an upsert does with it:</p>
+<table>
+<thead>
+<tr>
+<th>Nested value</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No <code>_id</code></td>
+<td>Stored inline as an embedded object.</td>
+</tr>
+<tr>
+<td><code>_id</code> only</td>
+<td>A link to an existing record.</td>
+</tr>
+<tr>
+<td><code>_id</code> and other fields</td>
+<td>The related record is updated or created, and linked.</td>
+</tr>
+<tr>
+<td>Blank <code>_id</code> <span class="status master">On master</span></td>
+<td>A new related record is created with a generated identifier, and linked.</td>
+</tr>
+<tr>
+<td>Pointer string</td>
+<td>A link.</td>
+</tr>
+</tbody>
+</table>
+<p>Declared relationship rules (<code>alter … relationship</code>) choose many-to-one, one-to-one, many-to-many, virtual one-to-many with <code>mapped_by</code>, or inline storage, and add cascade delete when requested. Reads <strong>hydrate</strong> pointers into the related documents by default; pass <code>hydrate: false</code> for raw pointers. See <a href="data-model.html#embedded-documents-and-native-relationships">relationships</a> and the <a href="roadmap.html#known-gaps">known gaps</a>.</p>
+<h2 id="atomic-batches-and-transactions-on-master">Atomic batches and transactions <span class="status master">On master</span></h2>
+<ul>
+<li>A <strong>batch</strong> runs a list of commands atomically and returns one result per command. If any command fails, none of them is applied.</li>
+<li>An <strong>interactive transaction</strong> begins, executes commands one at a time, and then commits or rolls back.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Language</th>
+<th>Begin</th>
+<th>Ends</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rust</td>
+<td><code>client.begin_transaction()?</code></td>
+<td><code>tx.commit()?</code>; dropping an uncommitted transaction rolls it back</td>
+</tr>
+<tr>
+<td>Python</td>
+<td><code>with client.begin_transaction() as tx:</code></td>
+<td><code>tx.commit()</code>; leaving the block without committing rolls back</td>
+</tr>
+<tr>
+<td>JavaScript and TypeScript</td>
+<td><code>client.transaction(async tx =&gt; { … })</code> or <code>beginTransaction()</code></td>
+<td>The helper commits on return and rolls back on a thrown error</td>
+</tr>
+<tr>
+<td>C</td>
+<td><code>wardrobe_begin_transaction</code> returns an owned transaction ID</td>
+<td><code>wardrobe_commit_transaction</code> or <code>wardrobe_rollback_transaction</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="client-lifecycle-and-ownership">Client lifecycle and ownership</h2>
+<ul>
+<li><strong>One client for every target</strong> <span class="status master">On master</span>. <code>WardrobeClient</code> opens a local path, a <code>wardrobe://</code> TCP address or a Unix socket. The server-only <code>wardrobe-client</code> crate rejects local paths; use <code>wardrobe-embedded</code> when one program must support both.</li>
+<li><strong>Access modes.</strong> Local roots open read-write by default, which takes an exclusive lock. Read-only opens take a shared lock, so many processes can read at once. Remote targets are always read-write at the client; the server enforces permissions.</li>
+<li><strong>Closing.</strong> <code>close</code> releases the client. <code>close_checked</code> also syncs files and checkpoints the write-ahead logs, and reports failure. Call it after local writes, especially before the same root is opened read-only.</li>
+<li><strong>Concurrency.</strong> Serialize every call on one C handle, including the close, across threads. JavaScript clients queue commands and drain the queue on close.</li>
+<li><strong>C ownership.</strong> Every string or buffer the C library returns is owned by the caller and freed with the matching <code>wardrobe_free_*</code> function. Both close functions consume the handle, even on failure. See <a href="bindings.html#c-and-c">C and C++</a>.</li>
+</ul>
+<h2 id="errors">Errors</h2>
+<table>
+<thead>
+<tr>
+<th>Language</th>
+<th>Failures surface as</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rust</td>
+<td><code>std::io::Error</code>. The <code>ErrorKind</code> classifies the failure, for example <code>NotFound</code>, <code>InvalidInput</code>, <code>InvalidData</code>, <code>AlreadyExists</code>, <code>PermissionDenied</code>, <code>WouldBlock</code> for a lock conflict and <code>Unsupported</code>.</td>
+</tr>
+<tr>
+<td>Python</td>
+<td>Exceptions, such as <code>ValueError</code> for invalid arguments, <code>RuntimeError</code> after <code>close()</code> and <code>NotImplementedError</code> for features a remote target does not support.</td>
+</tr>
+<tr>
+<td>JavaScript and TypeScript</td>
+<td>Rejected promises, and <code>TypeError</code> for invalid arguments.</td>
+</tr>
+<tr>
+<td>C</td>
+<td>A <code>0</code> or <code>NULL</code> return, with an owned JSON error string in the <code>out_error</code> argument. JSON functions return <code>{"error": "…"}</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Two typed Rust errors are worth handling directly:</p>
+<ul>
+<li><strong><code>AccessModeError</code></strong> wraps a write attempted on a read-only handle.</li>
+<li><strong><code>RecoveryRequiredError</code></strong> means a read-only open found committed transactions that were not checkpointed. Reopen the root read-write and close it with <code>close_checked</code> to recover.</li>
+</ul>
+<p>Read them with <code>error.get_ref().and_then(|e| e.downcast_ref::&lt;AccessModeError&gt;())</code>.</p>
+<h2 id="values-and-encodings">Values and encodings</h2>
+<p>Documents hold null, booleans, 64-bit signed and unsigned integers, doubles, strings, arrays, nested objects and <span class="status master">on master</span> native binary values. Commands can be sent as typed values, JSON or BSON. Local clients accept raw BSON or UTF-8 JSON bytes and detect which one they received. The remote protocol carries JSON, so binary values and BSON execution are available only on local targets.</p>
+<h2 id="configuration">Configuration</h2>
+<p><code>WardrobeConfig</code>, or a TOML file, configures the data directory and access mode, the network listeners, the drawer cache, write-ahead log durability (strict, or grouped every 5 ms or 128 operations), transactions, security and logging. The <a href="api-guide.html#configuration">canonical API guide</a> lists every key, and <a href="deployment.html">deployment</a> shows a complete server configuration.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

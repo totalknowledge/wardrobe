@@ -1,0 +1,974 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Canonical API guide · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Canonical API guide · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html" aria-current="page">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#entry-points">Entry Points</a></li>
+<li><a href="#access-modes">Access Modes</a></li>
+<li><a href="#client-lifecycle">Client Lifecycle</a></li>
+<li><a href="#shared-operation-shape">Shared Operation Shape</a></li>
+<li><a href="#record-operations">Record Operations</a></li>
+<li><a href="#upsert">Upsert</a></li>
+<li><a href="#pointer-and-id-resolution">Pointer And ID Resolution</a></li>
+<li><a href="#operationfilter">OperationFilter</a></li>
+<li><a href="#operationoptions">OperationOptions</a></li>
+<li><a href="#read">Read</a></li>
+<li><a href="#upsert-rules">Upsert Rules</a></li>
+<li><a href="#delete">Delete</a></li>
+<li><a href="#inspect">Inspect</a></li>
+<li><a href="#count">Count</a></li>
+<li><a href="#execution-normalization">Execution Normalization</a></li>
+<li><a href="#structural-operations">Structural Operations</a></li>
+<li><a href="#create-requests">Create Requests</a></li>
+<li><a href="#alter-requests">Alter Requests</a></li>
+<li><a href="#drop-requests">Drop Requests</a></li>
+<li><a href="#maintenance-and-recovery">Maintenance And Recovery</a></li>
+<li><a href="#administration">Administration</a></li>
+<li><a href="#status">Status</a></li>
+<li><a href="#native-wardrobe-client">Native Wardrobe Client</a></li>
+<li><a href="#native-binary-and-bson-client-examples">Native Binary and BSON Client Examples</a><ul>
+<li><a href="#c">C</a></li>
+<li><a href="#rust">Rust</a></li>
+<li><a href="#python">Python</a></li>
+<li><a href="#javascript">JavaScript</a></li>
+<li><a href="#typescript">TypeScript</a></li>
+</ul>
+</li>
+<li><a href="#language-binding-status-contract">Language Binding Status Contract</a></li>
+<li><a href="#storage-format-compatibility">Storage Format Compatibility</a></li>
+<li><a href="#configuration">Configuration</a></li>
+<li><a href="#logging">Logging</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="source-note">This guide is published from <a href="https://github.com/totalknowledge/wardrobe/blob/master/API.md"><code>API.md</code></a> in the repository.</p><h1 id="wardrobe-api">Wardrobe API</h1>
+<p>This document describes the canonical public Rust API exposed by <code>wardrobe-embedded</code> and <code>wardrobe-client</code> in workspace release <code>0.26.725</code>.</p>
+<p>The current operation vocabulary is:</p>
+<ul>
+<li>read</li>
+<li>upsert</li>
+<li>delete</li>
+<li>inspect</li>
+<li>count</li>
+<li>compact</li>
+<li>create</li>
+<li>alter</li>
+<li>drop</li>
+<li>backup</li>
+<li>restore</li>
+<li>grant</li>
+<li>revoke</li>
+<li>status</li>
+</ul>
+<p>The public API should use the same operation names as the CLI and server command protocol. Internal helper functions may use more specific names, but public-facing Rust methods, CLI commands, and command variants should follow this vocabulary.</p>
+<p>The command protocol is still pre-stable. Serialized <code>Command</code> and <code>CommandResult</code> payloads use the canonical names above, and removed protocol names such as <code>FindAll</code>, <code>FindById</code>, <code>FindByFilter</code>, <code>DeleteByFilter</code>, <code>BulkUpsert</code>, <code>Vacuum</code>, and <code>Migrate</code> are not compatibility aliases.</p>
+<h2 id="entry-points">Entry Points</h2>
+<p>WardrobeEngine executes directly against an embedded storage root.</p>
+<p>WardrobeClient connects to a Wardrobe server over TCP or a Unix socket. It does not include the embedded storage engine.</p>
+<div class="codehilite"><pre><span></span><code><span class="k">impl</span><span class="w"> </span><span class="n">WardrobeEngine</span><span class="w"> </span><span class="p">{</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">open</span><span class="p">(</span><span class="n">directory</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">open_with_config</span><span class="p">(</span><span class="n">config</span><span class="p">:</span><span class="w"> </span><span class="nc">WardrobeConfig</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">builder</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">WardrobeEngineBuilder</span>
+<span class="p">}</span>
+
+<span class="k">impl</span><span class="w"> </span><span class="n">WardrobeClient</span><span class="w"> </span><span class="p">{</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">open</span><span class="p">(</span><span class="n">connection_string</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>WardrobeClient also exposes connection metadata:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">connection_target</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">ConnectionTarget</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">driver_kind</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">DriverKind</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">requires_embedded_engine</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span>
+<span class="nc">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">uses_socket_transport</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span>
+</code></pre></div>
+
+<h2 id="access-modes">Access Modes</h2>
+<p><code>WardrobeEngine::open</code> defaults to <code>AccessMode::ReadWrite</code>. To open an existing root for reading, set <code>AccessMode::ReadOnly</code> through the builder or set <code>data.access_mode</code> in <code>WardrobeConfig</code>. TOML accepts <code>"read_only"</code> and <code>"read_write"</code> under <code>[data]</code>. Read the selected mode with <code>engine.access_mode()</code>. To change modes, drop the engine and reopen the root.</p>
+<div class="codehilite"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">wardrobe_embedded</span><span class="p">::{</span><span class="n">AccessMode</span><span class="p">,</span><span class="w"> </span><span class="n">OperationOptions</span><span class="p">,</span><span class="w"> </span><span class="n">WardrobeEngine</span><span class="p">};</span>
+
+<span class="k">fn</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">std</span><span class="p">::</span><span class="n">io</span><span class="p">::</span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">engine</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WardrobeEngine</span><span class="p">::</span><span class="n">builder</span><span class="p">()</span>
+<span class="w">        </span><span class="p">.</span><span class="n">directory</span><span class="p">(</span><span class="s">"./wardrobe-data"</span><span class="p">)</span>
+<span class="w">        </span><span class="p">.</span><span class="n">access_mode</span><span class="p">(</span><span class="n">AccessMode</span><span class="p">::</span><span class="n">ReadOnly</span><span class="p">)</span>
+<span class="w">        </span><span class="p">.</span><span class="n">open</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">books</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">engine</span><span class="p">.</span><span class="n">read</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">count</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">engine</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="fm">println!</span><span class="p">(</span><span class="s">"{books:?} ({count} books)"</span><span class="p">);</span>
+<span class="w">    </span><span class="nb">Ok</span><span class="p">(())</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>For a typed <code>Command</code>, call <code>command.access_requirement().required_mode()</code> to inspect the requirement or <code>command.validate_access_mode(mode)</code> to check it in memory. <code>CommandAccess</code> exposes the same requirements for callers that already know the operation and request variant.</p>
+<table>
+<thead>
+<tr>
+<th>Minimum mode</th>
+<th>Commands and request variants</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ReadOnly</code></td>
+<td><code>Read</code>, <code>Count</code>, <code>Inspect</code>, and all <code>Status</code> requests.</td>
+</tr>
+<tr>
+<td><code>ReadOnly</code></td>
+<td><code>Backup</code> at wardrobe, bay, or drawer scope. The operating system temporary directory must be outside the storage root.</td>
+</tr>
+<tr>
+<td><code>ReadWrite</code></td>
+<td><code>Upsert</code>, <code>Delete</code>, <code>Create</code>, <code>Alter</code>, <code>Drop</code>, <code>Compact</code>, <code>Restore</code>, <code>Grant</code>, and <code>Revoke</code>.</td>
+</tr>
+<tr>
+<td>Inherited</td>
+<td><code>Execute</code>, <code>ExecuteInScope</code>, and <code>ExecuteForTenant</code> use the nested command's mode. The existing scope still determines which commands can execute there.</td>
+</tr>
+</tbody>
+</table>
+<p>A rejected command returns a <code>std::io::Error</code> carrying <code>AccessModeError</code>. Use <code>error.get_ref()</code> and <code>downcast_ref::&lt;AccessModeError&gt;()</code> to inspect its <code>operation</code>, <code>configured_mode</code>, and <code>required_mode</code>.</p>
+<p>Read-only open requires an existing catalog and consistent data and index files. Nonempty drawers also require current-format metadata. Missing required files report <code>NotFound</code>. Inconsistent storage or unsupported formats report storage validation errors. A WAL with committed operations beyond its checkpoint returns a typed <code>RecoveryRequiredError</code>. Open and close the root with a <code>ReadWrite</code> engine to replay and checkpoint it. For WALs below the root, open the affected route with the write engine before closing it. Complete logical WAL records alone do not require replay. Malformed or incomplete WAL state can require separate storage inspection.</p>
+<p>Local clients and servers share an operating-system lock on the storage root. Multiple <code>ReadOnly</code> handles can hold it across threads and processes. <code>ReadWrite</code> takes an exclusive lock. Conflicting opens fail with <code>WouldBlock</code>. Read-only open and close leave database files unchanged and work on read-only storage.</p>
+<p>On Unix, Wardrobe locks the root directory. On Windows, open the database once with the updated writable engine to install the permanent <code>.wardrobe-shared.lock</code> file, and include that file when packaging the database. Upgrade all processes using a root together so they use the same lock protocol.</p>
+<p>Access mode enforcement is available on the local engine and through the client lifecycle. Operating-system permissions and existing scope restrictions still apply. Network clients use the default client mode. The server enforces its configured storage access mode and the existing authorization rules.</p>
+<p>New <code>Command</code> and <code>StatusRequest</code> variants need an explicit classification. Review all execution paths for persistent side effects before assigning <code>ReadOnly</code>. Unknown serialized command variants fail deserialization.</p>
+<h2 id="client-lifecycle">Client Lifecycle</h2>
+<p>Open one <code>WardrobeClient</code> for each storage root or remote connection. A path or file URI opens a persistent local engine. A TCP or Unix socket URI opens a persistent server connection. Local clients retain the engine's lock, catalog, drawer cache, indexes, and WAL resources. Remote clients retain their connection and its authentication state.</p>
+<div class="codehilite"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">wardrobe_embedded</span><span class="p">::{</span><span class="n">AccessMode</span><span class="p">,</span><span class="w"> </span><span class="n">Command</span><span class="p">,</span><span class="w"> </span><span class="n">StatusRequest</span><span class="p">,</span><span class="w"> </span><span class="n">WardrobeClient</span><span class="p">};</span>
+
+<span class="k">fn</span><span class="w"> </span><span class="nf">inventory</span><span class="p">(</span><span class="n">client</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">WardrobeClient</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">std</span><span class="p">::</span><span class="n">io</span><span class="p">::</span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="n">request</span><span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="p">[</span>
+<span class="w">        </span><span class="n">StatusRequest</span><span class="p">::</span><span class="n">wardrobes</span><span class="p">().</span><span class="n">into_request</span><span class="p">(),</span>
+<span class="w">        </span><span class="n">StatusRequest</span><span class="p">::</span><span class="n">storage</span><span class="p">().</span><span class="n">into_request</span><span class="p">(),</span>
+<span class="w">    </span><span class="p">]</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="fm">println!</span><span class="p">(</span><span class="s">"{:?}"</span><span class="p">,</span><span class="w"> </span><span class="n">client</span><span class="p">.</span><span class="n">execute_command</span><span class="p">(</span><span class="n">Command</span><span class="p">::</span><span class="n">Status</span><span class="p">(</span><span class="n">request</span><span class="p">))</span><span class="o">?</span><span class="p">);</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="nb">Ok</span><span class="p">(())</span>
+<span class="p">}</span>
+
+<span class="k">fn</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">std</span><span class="p">::</span><span class="n">io</span><span class="p">::</span><span class="nb">Result</span><span class="o">&lt;</span><span class="p">()</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">writer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WardrobeClient</span><span class="p">::</span><span class="n">open</span><span class="p">(</span><span class="s">"./wardrobe"</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="n">inventory</span><span class="p">(</span><span class="o">&amp;</span><span class="n">writer</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="n">writer</span><span class="p">.</span><span class="n">close_checked</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">reader</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WardrobeClient</span><span class="p">::</span><span class="n">open_with_mode</span><span class="p">(</span><span class="s">"file://./wardrobe"</span><span class="p">,</span><span class="w"> </span><span class="n">AccessMode</span><span class="p">::</span><span class="n">ReadOnly</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="n">inventory</span><span class="p">(</span><span class="o">&amp;</span><span class="n">reader</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="n">reader</span><span class="p">.</span><span class="n">close</span><span class="p">();</span>
+
+<span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">remote</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WardrobeClient</span><span class="p">::</span><span class="n">open_with_profile</span><span class="p">(</span>
+<span class="w">        </span><span class="s">"wardrobe://127.0.0.1:24842"</span><span class="p">,</span>
+<span class="w">        </span><span class="s">"./profiles/admin/profile.toml"</span><span class="p">,</span>
+<span class="w">    </span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="n">inventory</span><span class="p">(</span><span class="o">&amp;</span><span class="n">remote</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="w">    </span><span class="n">remote</span><span class="p">.</span><span class="n">close</span><span class="p">();</span>
+<span class="w">    </span><span class="nb">Ok</span><span class="p">(())</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Use <code>WardrobeClient::open("wardrobe+unix:///tmp/wardrobe.sock")</code> for a Unix socket or <code>WardrobeClient::open("wardrobe://127.0.0.1:24842")</code> for explicitly unsecured loopback TCP. With a certificate profile, certificate paths are relative to the profile file and the profile's server name is used for verification. The server remains responsible for authenticating and authorizing each connection.</p>
+<p><code>ReadWrite</code> is the default. Use <code>WardrobeClient::close_checked</code> or <code>WardrobeEngine::close_checked</code> to finalize a writable local database before reopening it read-only or packaging it. Checked close consumes the handle, syncs drawer files and metadata, and checkpoints committed WAL entries for the root and routes opened by the writer before releasing its lock. A returned error means finalization failed, and the handle has closed. For native clients, <code>wardrobe_close_checked</code> provides the same checked close.</p>
+<p>Rust's <code>close</code> and dropping the client release resources. For an existing database that reports pending recovery, open the affected routes with a writable engine to replay their WALs. Python supports context managers, and JavaScript and TypeScript provide an asynchronous <code>close</code>. <a href="https://github.com/totalknowledge/wardrobe/blob/master/bindings/README.md">Binding examples</a></p>
+<h2 id="shared-operation-shape">Shared Operation Shape</h2>
+<p>The canonical data-operation shape is:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">read</span><span class="p">(</span><span class="n">filter</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+<span class="n">upsert</span><span class="p">(</span><span class="n">payload</span><span class="p">,</span><span class="w"> </span><span class="n">filter</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+<span class="n">delete</span><span class="p">(</span><span class="n">filter</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+<span class="n">inspect</span><span class="p">(</span><span class="n">filter</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+<span class="n">count</span><span class="p">(</span><span class="n">filter</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">)</span>
+</code></pre></div>
+
+<p>Where:</p>
+<ul>
+<li>payload is the data being written.</li>
+<li>filter identifies a drawer, record, candidate key, query criteria, or structural target.</li>
+<li>options modifies execution behavior, return shape, safety rules, traversal, hydration, sorting, limits, or diagnostic depth.</li>
+</ul>
+<p>upsert is the only RUDIC operation whose first argument is payload.</p>
+<p>read, delete, inspect, and count use filter as their first argument.</p>
+<p>options is always optional.</p>
+<h2 id="record-operations">Record Operations</h2>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">upsert</span><span class="o">&lt;</span><span class="n">P</span><span class="p">,</span><span class="w"> </span><span class="n">F</span><span class="p">,</span><span class="w"> </span><span class="n">O</span><span class="o">&gt;</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">payload</span><span class="p">:</span><span class="w"> </span><span class="nc">P</span><span class="p">,</span><span class="w"> </span><span class="n">filter</span><span class="p">:</span><span class="w"> </span><span class="nc">F</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">:</span><span class="w"> </span><span class="nc">O</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">UpsertResult</span><span class="o">&gt;</span>
+<span class="k">where</span>
+<span class="n">P</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">Value</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="n">F</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">OperationFilter</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="n">O</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span>
+
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">read</span><span class="o">&lt;</span><span class="n">F</span><span class="p">,</span><span class="w"> </span><span class="n">O</span><span class="o">&gt;</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">filter</span><span class="p">:</span><span class="w"> </span><span class="nc">F</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">:</span><span class="w"> </span><span class="nc">O</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">ReadResult</span><span class="o">&gt;</span>
+<span class="k">where</span>
+<span class="n">F</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">OperationFilter</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="n">O</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span>
+
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">delete</span><span class="o">&lt;</span><span class="n">F</span><span class="p">,</span><span class="w"> </span><span class="n">O</span><span class="o">&gt;</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">filter</span><span class="p">:</span><span class="w"> </span><span class="nc">F</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">:</span><span class="w"> </span><span class="nc">O</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">DeleteResult</span><span class="o">&gt;</span>
+<span class="k">where</span>
+<span class="n">F</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">OperationFilter</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="n">O</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span>
+
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">inspect</span><span class="o">&lt;</span><span class="n">F</span><span class="p">,</span><span class="w"> </span><span class="n">O</span><span class="o">&gt;</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">filter</span><span class="p">:</span><span class="w"> </span><span class="nc">F</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">:</span><span class="w"> </span><span class="nc">O</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">InspectResult</span><span class="o">&gt;</span>
+<span class="k">where</span>
+<span class="n">F</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">OperationFilter</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="n">O</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span>
+
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">count</span><span class="o">&lt;</span><span class="n">F</span><span class="p">,</span><span class="w"> </span><span class="n">O</span><span class="o">&gt;</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">filter</span><span class="p">:</span><span class="w"> </span><span class="nc">F</span><span class="p">,</span><span class="w"> </span><span class="n">options</span><span class="p">:</span><span class="w"> </span><span class="nc">O</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="kt">usize</span><span class="o">&gt;</span>
+<span class="k">where</span>
+<span class="n">F</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">OperationFilter</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="n">O</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span>
+</code></pre></div>
+
+<p>Convenience conversions are implemented, but the public model remains payload, filter, and options.</p>
+<h2 id="upsert">Upsert</h2>
+<p>upsert accepts either a single JSON object or a JSON array of objects.</p>
+<div class="codehilite"><pre><span></span><code><span class="n">client</span><span class="p">.</span><span class="n">upsert</span><span class="p">(</span>
+<span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s">"@book:123"</span><span class="p">,</span><span class="w"> </span><span class="s">"title"</span><span class="p">:</span><span class="w"> </span><span class="s">"The Hobbit"</span><span class="p">}),</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">none</span><span class="p">(),</span>
+<span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="n">client</span><span class="p">.</span><span class="n">upsert</span><span class="p">(</span>
+<span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"title"</span><span class="p">:</span><span class="w"> </span><span class="s">"The Hobbit"</span><span class="p">}),</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"book"</span><span class="p">),</span>
+<span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="n">client</span><span class="p">.</span><span class="n">upsert</span><span class="p">(</span>
+<span class="n">json</span><span class="o">!</span><span class="p">([</span>
+<span class="p">{</span><span class="s">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s">"@book:123"</span><span class="p">,</span><span class="w"> </span><span class="s">"title"</span><span class="p">:</span><span class="w"> </span><span class="s">"The Hobbit"</span><span class="p">},</span>
+<span class="p">{</span><span class="s">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s">"@book:456"</span><span class="p">,</span><span class="w"> </span><span class="s">"title"</span><span class="p">:</span><span class="w"> </span><span class="s">"Dune"</span><span class="p">}</span>
+<span class="p">]),</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">none</span><span class="p">(),</span>
+<span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<p>upsert returns stored pointers in input order.</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">UpsertResult</span><span class="w"> </span><span class="p">{</span>
+<span class="n">Pointers</span><span class="p">(</span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">),</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>A single-object upsert still returns a one-item pointer list.</p>
+<p>Wardrobe should not expose a separate public bulk_upsert method. Array payloads are bulk upserts.</p>
+<h2 id="pointer-and-id-resolution">Pointer And ID Resolution</h2>
+<p>Wardrobe pointer parsing must distinguish:</p>
+<div class="codehilite"><pre><span></span><code>@book drawer-only pointer
+@book:123 fully qualified record pointer
+123 local record id
+</code></pre></div>
+
+<p>Internal parsing is centralized so upsert, read, delete, routing, and hydration use the same pointer semantics.</p>
+<p>Resolution rules:</p>
+<ul>
+<li>_id: "@book:123" means update or create record 123 in drawer book.</li>
+<li>_id: "@book" means create a new record in drawer book.</li>
+<li>_id: "123" requires a drawer from the filter and means update or create record 123 in that drawer.</li>
+<li>Missing _id requires a drawer from the filter and means create a new record.</li>
+<li>Missing _id with no drawer context is invalid.</li>
+<li>Conflicting drawer information between payload and filter is invalid unless an explicit future option defines override behavior.</li>
+</ul>
+<h2 id="operationfilter">OperationFilter</h2>
+<p>OperationFilter is the canonical target/filter input for read, upsert, delete, inspect, and count.</p>
+<p>It may represent:</p>
+<ul>
+<li>no filter</li>
+<li>drawer target</li>
+<li>record pointer target</li>
+<li>candidate-key filter</li>
+<li>query filter</li>
+<li>multiple filters</li>
+</ul>
+<p>Current public shape:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">OperationFilter</span><span class="w"> </span><span class="p">{</span>
+<span class="nb">None</span><span class="p">,</span>
+<span class="n">Drawer</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<span class="n">Pointer</span><span class="p">(</span><span class="nb">String</span><span class="p">),</span>
+<span class="n">Query</span><span class="p">(</span><span class="n">Value</span><span class="p">),</span>
+<span class="n">Many</span><span class="p">(</span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">OperationFilter</span><span class="o">&gt;</span><span class="p">),</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Common constructors:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">OperationFilter</span><span class="p">::</span><span class="n">none</span><span class="p">()</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"book"</span><span class="p">)</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">pointer</span><span class="p">(</span><span class="s">"@book:123"</span><span class="p">)</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">query</span><span class="p">(</span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"isbn"</span><span class="p">:</span><span class="w"> </span><span class="s">"9780000000000"</span><span class="p">}))</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">many</span><span class="p">(</span><span class="fm">vec!</span><span class="p">[</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">pointer</span><span class="p">(</span><span class="s">"@book:123"</span><span class="p">),</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">pointer</span><span class="p">(</span><span class="s">"@book:456"</span><span class="p">),</span>
+<span class="p">])</span>
+</code></pre></div>
+
+<p>Supported JSON-equivalent filter shapes:</p>
+<div class="codehilite"><pre><span></span><code><span class="s2">"@book:123"</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="s2">"@book"</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="s2">"book"</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="p">{</span><span class="w"> </span><span class="nt">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"@book:123"</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="p">{</span><span class="w"> </span><span class="nt">"drawer"</span><span class="p">:</span><span class="w"> </span><span class="s2">"book"</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="p">{</span><span class="w"> </span><span class="nt">"isbn"</span><span class="p">:</span><span class="w"> </span><span class="s2">"9780000000000"</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="p">[</span>
+<span class="s2">"@book:123"</span><span class="p">,</span>
+<span class="s2">"@book:456"</span>
+<span class="p">]</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="p">{}</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="p">[]</span>
+</code></pre></div>
+
+<p>Rules:</p>
+<ul>
+<li>String full pointer means exact record target.</li>
+<li>String drawer pointer means drawer target.</li>
+<li>Object with _id means exact or partial pointer target.</li>
+<li>Object with drawer means drawer target.</li>
+<li>Object without _id or drawer means query/candidate filter.</li>
+<li>Array means multiple filters.</li>
+<li>Empty object means no filter.</li>
+<li>Empty array means no filter.</li>
+<li>Empty filter is valid only when the operation can infer enough context elsewhere.</li>
+</ul>
+<h2 id="operationoptions">OperationOptions</h2>
+<p>OperationOptions modifies execution without changing the operation verb.</p>
+<p>Current public shape:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">OperationOptions</span><span class="w"> </span><span class="p">{</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">multi</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">bool</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">atomic</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">bool</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">create_if_missing</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">bool</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">return_shape</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">ReturnShape</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">hydrate</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">bool</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">exclude_hydration</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">projection</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">limit</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">usize</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">offset</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">usize</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">order_by</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">order_direction</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">OrderDirection</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">cursor</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">page</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">usize</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">page_size</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">usize</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">include_diagnostics</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="kt">bool</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Serialized JSON equivalent:</p>
+<div class="codehilite"><pre><span></span><code><span class="p">{</span>
+<span class="nt">"multi"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<span class="nt">"atomic"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="nt">"create_if_missing"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="nt">"return_shape"</span><span class="p">:</span><span class="w"> </span><span class="s2">"default"</span><span class="p">,</span>
+<span class="nt">"hydrate"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="nt">"limit"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span>
+<span class="nt">"offset"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="nt">"order_by"</span><span class="p">:</span><span class="w"> </span><span class="s2">"name"</span><span class="p">,</span>
+<span class="nt">"order_direction"</span><span class="p">:</span><span class="w"> </span><span class="s2">"asc"</span><span class="p">,</span>
+<span class="nt">"cursor"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+<span class="nt">"page"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<span class="nt">"page_size"</span><span class="p">:</span><span class="w"> </span><span class="mi">25</span><span class="p">,</span>
+<span class="nt">"include_diagnostics"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Rules:</p>
+<ul>
+<li>Missing options use documented defaults.</li>
+<li>Unknown options should produce a clear invalid input error.</li>
+<li>Options must be normalized before execution reaches drawer-level operations.</li>
+<li>Cursor and page pagination require <code>order_by</code> so ordering is deterministic; <code>_id</code> is the stable tie-breaker.</li>
+<li><code>page</code> is one-based and <code>page_size</code> defaults to <code>100</code> when either cursor or page pagination is requested.</li>
+<li>Cursor/page pagination cannot be combined with <code>limit</code> or <code>offset</code>.</li>
+</ul>
+<h2 id="read">Read</h2>
+<p>read retrieves records, record pointers, or existence-style results depending on options.</p>
+<p>Examples:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">client</span><span class="p">.</span><span class="n">read</span><span class="p">(</span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"book"</span><span class="p">),</span><span class="w"> </span><span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="n">client</span><span class="p">.</span><span class="n">read</span><span class="p">(</span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">pointer</span><span class="p">(</span><span class="s">"@book:123"</span><span class="p">),</span><span class="w"> </span><span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="n">client</span><span class="p">.</span><span class="n">read</span><span class="p">(</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">query_in</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"author"</span><span class="p">:</span><span class="w"> </span><span class="s">"Tolkien"</span><span class="p">})),</span>
+<span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<p>With options:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">client</span><span class="p">.</span><span class="n">read</span><span class="p">(</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">query_in</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"author"</span><span class="p">:</span><span class="w"> </span><span class="s">"Tolkien"</span><span class="p">})),</span>
+<span class="n">OperationOptions</span><span class="p">::</span><span class="n">new</span><span class="p">()</span>
+<span class="p">.</span><span class="n">limit</span><span class="p">(</span><span class="mi">25</span><span class="p">)</span>
+<span class="p">.</span><span class="n">offset</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<span class="p">.</span><span class="n">order_by</span><span class="p">(</span><span class="s">"title"</span><span class="p">)</span>
+<span class="p">.</span><span class="n">order_direction</span><span class="p">(</span><span class="n">OrderDirection</span><span class="p">::</span><span class="n">Ascending</span><span class="p">),</span>
+<span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<p>Page-based navigation:</p>
+<div class="codehilite"><pre><span></span><code><span class="kd">let</span><span class="w"> </span><span class="n">page</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">client</span><span class="p">.</span><span class="n">read</span><span class="p">(</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">query_in</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"author"</span><span class="p">:</span><span class="w"> </span><span class="s">"Tolkien"</span><span class="p">})),</span>
+<span class="n">OperationOptions</span><span class="p">::</span><span class="n">new</span><span class="p">()</span>
+<span class="p">.</span><span class="n">order_by</span><span class="p">(</span><span class="s">"title"</span><span class="p">)</span>
+<span class="p">.</span><span class="n">page</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="p">.</span><span class="n">page_size</span><span class="p">(</span><span class="mi">25</span><span class="p">),</span>
+<span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<p>Current result shape:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">ReadResult</span><span class="w"> </span><span class="p">{</span>
+<span class="n">Records</span><span class="p">(</span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Value</span><span class="o">&gt;</span><span class="p">),</span>
+<span class="n">Page</span><span class="p">(</span><span class="n">PaginatedReadResult</span><span class="p">),</span>
+<span class="n">Record</span><span class="p">(</span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">Value</span><span class="o">&gt;</span><span class="p">),</span>
+<span class="n">Pointers</span><span class="p">(</span><span class="nb">Vec</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">),</span>
+<span class="n">Exists</span><span class="p">(</span><span class="kt">bool</span><span class="p">),</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><code>PaginatedReadResult</code> contains <code>records</code> and <code>pagination</code>. The metadata includes <code>next_cursor</code>, <code>has_more</code>, the effective page when page navigation was used, and <code>page_size</code>. Pass <code>next_cursor</code> back with the same <code>order_by</code> and <code>order_direction</code> to continue a cursor traversal. <code>count</code> applies the same query modifiers and returns the number of records in the selected page.</p>
+<p>Rules:</p>
+<ul>
+<li>Full record pointer returns ReadResult::Record.</li>
+<li>Drawer target returns ReadResult::Records.</li>
+<li>Query filter returns ReadResult::Records.</li>
+<li>Options may request pointers instead of hydrated records.</li>
+<li>Hydration should default to the current public behavior unless explicitly changed by options.</li>
+</ul>
+<h2 id="upsert-rules">Upsert Rules</h2>
+<p>Single object:</p>
+<ul>
+<li>Object with _id: "@book:123" can resolve drawer and record without filter.</li>
+<li>Object with _id: "@book" can resolve drawer and create a new record.</li>
+<li>Object with _id: "123" requires a drawer filter.</li>
+<li>Object with no _id requires a drawer filter.</li>
+</ul>
+<p>Array:</p>
+<ul>
+<li>Array with drawer filter applies that drawer to unqualified items.</li>
+<li>Array without drawer filter requires every item to resolve its own drawer.</li>
+<li>Mixed-drawer arrays are allowed when every item can resolve a drawer.</li>
+<li>Mixed-drawer arrays should preserve one logical operation boundary.</li>
+<li>If any item cannot resolve a drawer, the whole operation is invalid.</li>
+</ul>
+<p>Candidate-key filter:</p>
+<ul>
+<li>If matching records exist, update matching records according to multi.</li>
+<li>If no records match, create only when create_if_missing permits it.</li>
+<li>If multiple records match and multi is false, return an error.</li>
+</ul>
+<h2 id="delete">Delete</h2>
+<p>delete removes records only. It does not remove wardrobes, bays, drawers, indexes, rules, users, permissions, or other structures.</p>
+<p>Examples:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">client</span><span class="p">.</span><span class="n">delete</span><span class="p">(</span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">pointer</span><span class="p">(</span><span class="s">"@book:123"</span><span class="p">),</span><span class="w"> </span><span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="n">client</span><span class="p">.</span><span class="n">delete</span><span class="p">(</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">query_in</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"author"</span><span class="p">:</span><span class="w"> </span><span class="s">"Tolkien"</span><span class="p">})),</span>
+<span class="n">OperationOptions</span><span class="p">::</span><span class="n">new</span><span class="p">().</span><span class="n">multi</span><span class="p">(</span><span class="kc">true</span><span class="p">),</span>
+<span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<p>Current result shape:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DeleteResult</span><span class="w"> </span><span class="p">{</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">deleted</span><span class="p">:</span><span class="w"> </span><span class="kt">usize</span><span class="p">,</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Rules:</p>
+<ul>
+<li>Full record pointer deletes one record.</li>
+<li>Query filter deletes matching records according to safety options.</li>
+<li>Drawer-only target without a query is rejected unless a future explicit destructive option is added.</li>
+<li>Delete rules, cascades, restrict, and set-null behavior must remain equivalent to deleting the same records individually.</li>
+<li>delete returns the exact number of records removed.</li>
+</ul>
+<h2 id="inspect">Inspect</h2>
+<p>inspect returns diagnostic information about records, filters, drawers, storage, indexes, metadata, or execution plans.</p>
+<p>Examples:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">client</span><span class="p">.</span><span class="n">inspect</span><span class="p">(</span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"book"</span><span class="p">),</span><span class="w"> </span><span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="n">client</span><span class="p">.</span><span class="n">inspect</span><span class="p">(</span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">pointer</span><span class="p">(</span><span class="s">"@book:123"</span><span class="p">),</span><span class="w"> </span><span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="n">client</span><span class="p">.</span><span class="n">inspect</span><span class="p">(</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">query_in</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"author"</span><span class="p">:</span><span class="w"> </span><span class="s">"Tolkien"</span><span class="p">})),</span>
+<span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<p>Current result shape:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">InspectResult</span><span class="w"> </span><span class="p">{</span>
+<span class="n">Drawer</span><span class="p">(</span><span class="n">DrawerInspectionMetrics</span><span class="p">),</span>
+<span class="n">Record</span><span class="p">(</span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">Value</span><span class="o">&gt;</span><span class="p">),</span>
+<span class="n">Query</span><span class="p">(</span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">Value</span><span class="o">&gt;</span><span class="p">),</span>
+<span class="n">Storage</span><span class="p">(</span><span class="n">StorageDiagnosis</span><span class="p">),</span>
+<span class="n">Path</span><span class="p">(</span><span class="n">CheckReport</span><span class="p">),</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Rules:</p>
+<ul>
+<li>Drawer target returns drawer/storage/index/metadata diagnostics.</li>
+<li>Record pointer may return record-level diagnostics where supported.</li>
+<li>Query filter may return query path, index usage, candidate count, or storage impact.</li>
+<li>Inspect must not mutate records.</li>
+</ul>
+<h2 id="count">Count</h2>
+<p>count returns the number of records matching a drawer, pointer, or query filter.</p>
+<p>Examples:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">client</span><span class="p">.</span><span class="n">count</span><span class="p">(</span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"book"</span><span class="p">),</span><span class="w"> </span><span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="n">client</span><span class="p">.</span><span class="n">count</span><span class="p">(</span>
+<span class="n">OperationFilter</span><span class="p">::</span><span class="n">query_in</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"author"</span><span class="p">:</span><span class="w"> </span><span class="s">"Tolkien"</span><span class="p">})),</span>
+<span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="n">OperationOptions</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<p>Rules:</p>
+<ul>
+<li>Drawer target counts records in that drawer.</li>
+<li>Query filter counts matching records.</li>
+<li>Pointer target returns 1 if present and 0 if missing.</li>
+<li>Count should use indexed candidate paths where possible.</li>
+</ul>
+<h2 id="execution-normalization">Execution Normalization</h2>
+<p>Before executing a RUDIC operation, Wardrobe normalizes filters and options into an explicit internal selection.</p>
+<p>Rules:</p>
+<ul>
+<li>Public methods should normalize early.</li>
+<li>Drawer-level storage methods should receive explicit drawer/id/filter values.</li>
+<li>Pointer parsing and drawer inference should not be duplicated across command handlers.</li>
+<li>CLI, client, engine, and server protocol should all converge on the same normalized operation model.</li>
+</ul>
+<h2 id="structural-operations">Structural Operations</h2>
+<p>Structural operations use CAD:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">create</span><span class="o">&lt;</span><span class="n">C</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">CreateRequest</span><span class="o">&gt;&gt;</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">request</span><span class="p">:</span><span class="w"> </span><span class="nc">C</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">CreateResult</span><span class="o">&gt;</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">alter</span><span class="o">&lt;</span><span class="n">A</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">AlterRequest</span><span class="o">&gt;&gt;</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">request</span><span class="p">:</span><span class="w"> </span><span class="nc">A</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">Value</span><span class="o">&gt;</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">drop</span><span class="o">&lt;</span><span class="n">D</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">DropRequest</span><span class="o">&gt;&gt;</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">request</span><span class="p">:</span><span class="w"> </span><span class="nc">D</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">Value</span><span class="o">&gt;</span>
+</code></pre></div>
+
+<p>create creates structures and administrative resources.</p>
+<p>alter modifies structures, schema rules, metadata, and administrative state.</p>
+<p>drop removes structures and administrative resources.</p>
+<p>delete is reserved for records.</p>
+<h2 id="create-requests">Create Requests</h2>
+<p>Common creation requests:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">CreateRequest</span><span class="p">::</span><span class="n">wardrobe</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">)</span>
+<span class="n">CreateRequest</span><span class="p">::</span><span class="n">bay</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">)</span>
+<span class="n">CreateRequest</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">,</span><span class="w"> </span><span class="s">"book"</span><span class="p">)</span>
+<span class="n">CreateRequest</span><span class="p">::</span><span class="n">tenant_route</span><span class="p">(</span><span class="s">"tenant_a"</span><span class="p">,</span><span class="w"> </span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"tenant_a/catalog/public"</span><span class="p">)</span>
+<span class="n">CreateRequest</span><span class="p">::</span><span class="n">user</span><span class="p">(</span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"username"</span><span class="p">:</span><span class="w"> </span><span class="s">"admin"</span><span class="p">}))</span>
+</code></pre></div>
+
+<p>Terminology note: Rust request types use database/schema/drawer. The CLI presents the same structure as wardrobe/bay/drawer.</p>
+<p>Current shape:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">CreateRequest</span><span class="w"> </span><span class="p">{</span>
+<span class="n">Wardrobe</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="n">Bay</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">bay_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="n">Drawer</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">bay_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">drawer_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="n">TenantRoute</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">tenant_id</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">location</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="n">User</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">payload</span><span class="p">:</span><span class="w"> </span><span class="nc">Value</span><span class="w"> </span><span class="p">},</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Creation returns <code>CreateResult::StorageInventory</code> for structural resources and <code>CreateResult::Admin</code> for administrative resources.</p>
+<h2 id="alter-requests">Alter Requests</h2>
+<p>Schema rule changes use alter.</p>
+<p>Examples:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">AlterRequest</span><span class="p">::</span><span class="n">schema_rule</span><span class="p">(</span>
+<span class="s">"book"</span><span class="p">,</span>
+<span class="s">"alter"</span><span class="p">,</span>
+<span class="s">"index"</span><span class="p">,</span>
+<span class="s">"author_id"</span><span class="p">,</span>
+<span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s">"index"</span><span class="p">})</span>
+<span class="p">)</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="n">AlterRequest</span><span class="p">::</span><span class="n">schema_rule</span><span class="p">(</span>
+<span class="s">"book"</span><span class="p">,</span>
+<span class="s">"alter"</span><span class="p">,</span>
+<span class="s">"constraint"</span><span class="p">,</span>
+<span class="s">"isbn"</span><span class="p">,</span>
+<span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s">"unique"</span><span class="p">})</span>
+<span class="p">)</span>
+</code></pre></div>
+
+<p>Current shape:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">AlterRequest</span><span class="w"> </span><span class="p">{</span>
+<span class="n">SchemaRule</span><span class="w"> </span><span class="p">{</span>
+<span class="n">drawer_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="n">action</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="n">kind</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="n">field_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="n">payload</span><span class="p">:</span><span class="w"> </span><span class="nc">Value</span><span class="p">,</span>
+<span class="p">},</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Rules:</p>
+<ul>
+<li>alter replaces public manage_schema.</li>
+<li>alter should cover indexes, keys, constraints, triggers, relationships, and cascade-delete rules.</li>
+<li>alter should not directly mutate records.</li>
+</ul>
+<h2 id="drop-requests">Drop Requests</h2>
+<p>Examples:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">DropRequest</span><span class="p">::</span><span class="n">wardrobe</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">)</span>
+<span class="n">DropRequest</span><span class="p">::</span><span class="n">bay</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">)</span>
+<span class="n">DropRequest</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">,</span><span class="w"> </span><span class="s">"book"</span><span class="p">)</span>
+<span class="n">DropRequest</span><span class="p">::</span><span class="n">schema_rule</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="s">"index"</span><span class="p">,</span><span class="w"> </span><span class="s">"author_id"</span><span class="p">,</span><span class="w"> </span><span class="n">json</span><span class="o">!</span><span class="p">({}))</span>
+<span class="n">DropRequest</span><span class="p">::</span><span class="n">user</span><span class="p">(</span><span class="s">"admin"</span><span class="p">)</span>
+</code></pre></div>
+
+<p>Current shape:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">DropRequest</span><span class="w"> </span><span class="p">{</span>
+<span class="n">Wardrobe</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="n">Bay</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">bay_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="n">Drawer</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">bay_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">drawer_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="n">SchemaRule</span><span class="w"> </span><span class="p">{</span>
+<span class="n">drawer_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="n">kind</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="n">field_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="n">payload</span><span class="p">:</span><span class="w"> </span><span class="nc">Value</span><span class="p">,</span>
+<span class="p">},</span>
+<span class="n">User</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">username</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Rules:</p>
+<ul>
+<li>drop removes structures or admin resources.</li>
+<li>drop must not be used for record deletion.</li>
+<li>delete must not be used for structural deletion.</li>
+</ul>
+<h2 id="maintenance-and-recovery">Maintenance And Recovery</h2>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">compact</span><span class="o">&lt;</span><span class="n">C</span><span class="p">:</span><span class="w"> </span><span class="nb">Into</span><span class="o">&lt;</span><span class="n">CompactRequest</span><span class="o">&gt;&gt;</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">request</span><span class="p">:</span><span class="w"> </span><span class="nc">C</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">VacuumReport</span><span class="o">&gt;</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">backup</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">source_path</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">BackupArchive</span><span class="o">&gt;</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">restore</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">destination_path</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">archive</span><span class="p">:</span><span class="w"> </span><span class="nc">BackupArchive</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">RestoreReport</span><span class="o">&gt;</span>
+</code></pre></div>
+
+<p><code>compact</code> is the Rust maintenance operation. The CLI accepts a wardrobe, bay, or drawer path and fans broader scopes out to drawer compaction calls.</p>
+<p>Compaction examples:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">CompactRequest</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"book"</span><span class="p">)</span>
+<span class="n">CompactRequest</span><span class="p">::</span><span class="n">drawer_with_mode</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="n">CompactMode</span><span class="p">::</span><span class="n">Migrate</span><span class="p">)</span>
+</code></pre></div>
+
+<p>Current shape:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">CompactRequest</span><span class="w"> </span><span class="p">{</span>
+<span class="n">Drawer</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">drawer_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">mode</span><span class="p">:</span><span class="w"> </span><span class="nc">CompactMode</span><span class="w"> </span><span class="p">},</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">CompactMode</span><span class="w"> </span><span class="p">{</span>
+<span class="n">Vacuum</span><span class="p">,</span>
+<span class="n">Migrate</span><span class="p">,</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Backup and restore examples:</p>
+<div class="codehilite"><pre><span></span><code><span class="kd">let</span><span class="w"> </span><span class="n">archive</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">client</span><span class="p">.</span><span class="n">backup</span><span class="p">(</span><span class="s">"catalog/public"</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="n">client</span><span class="p">.</span><span class="n">restore</span><span class="p">(</span><span class="s">"catalog/public-copy"</span><span class="p">,</span><span class="w"> </span><span class="n">archive</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<h2 id="administration">Administration</h2>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">grant</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">request</span><span class="p">:</span><span class="w"> </span><span class="nc">PermissionRequest</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">Value</span><span class="o">&gt;</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">revoke</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">request</span><span class="p">:</span><span class="w"> </span><span class="nc">PermissionRequest</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">Value</span><span class="o">&gt;</span>
+</code></pre></div>
+
+<p>Example:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">PermissionRequest</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="s">"admin"</span><span class="p">,</span><span class="w"> </span><span class="s">"catalog/public:rud"</span><span class="p">)</span>
+</code></pre></div>
+
+<p>Current shape:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">PermissionRequest</span><span class="w"> </span><span class="p">{</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">username</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">permission_scope</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">scope</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">PermissionScopeDescriptor</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="p">}</span>
+
+<span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">PermissionScopeDescriptor</span><span class="w"> </span><span class="p">{</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">rights</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Rules:</p>
+<ul>
+<li>User creation uses create(CreateRequest::user(...)).</li>
+<li>User removal uses drop(DropRequest::user(...)).</li>
+<li>Permission grant uses grant.</li>
+<li>Permission revoke uses revoke.</li>
+<li>Embedded <code>WardrobeClient</code> calls reject server access-control administration.</li>
+</ul>
+<h2 id="status">Status</h2>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">status</span><span class="o">&lt;</span><span class="n">S</span><span class="p">:</span><span class="w"> </span><span class="nc">StatusRequestOutput</span><span class="o">&gt;</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">request</span><span class="p">:</span><span class="w"> </span><span class="nc">S</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="n">S</span><span class="p">::</span><span class="n">Output</span><span class="o">&gt;</span>
+</code></pre></div>
+
+<p>Common status requests:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">StatusRequest</span><span class="p">::</span><span class="n">tenants</span><span class="p">()</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">wardrobes</span><span class="p">()</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">bays</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">)</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">drawers</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">)</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">wal</span><span class="p">(</span><span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">)</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">storage</span><span class="p">()</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">path</span><span class="p">(</span><span class="s">"catalog/public/book"</span><span class="p">)</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">drawer_names</span><span class="p">()</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">cached_drawer_count</span><span class="p">()</span>
+</code></pre></div>
+
+<p>Current request variants:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">StatusRequest</span><span class="w"> </span><span class="p">{</span>
+<span class="n">Tenants</span><span class="p">,</span>
+<span class="n">Wardrobes</span><span class="p">,</span>
+<span class="n">Bays</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="n">Drawers</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">bay_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="n">Wal</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="w"> </span><span class="p">},</span>
+<span class="n">Storage</span><span class="p">,</span>
+<span class="n">Path</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
+<span class="n">DrawerNames</span><span class="p">,</span>
+<span class="n">CachedDrawerCount</span><span class="p">,</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Typed status requests return their payloads directly:</p>
+<div class="codehilite"><pre><span></span><code>tenants             -&gt; Vec&lt;String&gt;
+databases           -&gt; Vec&lt;StorageInventory&gt;
+schemas             -&gt; Vec&lt;String&gt;
+drawers             -&gt; Vec&lt;StorageInventory&gt;
+wal                 -&gt; WalVerification
+storage             -&gt; StorageDiagnosis
+path                -&gt; CheckReport
+drawer_names        -&gt; Vec&lt;String&gt;
+cached_drawer_count -&gt; usize
+</code></pre></div>
+
+<p>The serialized command result uses a raw status payload, such as
+<code>{"status":[...]}</code>, without <code>Wardrobes</code>, <code>Bays</code>, or <code>Drawers</code> variant tags.
+Passing a raw <code>StatusRequest</code> rather than a typed constructor returns <code>serde_json::Value</code> for low-level protocol integration.</p>
+<h2 id="native-wardrobe-client">Native Wardrobe Client</h2>
+<p>The public <code>wardrobe-client.h</code> header defines the C ABI for the Wardrobe Client. Open a local <code>ReadWrite</code> or <code>ReadOnly</code> handle with <code>wardrobe_open</code>, execute canonical JSON commands with <code>wardrobe_execute</code> or canonical BSON commands with <code>wardrobe_execute_bson</code>, and close the handle with <code>wardrobe_close</code>. Remote access to Wardrobe Server uses the same handle API and supports <code>ReadWrite</code> JSON commands.</p>
+<p>Serialize calls on each handle and synchronize close with any thread that uses it. Open can report an owned JSON error through its optional output pointer. <code>wardrobe_execute</code> returns an owned JSON result or an object with an <code>error</code> field; release it with <code>wardrobe_free_string</code>. <code>wardrobe_execute_bson</code> accepts an explicit command buffer pointer and byte length (preserving embedded zero bytes), writes a caller-owned BSON result buffer and byte length on success (returning <code>1</code>), or writes an owned JSON error string to <code>out_error</code> on failure (returning <code>0</code>). Release BSON result buffers with <code>wardrobe_free_bytes(result, result_length)</code> and error strings with <code>wardrobe_free_string</code>. Both owned results and error strings can outlive the handle. <a href="https://github.com/totalknowledge/wardrobe/blob/master/bindings/c/include/wardrobe-client.h">Public header and pointer contract</a> · <a href="https://github.com/totalknowledge/wardrobe/blob/master/bindings/c/README.md">Native distribution and linking</a></p>
+<h2 id="native-binary-and-bson-client-examples">Native Binary and BSON Client Examples</h2>
+<p>Native binary values and BSON command execution are available on local persistent clients without converting binary payloads into JSON byte arrays or Base64 strings. Remote TCP and Unix-socket transport currently carries JSON frames only; remote BSON execution and remote commands containing native binary values return an explicit unsupported error rather than silently converting binary payloads into JSON.</p>
+<h3 id="c">C</h3>
+<div class="codehilite"><pre><span></span><code><span class="kt">uint8_t</span><span class="w"> </span><span class="o">*</span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">NULL</span><span class="p">;</span>
+<span class="kt">size_t</span><span class="w"> </span><span class="n">result_length</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">error</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">NULL</span><span class="p">;</span>
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">wardrobe_execute_bson</span><span class="p">(</span><span class="n">client</span><span class="p">,</span><span class="w"> </span><span class="n">command_bson</span><span class="p">,</span><span class="w"> </span><span class="n">command_length</span><span class="p">,</span>
+<span class="w">                          </span><span class="o">&amp;</span><span class="n">result</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">result_length</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">error</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="cm">/* Consume result[0..result_length] as a BSON CommandResult document. */</span>
+<span class="w">    </span><span class="n">wardrobe_free_bytes</span><span class="p">(</span><span class="n">result</span><span class="p">,</span><span class="w"> </span><span class="n">result_length</span><span class="p">);</span>
+<span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span><span class="w"> </span><span class="s">"Wardrobe error: %s</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span><span class="w"> </span><span class="n">error</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">error</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="s">"unknown"</span><span class="p">);</span>
+<span class="w">    </span><span class="n">wardrobe_free_string</span><span class="p">(</span><span class="n">error</span><span class="p">);</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<h3 id="rust">Rust</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">wardrobe_embedded</span><span class="p">::{</span>
+<span class="w">    </span><span class="n">Binary</span><span class="p">,</span><span class="w"> </span><span class="n">BinarySubtype</span><span class="p">,</span><span class="w"> </span><span class="n">Command</span><span class="p">,</span><span class="w"> </span><span class="n">DocumentMap</span><span class="p">,</span><span class="w"> </span><span class="n">DocumentValue</span><span class="p">,</span><span class="w"> </span><span class="n">OperationFilter</span><span class="p">,</span>
+<span class="w">    </span><span class="n">OperationOptions</span><span class="p">,</span><span class="w"> </span><span class="n">ReadResult</span><span class="p">,</span><span class="w"> </span><span class="n">WardrobeClient</span><span class="p">,</span>
+<span class="p">};</span>
+
+<span class="kd">let</span><span class="w"> </span><span class="n">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WardrobeClient</span><span class="p">::</span><span class="n">open</span><span class="p">(</span><span class="s">"./wardrobe-data"</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">resource</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">DocumentMap</span><span class="p">::</span><span class="n">new</span><span class="p">();</span>
+<span class="n">resource</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">"_id"</span><span class="p">.</span><span class="n">into</span><span class="p">(),</span><span class="w"> </span><span class="n">DocumentValue</span><span class="p">::</span><span class="nb">String</span><span class="p">(</span><span class="s">"@resource:shader"</span><span class="p">.</span><span class="n">into</span><span class="p">()));</span>
+<span class="n">resource</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span>
+<span class="w">    </span><span class="s">"contents"</span><span class="p">.</span><span class="n">into</span><span class="p">(),</span>
+<span class="w">    </span><span class="n">DocumentValue</span><span class="p">::</span><span class="n">binary_with_subtype</span><span class="p">(</span><span class="n">BinarySubtype</span><span class="p">::</span><span class="n">UserDefined</span><span class="p">(</span><span class="mh">0x80</span><span class="p">),</span><span class="w"> </span><span class="fm">vec!</span><span class="p">[</span><span class="mh">0x00</span><span class="p">,</span><span class="w"> </span><span class="mh">0xFF</span><span class="p">,</span><span class="w"> </span><span class="mh">0x80</span><span class="p">]),</span>
+<span class="p">);</span>
+<span class="n">client</span><span class="p">.</span><span class="n">execute_command</span><span class="p">(</span><span class="n">Command</span><span class="p">::</span><span class="n">Upsert</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">payload</span><span class="p">:</span><span class="w"> </span><span class="nc">DocumentValue</span><span class="p">::</span><span class="n">Object</span><span class="p">(</span><span class="n">resource</span><span class="p">),</span>
+<span class="w">    </span><span class="n">filter</span><span class="p">:</span><span class="w"> </span><span class="nc">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"resource"</span><span class="p">),</span>
+<span class="w">    </span><span class="n">options</span><span class="p">:</span><span class="w"> </span><span class="nc">OperationOptions</span><span class="p">::</span><span class="n">default</span><span class="p">(),</span>
+<span class="p">})</span><span class="o">?</span><span class="p">;</span>
+<span class="kd">let</span><span class="w"> </span><span class="n">bson_result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">client</span><span class="p">.</span><span class="n">execute_bson</span><span class="p">(</span><span class="o">&amp;</span><span class="n">read_command_bson</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<h3 id="python">Python</h3>
+<div class="codehilite"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">wardrobe_client</span><span class="w"> </span><span class="kn">import</span> <span class="n">WardrobeClient</span>
+
+<span class="k">with</span> <span class="n">WardrobeClient</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"./wardrobe-data"</span><span class="p">)</span> <span class="k">as</span> <span class="n">client</span><span class="p">:</span>
+    <span class="n">client</span><span class="o">.</span><span class="n">upsert</span><span class="p">(</span>
+        <span class="p">{</span><span class="s2">"_id"</span><span class="p">:</span> <span class="s2">"@resource:shader"</span><span class="p">,</span> <span class="s2">"contents"</span><span class="p">:</span> <span class="sa">b</span><span class="s2">"</span><span class="se">\x00\xff\x80</span><span class="s2">"</span><span class="p">,</span> <span class="s2">"view"</span><span class="p">:</span> <span class="nb">memoryview</span><span class="p">(</span><span class="sa">b</span><span class="s2">"</span><span class="se">\x01\x02</span><span class="s2">"</span><span class="p">)},</span>
+        <span class="s2">"resource"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">record</span> <span class="o">=</span> <span class="n">client</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="s2">"@resource:shader"</span><span class="p">)[</span><span class="s2">"Record"</span><span class="p">]</span>
+    <span class="k">assert</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">record</span><span class="p">[</span><span class="s2">"contents"</span><span class="p">],</span> <span class="nb">bytes</span><span class="p">)</span>
+    <span class="n">raw_bson_result</span> <span class="o">=</span> <span class="n">client</span><span class="o">.</span><span class="n">execute_bson</span><span class="p">(</span><span class="n">read_command_bson</span><span class="p">)</span>
+</code></pre></div>
+
+<h3 id="javascript">JavaScript</h3>
+<div class="codehilite"><pre><span></span><code><span class="kd">const</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">WardrobeClient</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">require</span><span class="p">(</span><span class="s1">'@wardrobe/client'</span><span class="p">);</span>
+
+<span class="kd">const</span><span class="w"> </span><span class="nx">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">WardrobeClient</span><span class="p">.</span><span class="nx">open</span><span class="p">(</span><span class="s1">'./wardrobe-data'</span><span class="p">);</span>
+<span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">upsert</span><span class="p">(</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="nx">_id</span><span class="o">:</span><span class="w"> </span><span class="s1">'@resource:shader'</span><span class="p">,</span><span class="w"> </span><span class="nx">contents</span><span class="o">:</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nb">Uint8Array</span><span class="p">([</span><span class="mh">0x00</span><span class="p">,</span><span class="w"> </span><span class="mh">0xff</span><span class="p">,</span><span class="w"> </span><span class="mh">0x80</span><span class="p">])</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="s1">'resource'</span>
+<span class="p">);</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">record</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">read</span><span class="p">(</span><span class="s1">'@resource:shader'</span><span class="p">);</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">rawBsonResult</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">executeBson</span><span class="p">(</span><span class="nx">readCommandBson</span><span class="p">);</span>
+<span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">close</span><span class="p">();</span>
+</code></pre></div>
+
+<h3 id="typescript">TypeScript</h3>
+<div class="codehilite"><pre><span></span><code><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">WardrobeClient</span><span class="p">,</span><span class="w"> </span><span class="kr">type</span><span class="w"> </span><span class="nx">WardrobeDocument</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s1">'@wardrobe/client'</span><span class="p">;</span>
+
+<span class="kd">const</span><span class="w"> </span><span class="nx">client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">WardrobeClient</span><span class="p">.</span><span class="nx">open</span><span class="p">(</span><span class="s1">'./wardrobe-data'</span><span class="p">);</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">doc</span><span class="o">:</span><span class="w"> </span><span class="kt">WardrobeDocument</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nx">_id</span><span class="o">:</span><span class="w"> </span><span class="s1">'@resource:shader'</span><span class="p">,</span>
+<span class="w">  </span><span class="nx">contents</span><span class="o">:</span><span class="w"> </span><span class="kt">new</span><span class="w"> </span><span class="nb">Uint8Array</span><span class="p">([</span><span class="mh">0x00</span><span class="p">,</span><span class="w"> </span><span class="mh">0xff</span><span class="p">,</span><span class="w"> </span><span class="mh">0x80</span><span class="p">]),</span>
+<span class="w">  </span><span class="nx">raw</span><span class="o">:</span><span class="w"> </span><span class="kt">new</span><span class="w"> </span><span class="nb">ArrayBuffer</span><span class="p">(</span><span class="mf">4</span><span class="p">)</span>
+<span class="p">};</span>
+<span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">upsert</span><span class="p">(</span><span class="nx">doc</span><span class="p">,</span><span class="w"> </span><span class="s1">'resource'</span><span class="p">);</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">bsonResult</span><span class="o">:</span><span class="w"> </span><span class="kt">Uint8Array</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">executeBson</span><span class="p">(</span><span class="nx">readCommandBson</span><span class="p">);</span>
+<span class="k">await</span><span class="w"> </span><span class="nx">client</span><span class="p">.</span><span class="nx">close</span><span class="p">();</span>
+</code></pre></div>
+
+<h2 id="language-binding-status-contract">Language Binding Status Contract</h2>
+<p>JavaScript and TypeScript use <code>@wardrobe/client</code> for server connections and <code>@wardrobe/embedded</code> for local storage. Both packages expose <code>WardrobeClient</code> and accept the same serialized status requests:</p>
+<div class="codehilite"><pre><span></span><code><span class="kd">const</span><span class="w"> </span><span class="nx">wardrobes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">wardrobe</span><span class="p">.</span><span class="nx">status</span><span class="p">(</span><span class="s1">'Wardrobes'</span><span class="p">);</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">bays</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">wardrobe</span><span class="p">.</span><span class="nx">status</span><span class="p">({</span><span class="w"> </span><span class="nx">Bays</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">wardrobe_name</span><span class="o">:</span><span class="w"> </span><span class="s1">'catalog'</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
+<span class="kd">const</span><span class="w"> </span><span class="nx">drawers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">wardrobe</span><span class="p">.</span><span class="nx">status</span><span class="p">({</span>
+<span class="w">  </span><span class="nx">Drawers</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">wardrobe_name</span><span class="o">:</span><span class="w"> </span><span class="s1">'catalog'</span><span class="p">,</span><span class="w"> </span><span class="nx">bay_name</span><span class="o">:</span><span class="w"> </span><span class="s1">'public'</span><span class="w"> </span><span class="p">}</span>
+<span class="p">});</span>
+</code></pre></div>
+
+<p>TypeScript declares these as <code>StorageInventory[]</code>, <code>string[]</code>, and <code>StorageInventory[]</code> respectively. No result-side <code>Wardrobes</code>, <code>Bays</code>, or <code>Drawers</code> property is present.</p>
+<p>Python uses <code>wardrobe-client</code> for server connections and <code>wardrobe-embedded</code> for local storage:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">wardrobes</span> <span class="o">=</span> <span class="n">wardrobe</span><span class="o">.</span><span class="n">status</span><span class="p">(</span><span class="s2">"Wardrobes"</span><span class="p">)</span>
+<span class="n">bays</span> <span class="o">=</span> <span class="n">wardrobe</span><span class="o">.</span><span class="n">status</span><span class="p">({</span><span class="s2">"Bays"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"wardrobe_name"</span><span class="p">:</span> <span class="s2">"catalog"</span><span class="p">}})</span>
+<span class="n">drawers</span> <span class="o">=</span> <span class="n">wardrobe</span><span class="o">.</span><span class="n">status</span><span class="p">(</span>
+    <span class="p">{</span><span class="s2">"Drawers"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"wardrobe_name"</span><span class="p">:</span> <span class="s2">"catalog"</span><span class="p">,</span> <span class="s2">"bay_name"</span><span class="p">:</span> <span class="s2">"public"</span><span class="p">}}</span>
+<span class="p">)</span>
+</code></pre></div>
+
+<p>Each value is returned as a Python list directly. The tagged objects above select the requested operation; they do not wrap the response payload.</p>
+<h2 id="storage-format-compatibility">Storage Format Compatibility</h2>
+<p><code>wardrobe-client</code> and <code>wardrobe-embedded</code> publicly export <code>DocumentValue</code>, <code>DocumentMap</code>, <code>Binary</code>, and <code>BinarySubtype</code> for typed document execution and BSON/JSON interchange.</p>
+<ul>
+<li><strong>Canonical typed documents</strong>: Internal command payloads, filters, execution results, and storage records use <code>DocumentValue</code>, supporting <code>Null</code>, <code>Bool</code>, <code>Int64</code>, <code>UInt64</code>, <code>Double</code>, <code>String</code>, <code>Binary(bson::Binary)</code>, <code>Array</code>, and <code>Object(DocumentMap)</code>.</li>
+<li><strong>BSON and JSON interchange</strong>: <code>Command::from_bson_slice</code> / <code>Command::to_bson_vec</code> and <code>CommandResult::to_bson_vec</code> / <code>CommandResult::from_bson_slice</code> operate directly on BSON without JSON intermediaries. JSON serialization (<code>Command::from_json_slice</code> / <code>to_json_vec</code>, <code>CommandResult::from_json_slice</code> / <code>to_json_vec</code>, and <code>serde_json</code>) represents native binary values using standard BSON Extended JSON v2 (<code>{"$binary": {"base64": "...", "subType": "00"}}</code>) and never reinterprets ordinary arrays or strings as binary.</li>
+<li><strong>Numeric compatibility</strong>: Unsigned 64-bit integers (<code>u64</code>) remain preserved internally, in WRDB version-2 records, and in JSON. At standard BSON boundaries, values <code>&lt;= i64::MAX</code> encode as BSON <code>Int64</code>, and values <code>&gt; i64::MAX</code> return an explicit <code>InvalidInput</code> error.</li>
+<li><strong>WRDB record encoding and compatibility</strong>: Current record writes use version-2 WRDB frames with a field-count header, presence bitmap, and typed positional values resolved through the drawer field-name map. Native binary values use tag <code>0x0B</code> (<code>[0x0B][subtype: u8][varint len][raw contiguous bytes]</code>). Version-1 BSON-backed WRDB records and existing version-2 WRDB records remain readable without migration; older version-2 readers reject tag <code>0x0B</code> with <code>InvalidData</code>.</li>
+<li><strong>Binary filtering, indexing, and size limits</strong>: Binary fields support typed equality (<code>$eq</code>, <code>$ne</code>, <code>$in</code>, matching both bytes and subtype), do not define range (<code>$gt</code>/<code>$gte</code>/<code>$lt</code>/<code>$lte</code>) or <code>order_by</code> ordering, and are skipped by secondary indexes. Single records are bounded by the WRDB 32-bit frame length (<code>u32::MAX</code>) and BSON's <code>i32::MAX</code> document size limit; oversized values are rejected explicitly rather than truncated.</li>
+<li>Current index writes use compact WIDX native binary frames; older BSON-backed index entries remain readable.</li>
+<li>Compaction rewrites live records and index entries into the current formats.</li>
+<li>Materialized secondary indexes provide ordered equality and numeric/string range candidates while preserving duplicate-key offsets.</li>
+</ul>
+<h2 id="configuration">Configuration</h2>
+<p>Wardrobe exposes a shared configuration model used by server, CLI, and embedded engine.</p>
+<p>The server loads TOML configuration files through <code>WardrobeConfig::from_toml_file</code> or <code>WardrobeConfig::from_toml_str</code>.</p>
+<p>The embedded library accepts config structs and builders directly and does not automatically read global config files.</p>
+<p>Current entry points:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">open_with_config</span><span class="p">(</span><span class="n">config</span><span class="p">:</span><span class="w"> </span><span class="nc">WardrobeConfig</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">builder</span><span class="p">()</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nc">WardrobeEngineBuilder</span>
+</code></pre></div>
+
+<p>Builder example:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">WardrobeEngine</span><span class="p">::</span><span class="n">builder</span><span class="p">()</span>
+<span class="p">.</span><span class="n">directory</span><span class="p">(</span><span class="s">"./data"</span><span class="p">)</span>
+<span class="p">.</span><span class="n">max_cached_drawers</span><span class="p">(</span><span class="mi">128</span><span class="p">)</span>
+<span class="p">.</span><span class="n">durability</span><span class="p">(</span><span class="n">DurabilityPolicy</span><span class="p">::</span><span class="n">Strict</span><span class="p">)</span>
+<span class="p">.</span><span class="n">open</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<p>Current config surface:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">WardrobeConfig</span><span class="w"> </span><span class="p">{</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">data</span><span class="p">:</span><span class="w"> </span><span class="nc">DataConfig</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">network</span><span class="p">:</span><span class="w"> </span><span class="nc">NetworkConfig</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">cache</span><span class="p">:</span><span class="w"> </span><span class="nc">CacheConfig</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">wal</span><span class="p">:</span><span class="w"> </span><span class="nc">WalConfig</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">transactions</span><span class="p">:</span><span class="w"> </span><span class="nc">TransactionConfig</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">security</span><span class="p">:</span><span class="w"> </span><span class="nc">SecurityConfig</span><span class="p">,</span>
+<span class="k">pub</span><span class="w"> </span><span class="n">logging</span><span class="p">:</span><span class="w"> </span><span class="nc">ApplicationLoggingConfig</span><span class="p">,</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>TOML example:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">[data]</span>
+<span class="n">directory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"./data"</span>
+
+<span class="k">[network]</span>
+<span class="n">tcp_enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<span class="n">tcp_bind</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"127.0.0.1:24842"</span>
+<span class="n">unix_socket_enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
+<span class="n">unix_socket</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/tmp/wardrobe.sock"</span>
+
+<span class="k">[cache]</span>
+<span class="n">max_cached_drawers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">128</span>
+
+<span class="k">[wal]</span>
+<span class="n">durability</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"strict"</span>
+<span class="n">checkpoint_size_bytes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1048576</span>
+<span class="n">checkpoint_ops</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1000</span>
+
+<span class="k">[transactions]</span>
+<span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<span class="n">log_directory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"./data/.transactions"</span>
+<span class="n">recovery</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"automatic"</span>
+
+<span class="k">[security]</span>
+<span class="n">access_control_file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"_wardrobe_access_control.json"</span>
+<span class="n">auth_required</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
+
+<span class="k">[logging]</span>
+<span class="n">level</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"info"</span>
+<span class="n">format</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"pretty"</span>
+<span class="n">destination</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"stderr"</span>
+<span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"./logs/wardrobe.log"</span>
+</code></pre></div>
+
+<h2 id="logging">Logging</h2>
+<p>Wardrobe distinguishes three log-like systems:</p>
+<ul>
+<li>WAL: durable command/write recovery log.</li>
+<li>Transaction log: atomicity and transaction recovery artifact.</li>
+<li>Application log: operator-facing observability stream.</li>
+</ul>
+<p>Application logging is implemented as an explicit Wardrobe application logger plus <code>tracing</code> events. The server and CLI may initialize Wardrobe logging from command-line/config values. Embedded engine construction does not install or replace a global logger by default.</p>
+<p>Current public logging hooks:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">ApplicationLoggingConfig</span><span class="p">::</span><span class="n">from_parts</span><span class="p">(</span><span class="n">level</span><span class="p">,</span><span class="w"> </span><span class="n">format</span><span class="p">,</span><span class="w"> </span><span class="n">destination</span><span class="p">,</span><span class="w"> </span><span class="n">file</span><span class="p">)</span><span class="o">?</span>
+<span class="n">init_application_logging</span><span class="p">(</span><span class="n">config</span><span class="p">)</span><span class="o">?</span>
+<span class="n">shutdown_application_logging</span><span class="p">()</span>
+<span class="n">application_logging_is_configured</span><span class="p">()</span>
+<span class="n">emit_application_log</span><span class="p">(</span><span class="n">ApplicationLogEvent</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="o">..</span><span class="p">.))</span>
+</code></pre></div>
+
+<p>Supported initial values:</p>
+<div class="codehilite"><pre><span></span><code>level: trace, debug, info, warn, error, off
+format: pretty, json
+destination: stderr, stdout, file
+</code></pre></div>
+
+<p>Logging configuration controls:</p>
+<ul>
+<li>level</li>
+<li>format</li>
+<li>destination</li>
+<li>file path</li>
+</ul>
+<p>Application logs must not be used for recovery.</p>
+<p>WAL and transaction logs must not be treated as operator-facing application logs.</p>
+<p>Sensitive payload values, credentials, tokens, permissions, user records, and secrets should not be logged by default. Debug and trace logging remain redacted unless a future explicit unsafe diagnostic option is added.</p>
+<p>The <code>wardrobe</code> CLI keeps command output and logs separated: command output remains stdout, while application logs default to stderr when enabled. <code>wardrobe-server</code> emits startup, shutdown, config, listener, connection, command execution, failure, recovery, backup/restore, and compaction events through the application logging stream.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>
