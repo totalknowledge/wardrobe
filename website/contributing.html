@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Contributing and support · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Contributing and support · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#report-a-bug-or-request-a-feature">Report a bug or request a feature</a></li>
+<li><a href="#build-and-test">Build and test</a></li>
+<li><a href="#submit-a-change">Submit a change</a></li>
+<li><a href="#work-on-the-website">Work on the website</a></li>
+<li><a href="#support-wardrobe">Support Wardrobe</a></li>
+<li><a href="#licensing">Licensing</a><ul>
+<li><a href="#wardrobe-server-and-the-business-source-license">Wardrobe Server and the Business Source License</a></li>
+<li><a href="#armoire">Armoire</a></li>
+</ul>
+</li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Community</p>
+
+<h1 id="contributing-and-support">Contributing and support</h1>
+<p>Wardrobe is built in the open by a small team, and every kind of help moves it forward: bug reports, documentation fixes, tests, code, benchmarks, sponsorship and stars.</p>
+<h2 id="report-a-bug-or-request-a-feature">Report a bug or request a feature</h2>
+<p>Open an <a href="https://github.com/totalknowledge/wardrobe/issues">issue</a>. A useful bug report includes:</p>
+<ul>
+<li>The Wardrobe version (<code>wardrobe --version</code>) or the commit you built from.</li>
+<li>Whether you use the embedded engine, the server, the CLI or a binding, and which language.</li>
+<li>The commands or code that reproduce the problem, with the smallest data that shows it.</li>
+<li>What you expected and what happened, including the full error text.</li>
+</ul>
+<p>Do not paste private keys, certificates, tokens or private data into an issue. Report a security vulnerability privately, using the repository's <a href="https://github.com/totalknowledge/wardrobe/security">Security tab</a>, rather than in a public issue.</p>
+<h2 id="build-and-test">Build and test</h2>
+<p>Wardrobe is a Cargo workspace. With a stable Rust toolchain:</p>
+<div class="codehilite"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/totalknowledge/wardrobe.git
+<span class="nb">cd</span><span class="w"> </span>wardrobe
+cargo<span class="w"> </span>build<span class="w"> </span>--workspace
+cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--workspace
+</code></pre></div>
+
+<p>The <a href="https://github.com/totalknowledge/wardrobe/blob/master/.github/workflows/coverage.yml">coverage workflow</a> requires at least 80% line, function and region coverage. Run the same gate locally with <a href="https://github.com/taiki-e/cargo-llvm-cov"><code>cargo-llvm-cov</code></a>:</p>
+<div class="codehilite"><pre><span></span><code>cargo<span class="w"> </span>llvm-cov<span class="w"> </span>--workspace<span class="w"> </span>--fail-under-lines<span class="w"> </span><span class="m">80</span><span class="w"> </span>--fail-under-functions<span class="w"> </span><span class="m">80</span><span class="w"> </span>--fail-under-regions<span class="w"> </span><span class="m">80</span>
+</code></pre></div>
+
+<p>The JavaScript and Python bindings have their own tests and READMEs under <a href="https://github.com/totalknowledge/wardrobe/tree/master/bindings"><code>bindings/</code></a>. The <a href="architecture.html">architecture</a> page explains how the crates fit together, and the <a href="design.html">design notes</a> record the reasoning behind the storage engine.</p>
+<h2 id="submit-a-change">Submit a change</h2>
+<ol>
+<li>Fork the repository and create a branch from <code>master</code>.</li>
+<li>Keep each pull request focused on one change, with tests for new behavior.</li>
+<li>Run <code>cargo test --workspace</code> and format the files you changed with <code>rustfmt</code>.</li>
+<li>Update the documentation that describes the behavior you changed, including this website when it applies.</li>
+<li>Open a pull request against <code>master</code> that explains the problem and the fix.</li>
+</ol>
+<p>Contributions are accepted under the license of the component they change (see <a href="#licensing">Licensing</a>).</p>
+<h2 id="work-on-the-website">Work on the website</h2>
+<p>This site is plain static HTML and CSS in the <a href="https://github.com/totalknowledge/wardrobe/tree/master/website"><code>website/</code></a> directory, with no build step and no framework. Edit the pages directly and open them in a browser to preview. When you change a command, option, header declaration or package API, update the matching reference page in the same pull request. The <a href="https://github.com/totalknowledge/wardrobe/blob/master/.github/workflows/pages.yml">Pages workflow</a> publishes the directory from <code>master</code>.</p>
+<h2 id="support-wardrobe">Support Wardrobe</h2>
+<div class="support">
+<p><strong>If you find Wardrobe useful, please consider making a donation.</strong> Sponsorship funds the time to build, test and document Wardrobe and its ecosystem. Donations, code contributions, bug reports and GitHub stars are all greatly appreciated.</p>
+<p class="actions"><a class="button primary" href="https://github.com/sponsors/totalknowledge">Sponsor on GitHub ♥</a> <a class="button" href="https://github.com/totalknowledge/wardrobe">Star on GitHub</a></p>
+</div>
+<h2 id="licensing">Licensing</h2>
+<p>Wardrobe's components carry different licenses. The license file in each component's directory is authoritative.</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Directory</th>
+<th>License</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Embedded engine <code>wardrobe-embedded</code></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/tree/master/embedded"><code>embedded/</code></a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/blob/master/embedded/LICENSE">MIT</a></td>
+</tr>
+<tr>
+<td>Client library <code>wardrobe-client</code></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/tree/master/client"><code>client/</code></a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/blob/master/client/LICENSE">MIT</a></td>
+</tr>
+<tr>
+<td>Command-line tool <code>wardrobe</code></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/tree/master/cli"><code>cli/</code></a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/blob/master/cli/LICENSE">MIT</a></td>
+</tr>
+<tr>
+<td>C and C++ binding <code>libwardrobe-client</code></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/tree/master/bindings/c"><code>bindings/c/</code></a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/blob/master/bindings/c/LICENSE">MIT</a></td>
+</tr>
+<tr>
+<td>JavaScript and TypeScript bindings</td>
+<td><a href="https://github.com/totalknowledge/wardrobe/tree/master/bindings/js-ts"><code>bindings/js-ts/</code></a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/blob/master/bindings/js-ts/LICENSE">MIT</a></td>
+</tr>
+<tr>
+<td>Python bindings</td>
+<td><a href="https://github.com/totalknowledge/wardrobe/tree/master/bindings/python"><code>bindings/python/</code></a></td>
+<td>MIT (<a href="https://github.com/totalknowledge/wardrobe/blob/master/bindings/python/wardrobe-client/LICENSE">client</a>, <a href="https://github.com/totalknowledge/wardrobe/blob/master/bindings/python/wardrobe-embedded/LICENSE">embedded</a>)</td>
+</tr>
+<tr>
+<td>Samples</td>
+<td><a href="https://github.com/totalknowledge/wardrobe/tree/master/samples"><code>samples/</code></a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/blob/master/samples/LICENSE">MIT</a></td>
+</tr>
+<tr>
+<td>Server <code>wardrobe-server</code></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/tree/master/server"><code>server/</code></a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/blob/master/server/LICENSE">Business Source License 1.1</a></td>
+</tr>
+<tr>
+<td>Armoire administration application</td>
+<td>Separate repository, not yet published</td>
+<td>Armoire Source-Available Evaluation License (ASEL)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="wardrobe-server-and-the-business-source-license">Wardrobe Server and the Business Source License</h3>
+<p>Wardrobe Server is source-available under the Business Source License 1.1. Its parameters, from <a href="https://github.com/totalknowledge/wardrobe/blob/master/server/LICENSE"><code>server/LICENSE</code></a>:</p>
+<ul>
+<li><strong>Additional Use Grant:</strong> none. You may copy, modify, create derivative works of, redistribute and make non-production use of the server. Production use requires a commercial license from the licensor, Bryan Patrick Coleman.</li>
+<li><strong>Change Date:</strong> July 22, 2030, or the fourth anniversary of the first public distribution of a given version, whichever comes first.</li>
+<li><strong>Change License:</strong> GNU General Public License, version 2 or later. On the change date, that version of the server becomes available under the GPL.</li>
+</ul>
+<p>The embedded engine, which provides the same database without a server, is MIT licensed and can be used in production. Read the license itself for the complete terms; this summary does not replace it.</p>
+<h3 id="armoire">Armoire</h3>
+<p>Armoire is source-available under the ASEL. Personal, hobby, educational and internal evaluation use is free; production and commercial use require a paid license. See <a href="armoire.html#licensing">Armoire</a>.</p>
+<p>To ask about commercial licensing for the server or Armoire, open an <a href="https://github.com/totalknowledge/wardrobe/issues">issue</a>.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

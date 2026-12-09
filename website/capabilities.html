@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Capabilities · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Capabilities · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html" aria-current="page">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#at-a-glance">At a glance</a></li>
+<li><a href="#document-storage-and-retrieval">Document storage and retrieval</a></li>
+<li><a href="#filtering-ordering-and-pagination">Filtering, ordering and pagination</a></li>
+<li><a href="#indexing">Indexing</a></li>
+<li><a href="#relationship-traversal">Relationship traversal</a></li>
+<li><a href="#transactions-and-write-ahead-logging">Transactions and write-ahead logging</a></li>
+<li><a href="#crash-recovery">Crash recovery</a></li>
+<li><a href="#backup-and-restoration">Backup and restoration</a></li>
+<li><a href="#compaction">Compaction</a></li>
+<li><a href="#caching">Caching</a></li>
+<li><a href="#multi-tenant-execution">Multi-tenant execution</a></li>
+<li><a href="#authentication-and-authorization">Authentication and authorization</a></li>
+<li><a href="#embedded-and-networked-access">Embedded and networked access</a></li>
+<li><a href="#observability">Observability</a></li>
+<li><a href="#not-implemented">Not implemented</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">What Wardrobe does today</p>
+
+<h1 id="capabilities">Capabilities</h1>
+<p>This page lists what is implemented, what is on the <code>master</code> branch but not yet in a published release, and what is planned. Wardrobe is pre-stable, so its command protocol can still change between releases.</p>
+<p><span class="status done">Released</span> in the latest published release, v0.26.725. &nbsp;<span class="status master">On master</span> implemented on the <code>master</code> branch, not yet in a published package. &nbsp;<span class="status planned">Planned</span> not implemented.</p>
+
+<h2 id="at-a-glance">At a glance</h2>
+<table>
+<thead>
+<tr>
+<th>Capability</th>
+<th>Status</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Document storage and retrieval</td>
+<td><span class="status done">Released</span></td>
+<td><code>read</code>, <code>upsert</code>, <code>delete</code>, <code>inspect</code>, <code>count</code>; bulk upsert with arrays</td>
+</tr>
+<tr>
+<td>Native relationships and hydration</td>
+<td><span class="status done">Released</span></td>
+<td>Pointers, cascading upserts, hydration, virtual one-to-many</td>
+</tr>
+<tr>
+<td>Create, link, update or inline nested objects by <code>_id</code></td>
+<td><span class="status master">On master</span></td>
+<td>Blank <code>_id</code> creates child records; inline relationship rule</td>
+</tr>
+<tr>
+<td>Filtering, ordering and pagination</td>
+<td><span class="status done">Released</span></td>
+<td>Comparison operators, <code>%</code> wildcards, cursor and page pagination</td>
+</tr>
+<tr>
+<td>Primary and secondary indexes</td>
+<td><span class="status done">Released</span></td>
+<td>Ordered B+ tree-style secondary indexes for equality and ranges</td>
+</tr>
+<tr>
+<td>Write-ahead logging and crash recovery</td>
+<td><span class="status done">Released</span></td>
+<td>Strict or grouped durability, replay on open, WAL verification</td>
+</tr>
+<tr>
+<td>Atomic batches and interactive transactions</td>
+<td><span class="status master">On master</span></td>
+<td><code>batch</code>, <code>begin_transaction</code>, commit and rollback, in every binding</td>
+</tr>
+<tr>
+<td>Backup and restore</td>
+<td><span class="status done">Released</span></td>
+<td>Structural archives at wardrobe, bay or drawer scope</td>
+</tr>
+<tr>
+<td>Compaction</td>
+<td><span class="status done">Released</span></td>
+<td>Vacuum and format migration per drawer, bay or wardrobe</td>
+</tr>
+<tr>
+<td>Bounded caching</td>
+<td><span class="status done">Released</span></td>
+<td>Configurable drawer cache</td>
+</tr>
+<tr>
+<td>Multi-tenant execution</td>
+<td><span class="status done">Released</span></td>
+<td>Tenant routing, isolated tenant files, cross-tenant traversal rejected</td>
+</tr>
+<tr>
+<td>Mutual TLS authentication and authorization</td>
+<td><span class="status done">Released</span></td>
+<td>Managed or external PKI, users, path-scoped rights</td>
+</tr>
+<tr>
+<td>Shared read-only access</td>
+<td><span class="status master">On master</span></td>
+<td>Many read-only handles across processes; read-only media</td>
+</tr>
+<tr>
+<td>Native binary values and raw BSON execution</td>
+<td><span class="status master">On master</span></td>
+<td>Local clients; remote transport carries JSON</td>
+</tr>
+<tr>
+<td>Native C and C++ client library</td>
+<td><span class="status master">On master</span></td>
+<td><code>wardrobe-client.h</code>, shared and static libraries</td>
+</tr>
+<tr>
+<td>Embedded and networked access</td>
+<td><span class="status done">Released</span></td>
+<td>Embedded engine, TCP, Unix sockets</td>
+</tr>
+<tr>
+<td>Clustering, replication, high availability</td>
+<td><span class="status planned">Not implemented</span></td>
+<td>Wardrobe is a single-node database today</td>
+</tr>
+</tbody>
+</table>
+<h2 id="document-storage-and-retrieval">Document storage and retrieval</h2>
+<ul>
+<li><strong>Five data verbs (RUDIC).</strong> <code>read</code>, <code>upsert</code>, <code>delete</code>, <code>inspect</code> and <code>count</code> share one shape: a filter (or, for upsert, a payload first), and optional options.</li>
+<li><strong>Upsert</strong> accepts one object or an array of objects (a bulk upsert) and returns the stored pointers in input order. Candidate-key filters update matching records, with <code>multi</code> and <code>create_if_missing</code> controlling the outcome.</li>
+<li><strong>Typed documents</strong> with null, booleans, 64-bit signed and unsigned integers, doubles, strings, binary payloads, arrays and nested objects.</li>
+<li><strong>Return shapes</strong>: a single record, a list of records, a page, pointers only or an existence check.</li>
+<li><strong>Payload intake</strong> from JSON, <code>serde_json::Value</code>, <code>DocumentValue</code> or BSON. <span class="status master">On master</span> every intake path also auto-detects raw BSON or UTF-8 JSON bytes.</li>
+</ul>
+<h2 id="filtering-ordering-and-pagination">Filtering, ordering and pagination</h2>
+<ul>
+<li><strong>Filters</strong> are JSON objects. Equality matches by value, including dotted paths into embedded objects such as <code>{"ship_to.city": "Asheville"}</code> and pointer fields such as <code>{"customer": "@customer:c-42"}</code>.</li>
+<li><strong>Operators</strong>: <code>$eq</code>, <code>$ne</code>, <code>$gt</code>, <code>$gte</code>, <code>$lt</code>, <code>$lte</code> and <code>$in</code>. String values support <code>%</code> wildcards, for example <code>{"name": "sensor%"}</code>.</li>
+<li><strong>Binary values</strong> support typed equality (<code>$eq</code>, <code>$ne</code>, <code>$in</code>), not range comparisons or ordering.</li>
+<li><strong>Ordering</strong> with <code>order_by</code> and <code>order_direction</code>; <code>_id</code> is the stable tie-breaker.</li>
+<li><strong>Pagination</strong> by <code>limit</code> and <code>offset</code>, or by <code>page</code> and <code>page_size</code>, or by <code>cursor</code>. Page and cursor pagination require <code>order_by</code> and return <code>next_cursor</code> and <code>has_more</code>.</li>
+<li><strong>Projection</strong> limits returned fields.</li>
+</ul>
+<h2 id="indexing">Indexing</h2>
+<ul>
+<li>Every drawer has a primary index on <code>_id</code>.</li>
+<li><code>alter index &lt;drawer_path&gt; &lt;field&gt;</code> builds a materialized secondary index. Secondary indexes are ordered B+ tree-style structures that supply equality and numeric or string range candidates and preserve duplicate keys.</li>
+<li>Unique constraints and secondary keys are enforced through indexes.</li>
+<li>Indexes use compact WIDX binary frames. Compaction rewrites them in the current format; older entries stay readable.</li>
+<li>Binary values are never indexed automatically, so large blobs do not bloat indexes.</li>
+</ul>
+<h2 id="relationship-traversal">Relationship traversal</h2>
+<ul>
+<li>Reads hydrate stored pointers into related records by default, recursively.</li>
+<li>One-to-many relationships declared with <code>mapped_by</code> are read virtually from the parent.</li>
+<li>Reverse relationship mappings live in drawer index storage, which keeps virtual lookups and delete rules efficient.</li>
+<li>Filters can select records by pointer value, and <code>return_shape: "pointers"</code> returns the pointers of matching records for further traversal.</li>
+<li><code>exclude_hydration</code> and <code>hydrate: false</code> keep chosen relationships unresolved.</li>
+</ul>
+<p>See the <a href="data-model.html">data model</a> for relationship rules, integrity and cascades.</p>
+<h2 id="transactions-and-write-ahead-logging">Transactions and write-ahead logging</h2>
+<ul>
+<li><strong>Logical WAL.</strong> Every storage mutation is recorded in a write-ahead log before it is applied. Checkpoints are taken by size (<code>checkpoint_size_bytes</code>) and operation count (<code>checkpoint_ops</code>).</li>
+<li><strong>Durability policies.</strong> <code>strict</code> (the default) syncs each commit. <code>grouped</code> batches commits within a window (default 5 ms, up to 128 operations).</li>
+<li><strong>Transaction WAL.</strong> Multi-record operations are recorded for atomicity and replayed or discarded on recovery.</li>
+<li><strong>Mixed-drawer bulk upserts</strong> keep one logical operation boundary.</li>
+<li><span class="status master">On master</span> <strong>Atomic batches.</strong> <code>batch([...commands])</code> executes a list of canonical commands all or nothing.</li>
+<li><span class="status master">On master</span> <strong>Interactive transactions.</strong> <code>begin_transaction()</code> returns a handle that can read and write, then <code>commit()</code> or <code>rollback()</code>. A transaction that is dropped without commit rolls back. Transactions are available on embedded and remote clients and in every binding.</li>
+</ul>
+<div class="codehilite"><pre><span></span><code><span class="kd">let</span><span class="w"> </span><span class="n">tx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">client</span><span class="p">.</span><span class="n">begin_transaction</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<span class="n">tx</span><span class="p">.</span><span class="n">upsert</span><span class="p">(</span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s">"a1"</span><span class="p">,</span><span class="w"> </span><span class="s">"balance"</span><span class="p">:</span><span class="w"> </span><span class="mi">90</span><span class="p">}),</span><span class="w"> </span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"account"</span><span class="p">),</span><span class="w"> </span><span class="n">OperationOptions</span><span class="p">::</span><span class="n">default</span><span class="p">())</span><span class="o">?</span><span class="p">;</span>
+<span class="n">tx</span><span class="p">.</span><span class="n">upsert</span><span class="p">(</span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s">"a2"</span><span class="p">,</span><span class="w"> </span><span class="s">"balance"</span><span class="p">:</span><span class="w"> </span><span class="mi">110</span><span class="p">}),</span><span class="w"> </span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"account"</span><span class="p">),</span><span class="w"> </span><span class="n">OperationOptions</span><span class="p">::</span><span class="n">default</span><span class="p">())</span><span class="o">?</span><span class="p">;</span>
+<span class="n">tx</span><span class="p">.</span><span class="n">commit</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<h2 id="crash-recovery">Crash recovery</h2>
+<ul>
+<li>A read-write open replays the root WAL; routed WALs are replayed when their routes open.</li>
+<li>Incomplete transaction records, truncated frames and malformed checkpoint metadata are detected and rejected.</li>
+<li><code>status wal</code> (<code>StatusRequest::wal</code>) verifies the write-ahead log, and <code>status storage</code> summarizes storage health.</li>
+<li><span class="status master">On master</span> A read-only open refuses storage that needs recovery with a typed <code>RecoveryRequiredError</code>, and <code>close_checked</code> syncs and checkpoints a writer so its storage is immediately ready for read-only use or packaging.</li>
+</ul>
+<h2 id="backup-and-restoration">Backup and restoration</h2>
+<ul>
+<li><code>backup &lt;source_path&gt; &lt;archive&gt;</code> writes a structural archive of a wardrobe, a bay or a single drawer. It is not a raw file copy: the engine produces an archive envelope that can also travel through the remote protocol.</li>
+<li><code>restore &lt;destination_path&gt; &lt;archive&gt;</code> restores the archive into a scope, such as a copy for verification.</li>
+<li>Backup works from a read-only open; restore requires read-write access.</li>
+</ul>
+<h2 id="compaction">Compaction</h2>
+<ul>
+<li><code>compact &lt;wardrobe | wardrobe/bay | wardrobe/bay/drawer&gt;</code> reclaims space left by deleted and replaced records. Broader scopes fan out to each drawer.</li>
+<li>Compaction modes are <code>Vacuum</code> and <code>Migrate</code>; both rewrite live records and index entries in the current WRDB version 2 and WIDX formats.</li>
+<li><code>inspect</code> on a drawer reports sizes, record counts and fragmentation so you can decide when to compact.</li>
+</ul>
+<h2 id="caching">Caching</h2>
+<ul>
+<li>The embedded engine keeps a bounded cache of open drawers, configured with <code>max_cached_drawers</code> in <code>[cache]</code>, the builder or <code>--max-cached-drawers</code> on the server.</li>
+<li><code>status cached-drawer-count</code> reports the current cache occupancy.</li>
+</ul>
+<h2 id="multi-tenant-execution">Multi-tenant execution</h2>
+<ul>
+<li>Route any command by tenant with <code>StorageCoordinate</code> or <code>execute_for_tenant</code>.</li>
+<li>Tenant data is stored in tenant files under each drawer, while indexes and metadata stay per drawer.</li>
+<li>Cross-tenant traversal is rejected; <code>count</code> and <code>inspect</code> without a tenant aggregate across tenants.</li>
+<li><code>create</code> registers tenant routes and <code>status tenants</code> lists them.</li>
+</ul>
+<h2 id="authentication-and-authorization">Authentication and authorization</h2>
+<ul>
+<li><strong>Embedded</strong>: no network listener. Filesystem permissions are the authority boundary.</li>
+<li><strong>Server over TCP</strong>: mutual TLS. Client certificates carry a stable URI identity such as <code>wardrobe:user:alice</code>, mapped to a Wardrobe user. Security modes are <code>managed</code> (Wardrobe runs a private CA), <code>external</code> (your PKI) and <code>disabled</code> (plaintext, loopback only unless explicitly overridden).</li>
+<li><strong>Certificate lifecycle</strong>: issue, renew, revoke, list and inspect client certificates, reissue the server certificate and rotate the CA with overlapping trust.</li>
+<li><strong>Authorization</strong>: users with roles and path-scoped rights, <code>wardrobe[/bay[/drawer]]:rights</code>, where rights combine <code>r</code> (read), <code>u</code> (update), <code>d</code> (delete) and <code>i</code> (inspect).</li>
+<li><strong>Unix sockets</strong> use local filesystem permissions.</li>
+</ul>
+<p>Details and step-by-step setup are on the <a href="deployment.html#certificate-security-and-server-bootstrap">deployment page</a>.</p>
+<h2 id="embedded-and-networked-access">Embedded and networked access</h2>
+<ul>
+<li><strong>Embedded</strong>: <code>WardrobeEngine</code> or the unified <code>WardrobeClient</code> with a directory or <code>file://</code> target.</li>
+<li><strong>TCP</strong>: <code>wardrobe://host:24842</code> with a client certificate profile.</li>
+<li><strong>Unix sockets</strong>: <code>wardrobe+unix:///path/to/socket</code>.</li>
+<li>The same canonical <code>Command</code> and <code>CommandResult</code> model is used on every path. Remote frames carry JSON; native binary values and raw BSON execution are available on local clients.</li>
+</ul>
+<h2 id="observability">Observability</h2>
+<ul>
+<li>Structured application logs (<code>trace</code> to <code>error</code>, <code>pretty</code> or <code>json</code>, to stderr, stdout or a file), separate from the WAL and transaction log, and redacted of payloads and credentials by default.</li>
+<li><code>inspect</code> and <code>status</code> for drawer metrics, path checks, storage diagnosis, WAL verification, server and configuration status.</li>
+<li><code>--profile-commands</code> on the server prints per-command protocol and engine timings.</li>
+</ul>
+<h2 id="not-implemented">Not implemented</h2>
+<p>Wardrobe does <strong>not</strong> currently provide clustering, replication, sharding across nodes, automatic failover or distributed high availability. A Wardrobe server is a single process that owns its storage directory. See the <a href="roadmap.html">roadmap</a>.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

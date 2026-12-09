@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Roadmap · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Roadmap · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#released-in-v026725">Released in v0.26.725</a></li>
+<li><a href="#on-master-in-the-next-release">On master, in the next release</a></li>
+<li><a href="#known-gaps">Known gaps</a></li>
+<li><a href="#planned">Planned</a></li>
+<li><a href="#exploratory">Exploratory</a></li>
+<li><a href="#influence-the-roadmap">Influence the roadmap</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Direction</p>
+
+<h1 id="roadmap">Roadmap</h1>
+<p>Wardrobe is pre-stable and developed in the open. This page separates three things: what is in the latest published release, what is finished on the <code>master</code> branch and waiting for the next release, and what is not built yet. Nothing in the last group has a release date, and an item's presence here is not a commitment to ship it in a particular form.</p>
+<h2 id="released-in-v026725">Released in v0.26.725</h2>
+<ul>
+<li>Embedded engine with the <code>wardrobe</code> / <code>bay</code> / <code>drawer</code> storage hierarchy and tenant routing.</li>
+<li>The <code>read</code>, <code>upsert</code>, <code>delete</code>, <code>inspect</code> and <code>count</code> data commands with filtering, ordering and cursor or page pagination.</li>
+<li>Native relationships: pointers, relationship rules, cascading upserts, automatic hydration and virtual one-to-many relationships.</li>
+<li>Unique, non-null and secondary-key constraints with ordered secondary indexes.</li>
+<li>Native WRDB record storage, write-ahead logging with strict or grouped durability, and crash recovery.</li>
+<li>Structural backup and restore, compaction and bounded caching.</li>
+<li>Wardrobe Server over TCP and Unix sockets, with managed or external mutual TLS, users and path-scoped permissions.</li>
+<li>The <code>wardrobe</code> CLI and interactive shell.</li>
+<li>Rust, JavaScript/TypeScript and Python packages; Debian packages, archives and a container image.</li>
+</ul>
+<h2 id="on-master-in-the-next-release">On master, in the next release</h2>
+<p>These are implemented and tested on <code>master</code>. The <a href="capabilities.html">capabilities page</a> marks each one.</p>
+<ul>
+<li>One <code>WardrobeClient</code> for local and remote access with a persistent lifecycle in every binding.</li>
+<li>Atomic batches and interactive transactions.</li>
+<li>Shared read-only access for many processes, including databases on read-only media.</li>
+<li>Creating, linking, updating or inlining nested objects by <code>_id</code>, and the <code>inline</code> relationship rule.</li>
+<li>Native binary values and raw BSON or JSON intake on every local path.</li>
+<li>The native C and C++ library, <code>libwardrobe-client</code>, with a release archive.</li>
+<li>The <code>wardrobe</code> and <code>bay</code> names throughout the Rust and C APIs.</li>
+<li>An AI agent skill that documents Wardrobe for coding assistants.</li>
+</ul>
+<h2 id="known-gaps">Known gaps</h2>
+<p>These are differences between documented intent and current behavior. Closing them is the nearest planned work.</p>
+<table>
+<thead>
+<tr>
+<th>Gap</th>
+<th>Today</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Referential existence checks</td>
+<td>Writing a pointer validates its form and target drawer but not that the target record exists.</td>
+</tr>
+<tr>
+<td>Delete rules</td>
+<td>Cascade delete is available. Restrict and set-null rules exist in the engine model but are not exposed through <code>alter</code>.</td>
+</tr>
+<tr>
+<td>Filter operators</td>
+<td><code>$nin</code>, <code>$exists</code> and <code>$regex</code> appear in CLI help but are rejected by the engine.</td>
+</tr>
+<tr>
+<td>Filters across relationships</td>
+<td>Filters match embedded fields and pointer values, not fields of hydrated related records.</td>
+</tr>
+<tr>
+<td>Triggers</td>
+<td><code>alter … trigger</code> stores a trigger declaration; triggers are not executed.</td>
+</tr>
+<tr>
+<td>Remote binary values</td>
+<td>Remote transport carries JSON, so binary values and raw BSON are local-only.</td>
+</tr>
+<tr>
+<td>Platform coverage</td>
+<td>Release packages are built for x86-64 Linux only; PyPI wheels for CPython 3.14 only.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="planned">Planned</h2>
+<ul>
+<li><strong>A tagged release</strong> that publishes everything now on <code>master</code>, including the native client archive and refreshed language packages.</li>
+<li><strong>Published benchmark results</strong> from the <a href="benchmarks.html">benchmark harness</a>, with hardware, configuration and raw output.</li>
+<li><strong>Armoire packages.</strong> The <a href="armoire.html">administration application</a> has no published builds yet.</li>
+</ul>
+<h2 id="exploratory">Exploratory</h2>
+<p>These are ideas, not designs. Wardrobe does not implement any of them, and none is scheduled.</p>
+<ul>
+<li>Replication and read replicas.</li>
+<li>Clustering, sharding across nodes and automatic failover.</li>
+</ul>
+<p>A Wardrobe server today is a single process that owns its storage directory.</p>
+<h2 id="influence-the-roadmap">Influence the roadmap</h2>
+<p>Open an <a href="https://github.com/totalknowledge/wardrobe/issues">issue</a> to report a gap or propose a feature, or read <a href="contributing.html">Contributing</a> to help build one.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

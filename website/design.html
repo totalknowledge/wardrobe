@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Design notes · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Design notes · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#purpose">Purpose</a></li>
+<li><a href="#product-family">Product Family</a></li>
+<li><a href="#shared-structural-model">Shared Structural Model</a><ul>
+<li><a href="#tenant">Tenant</a></li>
+<li><a href="#wardrobe-database">Wardrobe / Database</a></li>
+<li><a href="#bay-schema">Bay / Schema</a></li>
+<li><a href="#drawer">Drawer</a></li>
+<li><a href="#record">Record</a></li>
+</ul>
+</li>
+<li><a href="#capability-model">Capability Model</a></li>
+<li><a href="#command-model">Command Model</a><ul>
+<li><a href="#document-model-and-interchange-boundaries">Document Model and Interchange Boundaries</a></li>
+<li><a href="#access-mode-contract">Access Mode Contract</a></li>
+</ul>
+</li>
+<li><a href="#addressing-and-routing-rules">Addressing and Routing Rules</a></li>
+<li><a href="#storage-architecture">Storage Architecture</a></li>
+<li><a href="#inspection-maintenance-and-recovery">Inspection, Maintenance, and Recovery</a></li>
+<li><a href="#observability">Observability</a></li>
+<li><a href="#schema-and-relationship-management">Schema and Relationship Management</a></li>
+<li><a href="#access-control">Access Control</a><ul>
+<li><a href="#embedded-mode">Embedded Mode</a></li>
+<li><a href="#remote-mode">Remote Mode</a></li>
+</ul>
+</li>
+<li><a href="#discovery-and-lifecycle">Discovery and Lifecycle</a></li>
+<li><a href="#transport-layer">Transport Layer</a></li>
+<li><a href="#language-bindings-and-tooling">Language Bindings and Tooling</a></li>
+<li><a href="#licensing-boundaries">Licensing Boundaries</a></li>
+<li><a href="#near-term-direction">Near-Term Direction</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="source-note">This guide is published from <a href="https://github.com/totalknowledge/wardrobe/blob/master/DESIGN.md"><code>DESIGN.md</code></a> in the repository.</p><h1 id="wardrobe-design">Wardrobe Design</h1>
+<p>This document reflects workspace release <code>0.26.725</code>.</p>
+<h2 id="purpose">Purpose</h2>
+<p>Wardrobe is a document database platform designed to preserve one storage model and one client-facing programming model across multiple deployment shapes.</p>
+<p>Wardrobe currently runs as:</p>
+<ul>
+<li>Embedded file-backed storage</li>
+<li>TCP server-backed storage</li>
+<li>Unix socket-backed storage</li>
+</ul>
+<p>The architectural goal is still simple:</p>
+<blockquote>
+<p>One data model. One command model. One client surface.</p>
+</blockquote>
+<p><code>WardrobeEngine</code> owns local embedded behavior. <code>WardrobeClient</code> owns TCP and Unix-socket server connections.</p>
+<hr />
+<h2 id="product-family">Product Family</h2>
+<p>The current workspace is organized around the following deliverables and supporting tools.</p>
+<table>
+<thead>
+<tr>
+<th>Project</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wardrobe-embedded</code></td>
+<td>Embedded storage engine and command model</td>
+</tr>
+<tr>
+<td><code>wardrobe-client</code></td>
+<td>TCP and Unix-socket client and protocol framing</td>
+</tr>
+<tr>
+<td><code>wardrobe-server</code></td>
+<td>Standalone daemon that executes the shared command surface remotely</td>
+</tr>
+<tr>
+<td><code>wardrobe-cli</code> crate / <code>wardrobe</code> binary</td>
+<td>Administrative and operational command-line tooling</td>
+</tr>
+<tr>
+<td><code>@wardrobe/client</code> / <code>@wardrobe/embedded</code></td>
+<td>JavaScript and TypeScript server and embedded packages</td>
+</tr>
+<tr>
+<td><code>wardrobe-client</code> / <code>wardrobe-embedded</code></td>
+<td>Python server and embedded packages</td>
+</tr>
+<tr>
+<td><code>wardrobe-c</code></td>
+<td>C ABI bridge</td>
+</tr>
+<tr>
+<td><code>wardrobe-benchmark</code></td>
+<td>Cross-engine performance and storage comparison harness</td>
+</tr>
+</tbody>
+</table>
+<p>The language bindings build on the same engine and command surface rather than introducing separate storage authorities.</p>
+<hr />
+<h2 id="shared-structural-model">Shared Structural Model</h2>
+<p>Wardrobe has four main structural layers plus an optional routing dimension:</p>
+<ul>
+<li><code>tenant</code></li>
+<li><code>wardrobe</code></li>
+<li><code>bay</code></li>
+<li><code>drawer</code></li>
+<li><code>record</code></li>
+</ul>
+<p>The user-facing CLI uses <code>wardrobe</code> and <code>bay</code>. The Rust API uses the engine terms <code>database</code> and <code>schema</code>.</p>
+<p>The mapping is direct:</p>
+<ul>
+<li><code>wardrobe</code> = <code>database</code></li>
+<li><code>bay</code> = <code>schema</code></li>
+<li><code>drawer</code> = <code>drawer</code></li>
+</ul>
+<p>This vocabulary split is presentation-level only. The storage and routing model is the same.</p>
+<h3 id="tenant">Tenant</h3>
+<p>A tenant is a routing scope for isolated execution. It is not the same thing as a filesystem path chosen by the caller.</p>
+<h3 id="wardrobe-database">Wardrobe / Database</h3>
+<p>The top-level logical storage boundary for most lifecycle commands.</p>
+<h3 id="bay-schema">Bay / Schema</h3>
+<p>A namespace inside a wardrobe. Bays are intentionally flat and cannot be nested.</p>
+<h3 id="drawer">Drawer</h3>
+<p>The primary record container. A drawer is closest to a document collection, but it also carries indexes, relationship metadata, delete rules, and optional schema metadata.</p>
+<h3 id="record">Record</h3>
+<p>A typed document (<code>DocumentValue</code>) stored inside a drawer, supporting null, booleans, signed and unsigned 64-bit integers, finite doubles, strings, native binary payloads with BSON binary subtypes, arrays, and nested objects. Record identifiers may be addressed directly or through fully qualified pointers.</p>
+<hr />
+<h2 id="capability-model">Capability Model</h2>
+<p>The CLI help output and <code>NOTES.txt</code> describe the current command families:</p>
+<ul>
+<li>Structural and lifecycle management: <code>create</code>, <code>alter</code>, <code>drop</code></li>
+<li>Document mutations and queries: <code>read</code>, <code>upsert</code>, <code>delete</code>, <code>inspect</code>, <code>count</code></li>
+<li>Maintenance: <code>compact</code>, <code>backup</code>, <code>restore</code></li>
+<li>Server access control and runtime status: <code>create user</code>, <code>drop user</code>, <code>grant permission</code>, <code>revoke permission</code>, <code>status</code></li>
+</ul>
+<p>These are not CLI-only concepts. They map onto the same engine and protocol operations used by <code>WardrobeClient</code>, <code>WardrobeEngine</code>, and <code>wardrobe-server</code>.</p>
+<hr />
+<h2 id="command-model">Command Model</h2>
+<p>Wardrobe uses the same operation vocabulary across embedded execution and remote transport.</p>
+<ul>
+<li><code>WardrobeEngine</code> executes typed <code>Command</code> requests locally and produces <code>CommandResult</code> values</li>
+<li><code>WardrobeClient</code> builds remote requests using its transport models</li>
+<li><code>wardrobe-server</code> deserializes commands and hands them to its engine-backed executor</li>
+<li>the <code>wardrobe</code> CLI issues the same command families regardless of whether the target is embedded or remote</li>
+</ul>
+<h3 id="document-model-and-interchange-boundaries">Document Model and Interchange Boundaries</h3>
+<p><code>wardrobe-embedded</code> uses a single canonical typed document representation, <code>DocumentValue</code> (<code>DocumentMap = BTreeMap&lt;String, DocumentValue&gt;</code>), throughout command execution, query filtering, hierarchical hydration, WAL persistence, and storage encoding. It reuses <code>bson::Binary</code> and <code>bson::spec::BinarySubtype</code> for native binary payloads while preserving unsigned 64-bit integers (<code>u64</code>) alongside signed 64-bit integers (<code>i64</code>).</p>
+<ul>
+<li><strong>BSON interchange</strong>: <code>Command::from_bson_slice</code> / <code>from_bson_document</code> deserialize all canonical operation families directly from BSON into <code>Command</code> and <code>DocumentValue</code>, and <code>CommandResult::to_bson_vec</code> / <code>to_bson_document</code> serialize results directly to BSON without any intermediate JSON or Base64 conversion.</li>
+<li><strong>JSON interchange</strong>: JSON commands and results deserialize into and serialize from the same <code>DocumentValue</code> model. Native binary values use standard BSON Extended JSON v2 (<code>{"$binary": {"base64": "&lt;base64&gt;", "subType": "&lt;2-hex-digits&gt;"}}</code>), keeping binary values strictly distinct from ordinary integer arrays, strings, empty arrays/objects, and null.</li>
+<li><strong>Numeric compatibility</strong>: Full <code>u64</code> values are preserved internally, in WRDB version-2 records, and in JSON. At standard BSON boundaries, <code>UInt64</code> values <code>&lt;= i64::MAX</code> encode losslessly as BSON <code>Int64</code>, while values <code>&gt; i64::MAX</code> return an explicit <code>InvalidInput</code> error rather than truncating, overflowing, or converting to floating point.</li>
+<li><strong>Hierarchical, filter, and index semantics</strong>: Native binary values are scalar document values (including inside nested objects and arrays) and are never decomposed into independent drawers or treated as relationships. Filters support typed binary equality (<code>$eq</code>, <code>$ne</code>, <code>$in</code>, comparing bytes and subtype) without defining arbitrary ordering for <code>$gt</code>/<code>$gte</code>/<code>$lt</code>/<code>$lte</code> or <code>order_by</code>. Secondary indexes skip binary values so large binary blobs are never indexed automatically.</li>
+</ul>
+<h3 id="access-mode-contract">Access Mode Contract</h3>
+<p><code>wardrobe-client</code> owns the shared <code>AccessMode</code>, <code>CommandAccess</code>, and <code>AccessModeError</code> types. <code>wardrobe-embedded</code> re-exports those types and exhaustively maps its existing <code>Command</code> and <code>StatusRequest</code> variants to the shared requirements. This follows the existing dependency direction and keeps the network client independent of storage. The validator works on classified requests in memory and reports a typed cause through Wardrobe's existing <code>std::io::Result</code> convention. See the <a href="api-guide.html#access-modes">access mode API</a> for the classification table and default.</p>
+<p>The embedded engine applies the shared access requirements before dispatch and passes its immutable mode to routed databases and drawers. Read-only initialization loads the catalog, checks existing storage and WALs, and builds reverse relationship indexes in memory. Drawer loading uses read-only file descriptors, validates the primary index against the data, and reconstructs secondary indexes in memory when needed. Read-only queries and eviction skip migration, index repairs, metadata flushing, and checkpointing. Backup compacts private copies staged outside the source root.</p>
+<p>Local access and the server take a shared operating-system lock for <code>ReadOnly</code> and an exclusive lock for <code>ReadWrite</code>. The lock stays held for the life of the engine and the operating system releases it when the process exits. Read-only access leaves database files unchanged. All processes using a storage root should run the same lock protocol.</p>
+<p>The read-only WAL check shares transaction selection with ordinary recovery and rejects committed transactions beyond the checkpoint. It also rejects incomplete transaction records, truncated frames, and malformed checkpoint metadata. Read-write recovery processes the root WAL during open and processes routed WALs when opening those routes. A checked close syncs the written database files and checkpoints the root and open routes while retaining the exclusive lock.</p>
+<hr />
+<h2 id="addressing-and-routing-rules">Addressing and Routing Rules</h2>
+<p>Wardrobe accepts either a filesystem path or a Wardrobe URI as the connection context.</p>
+<p>Examples:</p>
+<div class="codehilite"><pre><span></span><code>./data
+wardrobe://local/./data
+wardrobe://localhost:24842
+wardrobe+unix:///tmp/wardrobe.sock
+</code></pre></div>
+
+<p>Structural paths are expressed as:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe/bay/drawer
+</code></pre></div>
+
+<p>Important routing rules:</p>
+<ul>
+<li>When an embedded filesystem target points at a storage root rather than an explicit wardrobe or bay, execution falls back to the default wardrobe and bay names <code>default</code> and <code>default</code></li>
+<li>Fully qualified document pointers may bypass positional path arguments entirely:
+  <code>@storage_root/wardrobe_name/bay_name/drawer_name:document_id</code></li>
+<li>Cross-boundary traversal is allowed only when the executing context has direct clearance and the request uses explicit fully qualified paths</li>
+<li>When execution is scoped to a tenant, cross-tenant traversal is rejected</li>
+<li>Non-tenant structural inquiries such as <code>inspect</code> and <code>count</code> aggregate across active tenant sibling files for the targeted drawer</li>
+</ul>
+<hr />
+<h2 id="storage-architecture">Storage Architecture</h2>
+<p>Current on-disk storage uses versioned binary files owned by the embedded engine.</p>
+<p>Primary artifacts:</p>
+<ul>
+<li>Drawer data files: <code>*.drw</code></li>
+<li>Drawer index files: <code>*_index.drw</code></li>
+<li>Drawer metadata files: <code>*_meta.drw</code></li>
+<li>Catalog registry: <code>.catalog.drw</code></li>
+<li>Logical and transaction WAL files</li>
+<li>Server access-control registry: <code>_wardrobe_access_control.json</code></li>
+</ul>
+<p>New data records use version-2 WRDB frames with a native positional value stream and presence bitmap keyed by the drawer field-name map. Native binary values use value tag <code>0x0B</code> encoded as <code>[0x0B][subtype: u8][varint byte length][raw contiguous bytes]</code>, preserving subtype metadata without Base64 or per-byte integer expansion. Because WRDB version 2 uses a self-describing tagged value stream, existing WRDB version-1 BSON-backed records, existing WRDB version-2 records, and existing field maps remain readable without mandatory migration, while older version-2 readers explicitly reject tag <code>0x0B</code> with <code>InvalidData</code> instead of silently misinterpreting binary payloads. Transaction and logical WAL entries carrying binary values use native binary framing (<code>\x00WDTX\x01</code> and <code>\x00WDCB\x01</code>) while keeping non-binary WAL entries compatible with existing JSON-encoded logs. Compaction rewrites live records using the current native format. Individual WRDB frames are bounded by the 32-bit frame length header (<code>u32::MAX</code> bytes), and standard BSON interchange documents are bounded by the signed 32-bit BSON document size limit (<code>i32::MAX</code> bytes).</p>
+<p>Indexes use compact WIDX native binary frames. Current frames store the field token directly so extending the field map preserves existing index entries. Readers support older BSON-backed and WIDX version 1 entries. When a growing map can change the meaning of legacy secondary index positions, the engine derives those entries from the drawer records. Materialized secondary indexes use ordered B+ tree-style structures for equality and numeric or string range candidate lookup. Reverse relationship mappings are maintained inside drawer index storage rather than in a separate sidecar file.</p>
+<p>The drawer remains the core persistence unit. Indexes, relationship metadata, delete rules, and schema metadata remain attached to that unit.</p>
+<p>Tenant storage follows the current documented strategy:</p>
+<ul>
+<li>Tenant data may live in separate files beneath the drawer level</li>
+<li>Drawer-level indexes and metadata remain associated with the drawer namespace so uniqueness checks and aggregate inspection stay fast</li>
+</ul>
+<p>The engine remains the source of truth for reading and mutating all of these artifacts.</p>
+<hr />
+<h2 id="inspection-maintenance-and-recovery">Inspection, Maintenance, and Recovery</h2>
+<p>Wardrobe now exposes a fuller operational surface through both the engine and the client:</p>
+<ul>
+<li><code>inspect_drawer</code> for raw size, count, register, and fragmentation metrics</li>
+<li><code>check_path</code> for physical presence and sanity checks</li>
+<li><code>diagnose_storage</code> for high-level storage health summaries</li>
+<li><code>compact</code> / <code>CompactRequest</code> for storage reclamation and migration maintenance</li>
+<li><code>verify_wal</code> for write-ahead log inspection</li>
+<li><code>backup_archive</code> and <code>restore_archive</code> for scope-aware archive workflows</li>
+</ul>
+<p>Backup and restore are structural operations, not just filesystem copies. The engine produces and consumes archive envelopes that can move through the remote protocol as structured data.</p>
+<hr />
+<h2 id="observability">Observability</h2>
+<p>Wardrobe deliberately keeps operator-facing application logs separate from recovery artifacts.</p>
+<ul>
+<li>Application logs describe runtime behavior such as server startup, shutdown, config loading, listener binding, accepted connections, command start/end/failure, recovery activity, backup/restore, and compaction.</li>
+<li>Logical WAL records are durability and recovery data for storage mutations.</li>
+<li>Transaction WAL records are transaction atomicity and transaction recovery data.</li>
+</ul>
+<p>Application logs are never replayed for recovery. WAL and transaction WAL files are never treated as human-facing application log streams.</p>
+<p><code>wardrobe-server</code> owns logging initialization for daemon mode. The <code>wardrobe</code> CLI can opt into the same logging controls while keeping command output on stdout and logs on stderr by default. Embedded <code>WardrobeEngine</code> construction does not install global logging; host applications either configure Wardrobe logging explicitly or install their own <code>tracing</code> subscriber.</p>
+<p>Application events should include structured fields where possible, such as operation, command, drawer, wardrobe/database, bay/schema, tenant, duration, and success/failure state. Events must not log raw record payloads, credentials, tokens, permission payloads, or user records by default.</p>
+<hr />
+<h2 id="schema-and-relationship-management">Schema and Relationship Management</h2>
+<p>Wardrobe supports schema-adjacent control without abandoning the document model.</p>
+<p>The current administrative surface can attach or remove:</p>
+<ul>
+<li>secondary indexes</li>
+<li>keys</li>
+<li>constraints</li>
+<li>triggers</li>
+<li>relationships</li>
+<li>cascade-delete rules</li>
+</ul>
+<p>Those mutations flow through <code>alter</code> and <code>drop</code> in the Rust API and the matching CLI command families.</p>
+<p>Nested JSON values without <code>_id</code> remain embedded in their parent record, including nested objects and array elements. Each nested object (or array element) is classified by its <code>_id</code>:</p>
+<ul>
+<li>no <code>_id</code> field: inlined, stored inside the parent record</li>
+<li><code>_id</code> populated with no other fields: linked, the parent stores the pointer and the child record is not touched</li>
+<li><code>_id</code> populated with other fields: updated, the child record is upserted and the parent stores the pointer</li>
+<li><code>_id</code> present but blank (<code>null</code> or <code>""</code>): created, a new child record is written to the field's target drawer (the declared <code>target_drawer</code>, otherwise the drawer inferred from the field name, such as <code>line_items</code> → <code>line_item</code>) and its generated pointer replaces the element in the parent</li>
+</ul>
+<p>A populated <code>_id</code> must be a drawer pointer (<code>@line_item:li1</code>) unless the field declares a relationship with a <code>target_drawer</code>; a plain <code>_id</code> string in an undeclared field stays inline as data. A field whose relationship rule sets <code>"inline": true</code> (or <code>"type": "inline"</code>) is never decomposed, even when its objects carry <code>_id</code>. Removing the field dissolves the relationship edge.</p>
+<hr />
+<h2 id="access-control">Access Control</h2>
+<p>Embedded and remote modes intentionally differ here.</p>
+<h3 id="embedded-mode">Embedded Mode</h3>
+<p>Embedded mode relies on operating-system filesystem permissions. If the current process can read and write the target path, the engine treats that as sufficient authority for local execution.</p>
+<h3 id="remote-mode">Remote Mode</h3>
+<p>Remote mode currently exposes built-in server-side authorization management through command execution and the access-control registry file <code>_wardrobe_access_control.json</code>.</p>
+<p>The supported administrative operations are:</p>
+<ul>
+<li>create user</li>
+<li>drop user</li>
+<li>grant permission</li>
+<li>revoke permission</li>
+</ul>
+<p>Permission scopes are normalized as:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe[/bay[/drawer]]:rights
+</code></pre></div>
+
+<p>where <code>rights</code> is a non-empty combination of:</p>
+<ul>
+<li><code>r</code> read</li>
+<li><code>u</code> update</li>
+<li><code>d</code> delete</li>
+<li><code>i</code> inspect</li>
+</ul>
+<p><code>WardrobeClient</code> accepts only TCP and Unix-socket server targets. <code>WardrobeEngine</code> can execute access-control operations directly for local administration and server integration.</p>
+<p>Transport authentication and hardening can be layered on top of this, but the current implementation's concrete built-in surface is the authorization registry and its command handlers.</p>
+<hr />
+<h2 id="discovery-and-lifecycle">Discovery and Lifecycle</h2>
+<p>Wardrobe supports explicit discovery and provisioning.</p>
+<p>Discovery surfaces:</p>
+<ul>
+<li><code>status(StatusRequest::tenants())</code></li>
+<li><code>status(StatusRequest::wardrobes())</code></li>
+<li><code>status(StatusRequest::bays(...))</code></li>
+<li><code>status(StatusRequest::drawers(...))</code></li>
+</ul>
+<p>These typed Rust requests return their concrete values directly. Wardrobe and drawer discovery return <code>Vec&lt;StorageInventory&gt;</code>, while bay discovery returns <code>Vec&lt;String&gt;</code>. The serialized result is <code>{"status":[...]}</code>; status payloads do not carry <code>Wardrobes</code>, <code>Bays</code>, or <code>Drawers</code> result tags.</p>
+<p>Lifecycle surfaces:</p>
+<ul>
+<li><code>create(CreateRequest::wardrobe(...))</code></li>
+<li><code>create(CreateRequest::bay(...))</code></li>
+<li><code>create(CreateRequest::drawer(...))</code></li>
+<li><code>drop(DropRequest::wardrobe(...))</code></li>
+<li><code>drop(DropRequest::bay(...))</code></li>
+<li><code>drop(DropRequest::drawer(...))</code></li>
+<li><code>register_tenant_route</code></li>
+</ul>
+<p>The CLI presents these as <code>status</code>, <code>create</code>, and <code>drop</code> across wardrobes, bays, drawers, and tenants. The Rust API keeps the database/schema naming but executes the same structural intent.</p>
+<hr />
+<h2 id="transport-layer">Transport Layer</h2>
+<p>The network protocol uses framed request and response messages carrying serialized <code>Command</code> and <code>CommandResult</code> payloads.</p>
+<p>Frame writers emit the fixed header and payload directly. Persistent TCP clients keep <code>TCP_NODELAY</code> enabled, and direct socket paths avoid forcing an extra buffered flush per command while retaining magic, opcode, and payload-length validation.</p>
+<p>Because Wardrobe is pre-stable, the protocol does not keep aliases for removed command names. Clients should send the canonical variants: <code>Read</code>, <code>Upsert</code>, <code>Delete</code>, <code>Inspect</code>, <code>Count</code>, <code>Compact</code>, <code>Create</code>, <code>Alter</code>, <code>Drop</code>, <code>Backup</code>, <code>Restore</code>, <code>Grant</code>, <code>Revoke</code>, and <code>Status</code>.</p>
+<p>Supported transports:</p>
+<ul>
+<li>TCP</li>
+<li>Unix sockets</li>
+</ul>
+<p><code>DriverKind</code> currently has three concrete variants:</p>
+<ul>
+<li><code>Embedded</code></li>
+<li><code>Network</code></li>
+<li><code>UnixSocket</code></li>
+</ul>
+<p>The client surface should remain stable even when the deployment target changes.</p>
+<hr />
+<h2 id="language-bindings-and-tooling">Language Bindings and Tooling</h2>
+<p>The delivered bindings intentionally separate server-only packages from embedded native packages so network consumers do not have to load a native storage artifact:</p>
+<ul>
+<li>JavaScript/TypeScript: <code>@wardrobe/client</code> and <code>@wardrobe/embedded</code></li>
+<li>Python: <code>wardrobe-client</code> and <code>wardrobe-embedded</code></li>
+<li>C ABI: <code>wardrobe-c</code></li>
+</ul>
+<p>Both JavaScript/TypeScript packages expose <code>WardrobeClient</code>. Python exposes <code>WardrobeClient</code> for server connections and <code>WardrobeEmbedded</code> for in-process storage. All bindings serialize the shared command model and return flat status arrays for database, schema, and drawer discovery.</p>
+<p>The embedded JavaScript, TypeScript, and Python samples run the same publishing-house workflow against repository-root <code>./wardrobe</code> storage, using separate <code>public_js</code>, <code>public_ts</code>, and <code>public_py</code> bays.</p>
+<hr />
+<h2 id="licensing-boundaries">Licensing Boundaries</h2>
+<p>The workspace does not use one repository-wide license:</p>
+<ul>
+<li><code>wardrobe-embedded</code>, <code>wardrobe-client</code>, <code>wardrobe-cli</code>, language bindings, and samples use MIT.</li>
+<li><code>wardrobe-server</code> uses Business Source License 1.1 with a July 22, 2030 change date to GPL version 2 or later.</li>
+</ul>
+<p>Each component's license file is authoritative.</p>
+<hr />
+<h2 id="near-term-direction">Near-Term Direction</h2>
+<p>Current design priorities are:</p>
+<ul>
+<li>keep the command surface aligned across engine, client, CLI, and server</li>
+<li>continue shifting structural discovery and routing toward catalog-backed behavior</li>
+<li>preserve remote parity for inspection, recovery, schema management, and access control</li>
+<li>preserve binding parity as the package surfaces mature toward publication</li>
+<li>continue measuring equality, range, traversal, mutation, purge, compaction, and storage behavior across the benchmark matrix</li>
+</ul>
+<p>The north star has not changed:</p>
+<ul>
+<li>one data model</li>
+<li>one command model</li>
+<li>one client surface</li>
+<li>multiple deployment modes</li>
+</ul></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

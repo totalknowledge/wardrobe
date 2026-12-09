@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Deployment and administration · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Deployment and administration · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html" aria-current="page">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#choosing-a-deployment">Choosing a deployment</a></li>
+<li><a href="#embedded-deployments">Embedded deployments</a></li>
+<li><a href="#standalone-server-deployments">Standalone server deployments</a></li>
+<li><a href="#tcp-and-unix-socket-connections">TCP and Unix socket connections</a></li>
+<li><a href="#server-configuration">Server configuration</a></li>
+<li><a href="#certificate-security-and-server-bootstrap">Certificate Security and Server Bootstrap</a><ul>
+<li><a href="#step-by-step-managed-connection-setup-with-locally-generated-certificates">Step-by-Step Managed Connection Setup with Locally Generated Certificates</a></li>
+<li><a href="#managed-certificate-lifecycle">Managed Certificate Lifecycle</a></li>
+<li><a href="#security-directory-layout">Security Directory Layout</a></li>
+<li><a href="#docker-bootstrap">Docker Bootstrap</a></li>
+<li><a href="#local-and-lan-deployments">Local and LAN Deployments</a></li>
+<li><a href="#external-or-enterprise-pki">External or Enterprise PKI</a></li>
+<li><a href="#disabled-mode">Disabled Mode</a></li>
+<li><a href="#certificate-troubleshooting">Certificate Troubleshooting</a></li>
+</ul>
+</li>
+<li><a href="#user-and-permission-management">User and permission management</a></li>
+<li><a href="#backup-and-restoration">Backup and restoration</a></li>
+<li><a href="#compaction-and-maintenance">Compaction and maintenance</a></li>
+<li><a href="#monitoring-and-diagnostics">Monitoring and diagnostics</a></li>
+<li><a href="#production-deployment-considerations">Production deployment considerations</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Operations</p>
+
+<h1 id="deployment-and-administration">Deployment and administration</h1>
+<p>Wardrobe runs inside your application or as a standalone server. Both use the same engine, storage format and command model, so you can start embedded and move to a server without changing how the application works with its data. This page covers both, then security, users, maintenance, monitoring and production practice.</p>
+<h2 id="choosing-a-deployment">Choosing a deployment</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Embedded</th>
+<th>Standalone server</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Process</td>
+<td>Inside your application</td>
+<td><code>wardrobe-server</code> daemon</td>
+</tr>
+<tr>
+<td>Access</td>
+<td><code>WardrobeEngine</code>, or <code>WardrobeClient</code> with a path</td>
+<td><code>WardrobeClient</code> over TCP or a Unix socket</td>
+</tr>
+<tr>
+<td>Authentication</td>
+<td>Filesystem permissions</td>
+<td>Mutual TLS client certificates, or socket file permissions</td>
+</tr>
+<tr>
+<td>Authorization</td>
+<td>The process's own access</td>
+<td>Users, roles and path-scoped rights</td>
+</tr>
+<tr>
+<td>Concurrency</td>
+<td>One writer per storage root; shared read-only readers</td>
+<td>Many clients through one server process</td>
+</tr>
+<tr>
+<td>License</td>
+<td>MIT</td>
+<td>Business Source License 1.1 (<a href="contributing.html#licensing">details</a>)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="embedded-deployments">Embedded deployments</h2>
+<p>The embedded engine owns a storage directory. Open it once, reuse the handle, and close it when the application shuts down.</p>
+<ul>
+<li><strong>Ownership and locking.</strong> A read-write open takes an exclusive operating-system lock on the storage root; a second writer fails with <code>WouldBlock</code>. <span class="status master">On master</span> Read-only opens take a shared lock, so many processes can read the same root at once, including from read-only media.</li>
+<li><strong>Read-only packaging.</strong> Call <code>close_checked()</code> (or <code>wardrobe_close_checked</code> in C) after writing. It syncs drawer files and metadata and checkpoints the write-ahead logs before releasing the lock, so the directory can be opened read-only or shipped with your application. On Windows, open the database once read-write to create <code>.wardrobe-shared.lock</code> and include that file in the package.</li>
+<li><strong>Configuration in code.</strong> The embedded engine never reads global configuration files. Configure it with <code>WardrobeEngine::builder()</code> or <code>WardrobeConfig</code>:</li>
+</ul>
+<div class="codehilite"><pre><span></span><code><span class="k">use</span><span class="w"> </span><span class="n">wardrobe_embedded</span><span class="p">::{</span><span class="n">AccessMode</span><span class="p">,</span><span class="w"> </span><span class="n">DurabilityPolicy</span><span class="p">,</span><span class="w"> </span><span class="n">WardrobeEngine</span><span class="p">};</span>
+
+<span class="kd">let</span><span class="w"> </span><span class="n">engine</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WardrobeEngine</span><span class="p">::</span><span class="n">builder</span><span class="p">()</span>
+<span class="w">    </span><span class="p">.</span><span class="n">directory</span><span class="p">(</span><span class="s">"./data"</span><span class="p">)</span>
+<span class="w">    </span><span class="p">.</span><span class="n">access_mode</span><span class="p">(</span><span class="n">AccessMode</span><span class="p">::</span><span class="n">ReadWrite</span><span class="p">)</span>
+<span class="w">    </span><span class="p">.</span><span class="n">max_cached_drawers</span><span class="p">(</span><span class="mi">128</span><span class="p">)</span>
+<span class="w">    </span><span class="p">.</span><span class="n">durability</span><span class="p">(</span><span class="n">DurabilityPolicy</span><span class="p">::</span><span class="n">Strict</span><span class="p">)</span>
+<span class="w">    </span><span class="p">.</span><span class="n">wal_checkpoint_thresholds</span><span class="p">(</span><span class="mi">1_048_576</span><span class="p">,</span><span class="w"> </span><span class="mi">1_000</span><span class="p">)</span>
+<span class="w">    </span><span class="p">.</span><span class="n">open</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+
+<ul>
+<li><strong>Logging.</strong> Embedded opens do not install a global logger. Call <code>init_application_logging</code> or install your own <code>tracing</code> subscriber to observe Wardrobe events.</li>
+<li><strong>Security boundary.</strong> Embedded use opens no network listener and performs no TLS. Whoever can read and write the storage directory has full access, so protect it with filesystem permissions.</li>
+<li><strong>Recovery.</strong> If the process crashes, the next read-write open replays the write-ahead log. After a crash, make sure no other process owns the root before reopening it.</li>
+</ul>
+<h2 id="standalone-server-deployments">Standalone server deployments</h2>
+<p><code>wardrobe-server</code> hosts one engine behind a protocol boundary so many clients can share a storage root. It owns process lifecycle, TCP and Unix socket listeners, command routing, multi-tenant scoped execution and protocol framing; all record handling lives in the engine.</p>
+<p>Run Wardrobe as a TCP-backed daemon:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe-server --data-dir ./data --tcp-bind 127.0.0.1:24842
+</code></pre></div>
+
+<p>Without a configuration file the server's security mode is <code>disabled</code>, which only accepts loopback TCP. Use it for development, and use the <a href="#step-by-step-managed-connection-setup-with-locally-generated-certificates">certificate setup</a> below for anything shared.</p>
+<p>Useful server flags:</p>
+<ul>
+<li><code>--data-dir &lt;path&gt;</code> chooses the root storage directory</li>
+<li><code>--tcp-bind &lt;addr:port&gt;</code> binds the TCP listener; default is <code>127.0.0.1:24842</code></li>
+<li><code>--no-tcp</code> disables the TCP listener</li>
+<li><code>--unix-socket &lt;path&gt;</code> binds a Unix domain socket listener on Unix platforms</li>
+<li><code>--connection-pool-limit &lt;count&gt;</code> caps simultaneously active connection workers</li>
+<li><code>--check</code> initializes the engine and exits without blocking</li>
+<li><code>--log-level &lt;level&gt;</code> enables application logs at <code>trace</code>, <code>debug</code>, <code>info</code>, <code>warn</code>, <code>error</code>, or disables them with <code>off</code></li>
+<li><code>--log-format &lt;format&gt;</code> selects <code>pretty</code> or <code>json</code></li>
+<li><code>--log-destination &lt;dest&gt;</code> writes application logs to <code>stderr</code>, <code>stdout</code>, or <code>file</code></li>
+<li><code>--log-file &lt;path&gt;</code> chooses the file path when <code>--log-destination file</code> is used</li>
+</ul>
+<p>The <a href="cli.html#wardrobe-server">CLI reference</a> lists every server option. Application logs are operator-facing diagnostics only. They are separate from Wardrobe's logical WAL and transaction WAL, and they are never used for recovery.</p>
+<p>The Debian package installs <code>wardrobe-server</code>; the release archive contains the binary, and a container image is published as <a href="https://hub.docker.com/r/totalknowledge/wardrobe-server"><code>totalknowledge/wardrobe-server</code></a>.</p>
+<h2 id="tcp-and-unix-socket-connections">TCP and Unix socket connections</h2>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>Transport</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wardrobe://db.example.com:24842</code></td>
+<td>TCP</td>
+<td>Use a client certificate profile in <code>managed</code> or <code>external</code> mode</td>
+</tr>
+<tr>
+<td><code>wardrobe://localhost</code></td>
+<td>TCP</td>
+<td>Default port <code>24842</code></td>
+</tr>
+<tr>
+<td><code>wardrobe+unix:///run/wardrobe/wardrobe.sock</code></td>
+<td>Unix socket</td>
+<td>Access is controlled by the socket's filesystem permissions</td>
+</tr>
+<tr>
+<td><code>./data</code>, <code>file://./data</code>, <code>wardrobe://local/./data</code></td>
+<td>Embedded</td>
+<td>Opens the engine in-process</td>
+</tr>
+</tbody>
+</table>
+<p>Network URIs must not contain a path. Clients keep one persistent connection with <code>TCP_NODELAY</code>; open one client and reuse it. Remote clients open read-write, and the server applies each user's permissions. Remote frames carry JSON, so native binary values and raw BSON execution are local-only.</p>
+<h2 id="server-configuration">Server configuration</h2>
+<p>The server reads TOML through <code>--config &lt;path&gt;</code> or as its first positional argument. Command-line flags override the file.</p>
+<div class="codehilite"><pre><span></span><code><span class="k">[data]</span>
+<span class="n">directory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/srv/wardrobe/data"</span>
+<span class="n">access_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"read_write"</span><span class="w">            </span><span class="c1"># or "read_only" to serve a finalized database</span>
+
+<span class="k">[network]</span>
+<span class="n">tcp_enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<span class="n">tcp_bind</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0.0.0.0:24842"</span>
+<span class="n">unix_socket_enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
+<span class="n">unix_socket</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/run/wardrobe/wardrobe.sock"</span>
+
+<span class="k">[cache]</span>
+<span class="n">max_cached_drawers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">128</span>
+
+<span class="k">[wal]</span>
+<span class="n">durability</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"strict"</span><span class="w">                 </span><span class="c1"># or "grouped" with the two settings below</span>
+<span class="c1"># group_commit_window_ms = 5</span>
+<span class="c1"># group_commit_max_batch = 128</span>
+<span class="n">checkpoint_size_bytes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1048576</span>
+<span class="n">checkpoint_ops</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1000</span>
+
+<span class="k">[transactions]</span>
+<span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<span class="n">log_directory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/srv/wardrobe/data/.transactions"</span>
+<span class="n">recovery</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"automatic"</span>
+
+<span class="k">[security]</span>
+<span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"managed"</span><span class="w">                      </span><span class="c1"># managed, external or disabled</span>
+<span class="n">security_dir</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/srv/wardrobe/security"</span>
+<span class="n">server_names</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"wardrobe.example.com"</span><span class="p">]</span>
+<span class="n">server_ips</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"192.168.1.20"</span><span class="p">]</span>
+<span class="n">access_control_file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"_wardrobe_access_control.json"</span>
+
+<span class="k">[logging]</span>
+<span class="n">level</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"info"</span>
+<span class="n">format</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"json"</span>
+<span class="n">destination</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"file"</span>
+<span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/var/log/wardrobe/wardrobe.log"</span>
+</code></pre></div>
+
+<p>Check a configuration without starting the listener: <code>wardrobe-server ./wardrobe.toml --check</code>. Inspect the running server with <code>wardrobe &lt;target&gt; --profile &lt;profile&gt; status server</code> and <code>status config</code>.</p>
+<h2 id="certificate-security-and-server-bootstrap">Certificate Security and Server Bootstrap</h2>
+<p>Wardrobe separates authentication from authorization. TLS client certificates authenticate a stable URI SAN identity such as <code>wardrobe:user:adminuser</code>; the existing <code>_wardrobe_access_control.json</code> registry resolves that identity to a Wardrobe user and continues to hold the user's role and permissions. Renewing a certificate keeps the URI SAN unchanged, so it does not replace or invalidate the user's authorization record.</p>
+<p>TCP deployments support three security modes:</p>
+<ul>
+<li><code>managed</code>: Wardrobe owns a private CA and issues the server and client certificates.</li>
+<li><code>external</code>: the operator supplies the server identity and one or more trusted client CA bundles.</li>
+<li><code>disabled</code>: TCP is plaintext and has no authentication. It is accepted only on localhost unless <code>unsafe_allow_remote_disabled = true</code> or <code>--unsafe-disable-auth</code> is explicitly set. Unix sockets use disabled mode and rely on local filesystem permissions.</li>
+</ul>
+<p>Embedded use does not open a network listener and therefore does not perform TLS authentication. Filesystem access remains the local authority boundary.</p>
+<h3 id="step-by-step-managed-connection-setup-with-locally-generated-certificates">Step-by-Step Managed Connection Setup with Locally Generated Certificates</h3>
+<p>This setup uses Wardrobe's managed PKI. <code>wardrobe-server</code> creates a private CA and signs the server and client certificates locally; it does not request or depend on a hosted certificate. The commands in this walkthrough use the installed <code>wardrobe-server</code> and <code>wardrobe</code> binaries from the release packages.</p>
+<h4 id="1-create-an-instance-directory">1. Create an instance directory</h4>
+<div class="codehilite"><pre><span></span><code>mkdir wardrobe-instance
+cd wardrobe-instance
+</code></pre></div>
+
+<p>The remaining commands use <code>./data</code> for Wardrobe data, <code>./security</code> for the CA and server keys, and <code>./profiles</code> for client credentials. Keep all of these paths persistent.</p>
+<h4 id="2-generate-the-local-ca-and-server-certificate">2. Generate the local CA and server certificate</h4>
+<p>Choose the DNS name or IP address that clients will use before running this command. This local-only example uses <code>localhost</code>:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe-server init \
+  --data-dir ./data \
+  --security-dir ./security \
+  --server-name localhost \
+  --server-ip 127.0.0.1
+</code></pre></div>
+
+<p>This creates the private CA under <code>./security/ca</code> and a CA-signed server certificate under <code>./security/server</code>. Initialization fails rather than replacing an existing CA or server identity. Never copy <code>ca.key</code> to a client.</p>
+<p>For a LAN connection, replace <code>localhost</code> and <code>127.0.0.1</code> with the exact DNS name and IP address clients will use. Add every required name or address with another <code>--server-name</code> or <code>--server-ip</code>.</p>
+<h4 id="3-configure-the-tcp-listener">3. Configure the TCP listener</h4>
+<p>Create <code>wardrobe.toml</code>:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">[data]</span>
+<span class="n">directory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"./data"</span>
+
+<span class="k">[network]</span>
+<span class="n">tcp_enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<span class="n">tcp_bind</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"127.0.0.1:24842"</span>
+<span class="n">unix_socket_enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
+
+<span class="k">[security]</span>
+<span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"managed"</span>
+<span class="n">security_dir</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"./security"</span>
+<span class="n">server_names</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"localhost"</span><span class="p">]</span>
+<span class="n">server_ips</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"127.0.0.1"</span><span class="p">]</span>
+</code></pre></div>
+
+<p>The names and addresses in this file must match the values used to generate the server certificate. For a LAN server, also change <code>tcp_bind</code> to the listening interface, such as <code>192.168.1.20:24842</code>.</p>
+<h4 id="4-generate-and-register-the-first-administrator-certificate">4. Generate and register the first administrator certificate</h4>
+<p>Run the local bootstrap command before starting the server:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe-server bootstrap-admin \
+  --data-dir ./data \
+  --security-dir ./security \
+  --username adminuser \
+  --server-name localhost \
+  --output ./security/bootstrap/adminuser
+</code></pre></div>
+
+<p>This single command performs both required operations:</p>
+<ol>
+<li>It generates a client certificate whose URI identity is <code>wardrobe:user:adminuser</code>.</li>
+<li>It registers that identity in the server's access-control data as the <code>adminuser</code> administrator.</li>
+</ol>
+<p>It writes <code>client.crt</code>, <code>client.key</code>, <code>ca.crt</code>, and <code>profile.toml</code> to <code>./security/bootstrap/adminuser</code>. Bootstrap is a local filesystem operation, not an unauthenticated network endpoint.</p>
+<h4 id="5-start-the-server">5. Start the server</h4>
+<p>Leave this command running:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe-server ./wardrobe.toml
+</code></pre></div>
+
+<p>Normal startup only loads the certificate files created above. It never silently generates or replaces them.</p>
+<h4 id="6-connect-with-the-administrator-certificate">6. Connect with the administrator certificate</h4>
+<p>From another terminal in <code>wardrobe-instance</code>:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe wardrobe://localhost:24842 \
+  --profile ./security/bootstrap/adminuser/profile.toml \
+  status wardrobes
+</code></pre></div>
+
+<p>The profile supplies the client certificate and key, the CA used to verify the server, and the TLS server name. Copy the entire profile directory through an approved secret-transfer channel when connecting from another machine; do not copy the managed CA private key.</p>
+<h4 id="7-generate-and-register-another-client-certificate">7. Generate and register another client certificate</h4>
+<p>On the host that holds <code>./security</code>, issue a separate certificate for the user and device:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe ./security identity create alice \
+  --device laptop \
+  --server-name localhost \
+  --output ./profiles/alice-laptop
+</code></pre></div>
+
+<p>The first argument is the local managed security directory; this command does not contact the server. It creates a certificate containing the stable URI identity <code>wardrobe:user:alice</code>.</p>
+<p>Next, use the administrator connection to register that certificate identity with the server:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe wardrobe://localhost:24842 \
+  --profile ./security/bootstrap/adminuser/profile.toml \
+  create user '{"username":"alice","role":"operator","certificate_identities":["wardrobe:user:alice"]}'
+</code></pre></div>
+
+<p>Wardrobe registers the certificate's URI identity, not the certificate file or private key. The private key stays with the client. Move the complete <code>./profiles/alice-laptop</code> directory to Alice's machine and verify the connection:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe wardrobe://localhost:24842 \
+  --profile ./profiles/alice-laptop/profile.toml \
+  status wardrobes
+</code></pre></div>
+
+<p>Repeat step 7 for each user/device or service/device pair so every client has its own certificate serial. Use <code>--service</code> when issuing a service identity such as <code>wardrobe:service:nispuk</code>. Do not share client private keys or profiles.</p>
+<h3 id="managed-certificate-lifecycle">Managed Certificate Lifecycle</h3>
+<p>List or inspect managed identities:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe ./security identity list
+wardrobe ./security identity inspect adminuser
+wardrobe ./security certificate list
+</code></pre></div>
+
+<p>Renew a device certificate while preserving <code>wardrobe:user:adminuser</code>:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe ./security identity renew adminuser \
+  --device desktop \
+  --server-name localhost \
+  --output ./profiles/adminuser-desktop
+</code></pre></div>
+
+<p>The previous active serial for that identity/device is added to <code>revoked.json</code>. A certificate can also be renewed by serial:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe ./security certificate renew 0123456789abcdef \
+  --server-name localhost
+</code></pre></div>
+
+<p>Revoke a compromised certificate or remove all active certificates for an identity:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe ./security certificate revoke 0123456789abcdef
+wardrobe ./security identity remove adminuser
+</code></pre></div>
+
+<p>Revocation is read for each new TLS connection. Existing connections should be disconnected operationally when immediate cutoff is required.</p>
+<p>Server certificates are replaced only through the explicit reissue command:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe-server reissue-server-certificate \
+  --security-dir ./security \
+  --server-name localhost \
+  --server-name wardrobe \
+  --server-ip 127.0.0.1 \
+  --server-ip ::1
+</code></pre></div>
+
+<p>Restart the server after reissuing its certificate.</p>
+<p>Rotate the managed CA only through the local rotation command:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe-server rotate-ca \
+  --security-dir ./security \
+  --server-name localhost \
+  --server-name wardrobe \
+  --server-ip 127.0.0.1 \
+  --server-ip ::1
+</code></pre></div>
+
+<p>Rotation archives the previous CA, creates a new CA, reissues the server certificate, and builds <code>ca/ca-bundle.crt</code> with both trust anchors. Wardrobe updates locally tracked client-profile CA bundles so existing client certificates remain usable during the migration. Redistribute the updated bundle to profiles stored on other machines before restarting the server. Renew clients under the new CA, then retain or retire the archived CA according to the deployment's security policy.</p>
+<h3 id="security-directory-layout">Security Directory Layout</h3>
+<div class="codehilite"><pre><span></span><code>security/
+  ca/
+    ca.crt
+    ca.key
+    ca-bundle.crt
+    archive/
+  server/
+    server.crt
+    server.key
+  bootstrap/
+    adminuser/
+      client.crt
+      client.key
+      ca.crt
+      profile.toml
+  clients/
+  certificates.json
+  revoked.json
+</code></pre></div>
+
+<p>Keep <code>security/</code> outside container images and source control. Back it up as sensitive state and restrict <code>ca.key</code>, <code>server.key</code>, and client keys to their owners.</p>
+<h3 id="docker-bootstrap">Docker Bootstrap</h3>
+<p>Mount data and security as persistent volumes:</p>
+<div class="codehilite"><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">wardrobe</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">totalknowledge/wardrobe-server:0.26.725</span>
+<span class="w">    </span><span class="nt">command</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"/config/wardrobe.toml"</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">volumes</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">wardrobe-data:/data</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">wardrobe-security:/security</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">./wardrobe.toml:/config/wardrobe.toml:ro</span>
+
+<span class="nt">volumes</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">wardrobe-data</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">wardrobe-security</span><span class="p">:</span>
+</code></pre></div>
+
+<p>Initialize and bootstrap from inside the container or a one-shot container with the same volumes:</p>
+<div class="codehilite"><pre><span></span><code>docker compose run --rm wardrobe wardrobe-server init \
+  --data-dir /data \
+  --security-dir /security \
+  --server-name wardrobe \
+  --server-name localhost \
+  --server-ip 127.0.0.1
+
+docker compose run --rm wardrobe wardrobe-server bootstrap-admin \
+  --data-dir /data \
+  --security-dir /security \
+  --username adminuser \
+  --server-name wardrobe \
+  --output /security/bootstrap/adminuser
+</code></pre></div>
+
+<p>Copy <code>/security/bootstrap/adminuser</code> to the administrator workstation through an approved secret-transfer channel. Never bake it into the image.</p>
+<h3 id="local-and-lan-deployments">Local and LAN Deployments</h3>
+<p>For local development, initialize SANs for <code>localhost</code>, <code>127.0.0.1</code>, and <code>::1</code>; public DNS is not required. For Docker Compose, add the service name such as <code>wardrobe</code>. For LAN access, add the exact LAN DNS name and IP before issuing the server certificate, bind the listener to that interface, and keep managed mode enabled:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">[network]</span>
+<span class="n">tcp_enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<span class="n">tcp_bind</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"192.168.1.20:24842"</span>
+
+<span class="k">[security]</span>
+<span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"managed"</span>
+<span class="n">security_dir</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/srv/wardrobe/security"</span>
+<span class="n">server_names</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"wardrobe.lan"</span><span class="p">]</span>
+<span class="n">server_ips</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"192.168.1.20"</span><span class="p">]</span>
+</code></pre></div>
+
+<p>Clients must use a profile whose <code>server_name</code> matches one of those SAN values.</p>
+<h3 id="external-or-enterprise-pki">External or Enterprise PKI</h3>
+<p>External mode uses the same mutual-TLS authentication and URI SAN mapping but never reads or operates a CA private key:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">[data]</span>
+<span class="n">directory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/srv/wardrobe/data"</span>
+
+<span class="k">[network]</span>
+<span class="n">tcp_enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<span class="n">tcp_bind</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0.0.0.0:24842"</span>
+<span class="n">unix_socket_enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
+
+<span class="k">[security]</span>
+<span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"external"</span>
+<span class="n">security_dir</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/srv/wardrobe/security-state"</span>
+<span class="n">server_certificate</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/etc/wardrobe-pki/server.crt"</span>
+<span class="n">server_private_key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/etc/wardrobe-pki/server.key"</span>
+<span class="n">trusted_client_ca_bundles</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<span class="w">  </span><span class="s2">"/etc/wardrobe-pki/client-root-a.crt"</span><span class="p">,</span>
+<span class="w">  </span><span class="s2">"/etc/wardrobe-pki/client-root-b.crt"</span><span class="p">,</span>
+<span class="p">]</span>
+</code></pre></div>
+
+<p>The server certificate must contain the DNS/IP SAN used by clients. Each client certificate must be valid for client authentication, chain to one configured client CA, and contain exactly one Wardrobe URI SAN. This works with enterprise PKI, Vault, Smallstep, Kubernetes issuers, SPIFFE/SPIRE certificate delivery, and Active Directory Certificate Services when those certificate requirements are met.</p>
+<p>Register the first external administrator certificate locally:</p>
+<div class="codehilite"><pre><span></span><code>wardrobe-server bootstrap-admin \
+  --data-dir /srv/wardrobe/data \
+  --username adminuser \
+  --certificate /secure-transfer/adminuser.crt
+</code></pre></div>
+
+<p>The certificate must contain <code>wardrobe:user:adminuser</code>. The operator retains and distributes the matching private key and creates a client profile:</p>
+<div class="codehilite"><pre><span></span><code><span class="n">identity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"wardrobe:user:adminuser"</span>
+<span class="n">server_name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"wardrobe.example.com"</span>
+<span class="n">ca_cert</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"server-ca.crt"</span>
+<span class="n">client_cert</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"adminuser.crt"</span>
+<span class="n">client_key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"adminuser.key"</span>
+</code></pre></div>
+
+<p>Relative profile paths are resolved from the directory containing <code>profile.toml</code>. Multiple <code>trusted_client_ca_bundles</code> allow CA rotation or mixed enterprise and Wardrobe trust during a controlled migration. External certificate renewal and revocation remain the external PKI operator's responsibility; Wardrobe's local serial revocation file can additionally deny a client serial.</p>
+<h3 id="disabled-mode">Disabled Mode</h3>
+<p>Local plaintext development can be configured explicitly:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">[network]</span>
+<span class="n">tcp_enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<span class="n">tcp_bind</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"127.0.0.1:24842"</span>
+
+<span class="k">[security]</span>
+<span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"disabled"</span>
+</code></pre></div>
+
+<p>Wardrobe rejects a non-loopback TCP bind in disabled mode. The unsafe override is intentionally conspicuous:</p>
+<div class="codehilite"><pre><span></span><code><span class="k">[security]</span>
+<span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"disabled"</span>
+<span class="n">unsafe_allow_remote_disabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+</code></pre></div>
+
+<p>Do not use that override on an untrusted network. Prefer managed or external mode.</p>
+<h3 id="certificate-troubleshooting">Certificate Troubleshooting</h3>
+<ul>
+<li><code>certificate identity is not registered</code>: run local bootstrap for <code>adminuser</code>, or ensure the existing user record includes the certificate URI SAN.</li>
+<li><code>certificate does not contain a URI SAN</code>: issue a client certificate with exactly one <code>wardrobe:user:&lt;name&gt;</code> or <code>wardrobe:service:&lt;name&gt;</code> URI SAN.</li>
+<li><code>unknown issuer</code> or <code>bad certificate</code>: verify the client chains to one of <code>trusted_client_ca_bundles</code> and the client profile trusts the CA that signed the server.</li>
+<li><code>certificate is not valid for name</code>: set the profile's <code>server_name</code> to a DNS/IP SAN in the server certificate, or explicitly reissue the managed server certificate with the required name/IP.</li>
+<li><code>certificate has been revoked</code>: issue or renew a distinct device certificate and update the client profile.</li>
+<li><code>managed CA/server file not found</code>: run <code>wardrobe-server init</code> once with the same persistent security volume; startup never repairs or silently replaces missing identity files.</li>
+<li>clients fail after CA rotation: redistribute <code>ca/ca-bundle.crt</code> or the refreshed profile <code>ca.crt</code> before restarting, then renew each client under the new CA.</li>
+<li>TLS works on one host but not another: check clock synchronization, certificate validity dates, DNS resolution, mounted file paths, and file permissions.</li>
+</ul>
+<h2 id="user-and-permission-management">User and permission management</h2>
+<p>Wardrobe separates authentication (who the certificate says you are) from authorization (what that user may do). Users live in the server's access-control registry, <code>_wardrobe_access_control.json</code>. Administration commands require a server-backed target:</p>
+<div class="codehilite"><pre><span></span><code><span class="nv">ADMIN</span><span class="o">=</span><span class="s2">"wardrobe wardrobe://localhost:24842 --profile ./security/bootstrap/adminuser/profile.toml"</span>
+
+<span class="nv">$ADMIN</span><span class="w"> </span>create<span class="w"> </span>user<span class="w"> </span><span class="s1">'{"username":"alice","role":"operator","certificate_identities":["wardrobe:user:alice"]}'</span>
+<span class="nv">$ADMIN</span><span class="w"> </span>grant<span class="w"> </span>permission<span class="w"> </span>alice<span class="w"> </span>inventory/public:rud
+<span class="nv">$ADMIN</span><span class="w"> </span>revoke<span class="w"> </span>permission<span class="w"> </span>alice<span class="w"> </span>inventory/public:d
+<span class="nv">$ADMIN</span><span class="w"> </span>drop<span class="w"> </span>user<span class="w"> </span>alice
+</code></pre></div>
+
+<p>Permission scopes are <code>wardrobe[/bay[/drawer]]:rights</code>, where rights combine <code>r</code> (read), <code>u</code> (update), <code>d</code> (delete) and <code>i</code> (inspect). In Rust use <code>create(CreateRequest::user(...))</code>, <code>grant(PermissionRequest::new("alice", "inventory/public:rud"))</code>, <code>revoke(...)</code> and <code>drop(DropRequest::user("alice"))</code>. Embedded clients reject these server administration commands; embedded applications rely on filesystem permissions.</p>
+<h2 id="backup-and-restoration">Backup and restoration</h2>
+<p>Backups are structural archives produced by the engine, not raw file copies, so they are consistent and can be taken through a remote connection.</p>
+<div class="codehilite"><pre><span></span><code>wardrobe<span class="w"> </span>./data<span class="w"> </span>backup<span class="w"> </span>inventory/public<span class="w"> </span>./backups/public.wrb<span class="w">          </span><span class="c1"># a bay</span>
+wardrobe<span class="w"> </span>./data<span class="w"> </span>backup<span class="w"> </span>inventory<span class="w"> </span>./backups/inventory.wrb<span class="w">              </span><span class="c1"># a wardrobe</span>
+wardrobe<span class="w"> </span>./data<span class="w"> </span>backup<span class="w"> </span>inventory/public/book<span class="w"> </span>./backups/book.wrb<span class="w">       </span><span class="c1"># a drawer</span>
+wardrobe<span class="w"> </span>./data<span class="w"> </span>restore<span class="w"> </span>inventory/public-copy<span class="w"> </span>./backups/public.wrb<span class="w">    </span><span class="c1"># restore into a scope</span>
+</code></pre></div>
+
+<ul>
+<li>Back up from a read-only open when possible; backup stages private copies outside the storage root, so the operating system temporary directory must be outside it.</li>
+<li>Restore into a new scope first, verify it with <code>count</code>, <code>inspect</code> and <code>status path</code>, then switch applications over.</li>
+<li>Back up the <code>security/</code> directory separately and treat it as sensitive state.</li>
+</ul>
+<h2 id="compaction-and-maintenance">Compaction and maintenance</h2>
+<ul>
+<li><code>wardrobe &lt;target&gt; inspect &lt;drawer_path&gt;</code> reports sizes, record counts and fragmentation.</li>
+<li><code>wardrobe &lt;target&gt; compact &lt;wardrobe | wardrobe/bay | wardrobe/bay/drawer&gt;</code> reclaims space and rewrites records and indexes in the current formats. Broader scopes fan out to each drawer. In Rust: <code>compact(CompactRequest::drawer("book"))</code> or <code>CompactRequest::drawer_with_mode("book", CompactMode::Migrate)</code>.</li>
+<li><code>status wal</code> verifies the write-ahead log; <code>status storage</code> and <code>status path &lt;path&gt;</code> summarise storage health and check a path.</li>
+<li>Rebuild an index by dropping and re-adding it: <code>drop index &lt;drawer_path&gt; &lt;field&gt;</code> then <code>alter index &lt;drawer_path&gt; &lt;field&gt;</code>.</li>
+</ul>
+<h2 id="monitoring-and-diagnostics">Monitoring and diagnostics</h2>
+<p>Wardrobe has three separate log-like systems:</p>
+<ul>
+<li>Application logs: structured operator-facing diagnostics for startup, shutdown, connection handling, command execution, recovery, backup, restore, and compaction activity.</li>
+<li>Logical WAL: durable storage recovery records.</li>
+<li>Transaction WAL: transaction atomicity and transaction recovery records.</li>
+</ul>
+<p>Application logs may be configured explicitly by <code>wardrobe-server</code>, by the <code>wardrobe</code> CLI, or by an embedding host through <code>ApplicationLoggingConfig</code> and <code>init_application_logging</code>. Embedded <code>WardrobeEngine::open</code> does not install or override a global logger by default. Wardrobe also emits application events through <code>tracing</code>, so a host application that has already installed a tracing subscriber can observe them without Wardrobe taking ownership of global logging.</p>
+<p>Logs include structured fields such as operation, command, drawer, duration, and success state where available. Raw record payloads, credentials, tokens, and user records are not logged by default.</p>
+<p>Other diagnostics:</p>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>status server</code>, <code>status config</code></td>
+<td>Server runtime state and effective configuration</td>
+</tr>
+<tr>
+<td><code>status wardrobes</code>, <code>bays</code>, <code>drawers</code>, <code>tenants</code>, <code>drawer-names</code></td>
+<td>Structural inventory with record counts and sizes</td>
+</tr>
+<tr>
+<td><code>status wal</code>, <code>status storage</code>, <code>status path &lt;path&gt;</code></td>
+<td>WAL verification, storage diagnosis, path checks</td>
+</tr>
+<tr>
+<td><code>status cached-drawer-count</code></td>
+<td>Drawer cache occupancy</td>
+</tr>
+<tr>
+<td><code>inspect &lt;drawer_path&gt;</code></td>
+<td>Drawer size, record count, register files and fragmentation</td>
+</tr>
+<tr>
+<td><code>wardrobe-server --profile-commands</code></td>
+<td>Per-command protocol and engine timings</td>
+</tr>
+<tr>
+<td><code>--log-format json</code></td>
+<td>Machine-readable logs for collectors</td>
+</tr>
+</tbody>
+</table>
+<h2 id="production-deployment-considerations">Production deployment considerations</h2>
+<ul>
+<li><strong>Use <code>managed</code> or <code>external</code> security</strong> for every TCP listener. Keep <code>disabled</code> for loopback development; never set <code>unsafe_allow_remote_disabled</code> on an untrusted network.</li>
+<li><strong>Give every user and device its own certificate</strong>, register only the identities you need, and revoke compromised serials. Revocation is checked on each new TLS connection; disconnect existing sessions operationally when you need an immediate cut-off.</li>
+<li><strong>Protect <code>security/</code>.</strong> Keep it out of images and source control, restrict <code>ca.key</code>, <code>server.key</code> and client keys to their owners, and back it up separately.</li>
+<li><strong>Grant the least rights.</strong> Scope permissions to the wardrobe, bay or drawer an application needs.</li>
+<li><strong>Choose durability deliberately.</strong> <code>strict</code> syncs every commit; <code>grouped</code> trades a small commit window for throughput.</li>
+<li><strong>Plan capacity.</strong> A server is a single process that owns one storage root. Size <code>--connection-pool-limit</code> and <code>max_cached_drawers</code> for your workload; there is no clustering, replication or automatic failover today, so use backups and restore drills for disaster recovery.</li>
+<li><strong>Keep clocks synchronised</strong> for certificate validity, and monitor certificate expiry.</li>
+<li><strong>Upgrade every process that shares a storage root together</strong>, so they use the same lock protocol and storage format.</li>
+<li><strong>Run the server under a service manager</strong> (systemd, a container runtime or similar) with a persistent data volume and a persistent security volume.</li>
+<li><strong>Check before you start.</strong> <code>wardrobe-server &lt;config&gt; --check</code> validates the configuration and storage without opening listeners.</li>
+</ul></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="About and goals · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>About and goals · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#purpose">Purpose</a></li>
+<li><a href="#design-philosophy">Design philosophy</a></li>
+<li><a href="#how-it-combines-documents-and-relationships">How it combines documents and relationships</a></li>
+<li><a href="#why-not-a-conventional-database">Why not a conventional database?</a></li>
+<li><a href="#long-term-goals">Long-term goals</a></li>
+<li><a href="#who-builds-wardrobe">Who builds Wardrobe</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">About Wardrobe</p>
+
+<h1 id="about-and-goals">About and goals</h1>
+<p>Wardrobe is a document database platform written in Rust. It stores BSON-compatible documents and manages the relationships between them in the same engine, and it preserves one storage model and one client-facing programming model whether it runs inside your process or as a server.</p>
+<blockquote>
+<p>One data model. One command model. One client surface. Multiple deployment modes.</p>
+</blockquote>
+<h2 id="purpose">Purpose</h2>
+<p>Applications rarely work with flat rows or isolated documents. They work with objects: an order with its customer and line items, a game save with its characters and inventory, a project with its assets and revisions. Persisting those objects usually means choosing between three compromises:</p>
+<ul>
+<li>store the whole object as one document and give up integrity between related objects,</li>
+<li>normalize it into tables and rebuild it through joins or an object-relational mapper, or</li>
+<li>add a graph database for the relationships next to the store that holds the documents.</li>
+</ul>
+<p>Wardrobe removes that choice. You upsert the object you already have. Nested values without an <code>_id</code> stay embedded in the parent record. Nested objects with an <code>_id</code> become records in their own drawers, linked by pointers that the engine understands. When you read the parent, Wardrobe follows those pointers and returns the object graph again.</p>
+<h2 id="design-philosophy">Design philosophy</h2>
+<p><strong>Documents first.</strong> A record is a typed document: null, booleans, signed and unsigned 64-bit integers, doubles, strings, native binary payloads, arrays and nested objects. Wardrobe does not ask you to flatten your data.</p>
+<p><strong>Relationships are part of the database, not the application.</strong> Pointers such as <code>@customer:c-42</code> are a first-class value. Declared relationships validate their targets, nested upserts cascade into related drawers, delete rules cascade along declared fields, one-to-many relationships can be read virtually from the other side, and reads hydrate the graph by default.</p>
+<p><strong>Deployment-neutral access.</strong> The same canonical commands (<code>read</code>, <code>upsert</code>, <code>delete</code>, <code>inspect</code>, <code>count</code> and the structural and maintenance operations) run against the embedded engine or a remote server. A client chooses local or remote access from its connection target. Applications do not adopt a different interaction model when they move from a single executable to a shared server.</p>
+<p><strong>Clear ownership.</strong> <code>WardrobeEngine</code> owns local storage. <code>WardrobeClient</code> is how applications talk to Wardrobe, locally or remotely. The server is a thin protocol boundary around the same engine; it does not duplicate storage logic.</p>
+<p><strong>Lightweight and self-contained.</strong> Wardrobe needs no external services. One storage directory holds the catalog, drawer data, indexes, metadata and write-ahead logs.</p>
+<p><strong>Honest operations.</strong> Application logs, the logical write-ahead log and the transaction log are separate systems. Recovery never depends on human-facing logs, and logs never carry record payloads or credentials by default.</p>
+<h2 id="how-it-combines-documents-and-relationships">How it combines documents and relationships</h2>
+<p>Wardrobe has four structural layers, and they describe <em>where</em> data is stored, not how documents relate:</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Role</th>
+<th>Familiar equivalent</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>tenant</td>
+<td>Optional routing dimension for isolated execution</td>
+<td>Tenant or account partition</td>
+</tr>
+<tr>
+<td>wardrobe</td>
+<td>Top-level storage scope</td>
+<td>Database</td>
+</tr>
+<tr>
+<td>bay</td>
+<td>Flat namespace inside a wardrobe</td>
+<td>Schema or namespace</td>
+</tr>
+<tr>
+<td>drawer</td>
+<td>Document container with its own indexes, rules and metadata</td>
+<td>Collection or table</td>
+</tr>
+</tbody>
+</table>
+<p>Relationships live <em>between records</em>, usually across drawers, and are expressed by pointers inside the documents themselves. See the <a href="data-model.html">data model</a> for the full picture.</p>
+<h2 id="why-not-a-conventional-database">Why not a conventional database?</h2>
+<p>Wardrobe is a good fit when your data is naturally object-shaped and connected:</p>
+<ul>
+<li><strong>Compared with document databases</strong>, Wardrobe treats references as relationships. A pointer field can be validated against a target drawer, followed automatically on read, cascaded on upsert and cleaned up on delete, without hand-written lookups.</li>
+<li><strong>Compared with relational databases</strong>, you keep nested values, arrays and binary payloads in the record, and you do not need an ORM to rebuild objects from joined rows.</li>
+<li><strong>Compared with graph databases</strong>, relationships stay inside your documents and use the same commands, storage and transactions as the rest of your data. There is no second model or query language.</li>
+<li><strong>Compared with embedded key-value stores</strong>, you get documents, secondary indexes, filters, ordering, pagination, relationships and a server mode when you need one.</li>
+</ul>
+<p>Wardrobe is young and pre-stable. It is not a distributed database: it has no clustering, replication or automatic failover today. Read the <a href="capabilities.html">capabilities</a> for exactly what is implemented and the <a href="roadmap.html">roadmap</a> for what is planned.</p>
+<h2 id="long-term-goals">Long-term goals</h2>
+<ul>
+<li>Keep the command surface aligned across the engine, client, CLI, server and every language binding.</li>
+<li>Continue moving structural discovery and routing toward catalog-backed behavior.</li>
+<li>Keep remote parity for inspection, recovery, schema management and access control.</li>
+<li>Mature the language bindings and native distributions toward stable, published packages.</li>
+<li>Measure equality, range, traversal, mutation, purge, compaction and storage behavior across the benchmark matrix and publish the results.</li>
+<li>Grow enterprise readiness: operations tooling, observability and deployment options, introduced only when they are implemented and tested.</li>
+</ul>
+<h2 id="who-builds-wardrobe">Who builds Wardrobe</h2>
+<p>Wardrobe is developed in the open on <a href="https://github.com/totalknowledge/wardrobe">GitHub</a> by Bryan Patrick Coleman. It is also the planned persistence foundation for <a href="projects.html#blue-lava">Blue Lava</a>, a game and simulation engine. Contributions, bug reports and <a href="contributing.html#support-wardrobe">donations</a> are welcome.</p></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>

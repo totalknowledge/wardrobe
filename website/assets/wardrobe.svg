@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="wardrobe-logo-title">
+  <title id="wardrobe-logo-title">Wardrobe</title>
+  <defs>
+    <linearGradient id="wardrobe-wood" x1="0" y1="0" x2="0" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f4c97c"/>
+      <stop offset="1" stop-color="#c7862f"/>
+    </linearGradient>
+  </defs>
+  <path d="M9 14 L32 5 L55 14 Z" fill="url(#wardrobe-wood)"/>
+  <rect x="11" y="15" width="42" height="43" rx="4" fill="#161b23" stroke="url(#wardrobe-wood)" stroke-width="3"/>
+  <path d="M32 17 V34" stroke="#d9a148" stroke-width="2"/>
+  <rect x="15.5" y="37" width="33" height="8.5" rx="2" fill="none" stroke="url(#wardrobe-wood)" stroke-width="2"/>
+  <rect x="15.5" y="48" width="33" height="6.5" rx="2" fill="none" stroke="url(#wardrobe-wood)" stroke-width="2"/>
+  <path d="M28.5 25.5 C 23 31, 27 41.2, 32 41.2 C 37 41.2, 41 31, 35.5 25.5" fill="none" stroke="#46c2b4" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="28.5" cy="25.5" r="2.2" fill="#46c2b4"/>
+  <circle cx="35.5" cy="25.5" r="2.2" fill="#46c2b4"/>
+  <circle cx="32" cy="41.2" r="2.2" fill="#f4c97c"/>
+  <circle cx="32" cy="51.2" r="1.6" fill="#f4c97c"/>
+</svg>

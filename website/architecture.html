@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta property="og:title" content="Architecture · Wardrobe">
+<meta property="og:description" content="Wardrobe is a BSON document database with native relationships, embedded and server deployment, written in Rust.">
+<meta name="theme-color" content="#0e1116">
+<title>Architecture · Wardrobe</title>
+<link rel="icon" type="image/svg+xml" href="assets/wardrobe.svg"><link rel="stylesheet" href="assets/site.css">
+</head><body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="masthead"><div class="wrap top">
+<a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="34" height="34">Wardrobe</a>
+<nav aria-label="Main navigation"><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="getting-started.html">Get started</a><a href="api/index.html">API</a><a href="deployment.html">Deployment</a><a href="downloads.html">Downloads</a></nav>
+<a class="source-link" href="https://github.com/totalknowledge/wardrobe">GitHub <span aria-hidden="true">↗</span></a>
+</div></header>
+<main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
+<ul>
+<li><a href="#workspace">Workspace</a></li>
+<li><a href="#embedded-storage-engine">Embedded storage engine</a></li>
+<li><a href="#client-abstraction">Client abstraction</a></li>
+<li><a href="#server-architecture">Server architecture</a></li>
+<li><a href="#canonical-command-model">Canonical command model</a></li>
+<li><a href="#binary-record-storage">Binary record storage</a></li>
+<li><a href="#catalog-and-routing">Catalog and routing</a></li>
+<li><a href="#primary-and-secondary-indexes">Primary and secondary indexes</a></li>
+<li><a href="#write-ahead-logging-and-transaction-durability">Write-ahead logging and transaction durability</a></li>
+<li><a href="#relationship-management">Relationship management</a></li>
+<li><a href="#caching-and-recovery">Caching and recovery</a></li>
+<li><a href="#further-reading">Further reading</a></li>
+</ul>
+</div>
+</aside><article class="prose"><p class="eyebrow">Inside Wardrobe</p>
+
+<h1 id="architecture">Architecture</h1>
+<p>Wardrobe is a Rust workspace built around one storage engine and one command model. Every way of reaching data, from an embedded Rust call to a Python client talking to a server, ends in the same engine executing the same canonical commands. This page is for developers who want to understand that design and for prospective contributors.</p>
+<figure class="diagram">
+<svg viewBox="0 0 760 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="arch-title">
+<title id="arch-title">Applications use language clients that either embed the engine or connect to wardrobe-server, which hosts the same engine over the storage directory</title>
+<defs><marker id="ar-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#9aa7b6"/></marker></defs>
+<text x="20" y="26" class="dg-small">APPLICATIONS AND TOOLS</text>
+<rect x="20" y="36" width="130" height="44" rx="8" class="dg-box"/><text x="38" y="63" class="dg-label">Rust</text>
+<rect x="166" y="36" width="130" height="44" rx="8" class="dg-box"/><text x="184" y="63" class="dg-label">C / C++</text>
+<rect x="312" y="36" width="130" height="44" rx="8" class="dg-box"/><text x="330" y="63" class="dg-label">JS / TS</text>
+<rect x="458" y="36" width="130" height="44" rx="8" class="dg-box"/><text x="476" y="63" class="dg-label">Python</text>
+<rect x="604" y="36" width="136" height="44" rx="8" class="dg-box"/><text x="622" y="63" class="dg-label">wardrobe CLI</text>
+<rect x="20" y="104" width="720" height="58" rx="10" fill="rgba(227,169,79,.08)" stroke="#e3a94f"/>
+<text x="38" y="129" class="dg-label">WardrobeClient · canonical Command / CommandResult</text>
+<text x="38" y="149" class="dg-small">connection target selects Embedded, Network (TCP + mTLS) or UnixSocket driver</text>
+<path d="M85 80 V102 M231 80 V102 M377 80 V102 M523 80 V102 M672 80 V102" stroke="#9aa7b6" stroke-width="1.5" marker-end="url(#ar-arrow)"/>
+<rect x="20" y="196" width="300" height="74" rx="10" class="dg-box"/>
+<text x="38" y="222" class="dg-label">In-process (embedded)</text>
+<text x="38" y="244" class="dg-small">path or file:// target</text>
+<text x="38" y="260" class="dg-small">filesystem permissions</text>
+<rect x="360" y="196" width="380" height="74" rx="10" class="dg-box"/>
+<text x="378" y="222" class="dg-label">wardrobe-server</text>
+<text x="378" y="244" class="dg-small">framed protocol: "WD" magic · opcode · u32 length · JSON</text>
+<text x="378" y="260" class="dg-small">mTLS identities → users → path-scoped rights</text>
+<path d="M170 162 V194" stroke="#9aa7b6" stroke-width="1.5" marker-end="url(#ar-arrow)"/>
+<path d="M550 162 V194" stroke="#9aa7b6" stroke-width="1.5" marker-end="url(#ar-arrow)"/>
+<rect x="20" y="300" width="720" height="150" rx="12" fill="rgba(70,194,180,.05)" stroke="#46c2b4"/>
+<text x="38" y="326" class="dg-label">WardrobeEngine (wardrobe-embedded)</text>
+<text x="38" y="346" class="dg-small">access mode check → normalization → routing (tenant / wardrobe / bay) → drawer execution</text>
+<rect x="38" y="360" width="160" height="74" rx="8" class="dg-box"/><text x="52" y="384" class="dg-label">Catalog</text><text x="52" y="404" class="dg-small">.catalog.drw</text><text x="52" y="420" class="dg-small">routes · inventory</text>
+<rect x="212" y="360" width="160" height="74" rx="8" class="dg-box"/><text x="226" y="384" class="dg-label">Drawers</text><text x="226" y="404" class="dg-small">WRDB v2 records</text><text x="226" y="420" class="dg-small">rules · relationships</text>
+<rect x="386" y="360" width="160" height="74" rx="8" class="dg-box"/><text x="400" y="384" class="dg-label">Indexes</text><text x="400" y="404" class="dg-small">WIDX primary · B+ tree</text><text x="400" y="420" class="dg-small">reverse relationships</text>
+<rect x="560" y="360" width="162" height="74" rx="8" class="dg-box"/><text x="574" y="384" class="dg-label">WAL</text><text x="574" y="404" class="dg-small">logical + transaction</text><text x="574" y="420" class="dg-small">checkpoint · replay</text>
+<path d="M170 270 V298" stroke="#9aa7b6" stroke-width="1.5" marker-end="url(#ar-arrow)"/>
+<path d="M550 270 V298" stroke="#9aa7b6" stroke-width="1.5" marker-end="url(#ar-arrow)"/>
+</svg>
+<figcaption>Local and remote access share the client surface and the engine. Only the transport in between differs.</figcaption>
+</figure>
+
+<h2 id="workspace">Workspace</h2>
+<div class="codehilite"><pre><span></span><code>wardrobe/
+  embedded/              wardrobe-embedded: engine, storage, command execution, unified client
+  client/                wardrobe-client: TCP and Unix-socket client, shared command model, protocol framing
+  server/                wardrobe-server: standalone daemon (BSL 1.1)
+  cli/                   wardrobe-cli crate, installed as the wardrobe binary
+  bindings/              C (wardrobe-c), JavaScript/TypeScript (wardrobe-js-ts), Python
+  samples/               Rust, C ABI, JavaScript, TypeScript and Python examples
+  utilities/benchmark/   Cross-engine performance benchmark
+  utilities/scripts/     Packaging, publishing and CLI demo scripts
+  skill/                 AI agent skill describing Wardrobe usage
+  website/               This website and its generator
+</code></pre></div>
+
+<h2 id="embedded-storage-engine">Embedded storage engine</h2>
+<p><code>WardrobeEngine</code> in <code>wardrobe-embedded</code> owns local storage. It opens a storage root, takes the operating-system lock that matches its access mode, loads the catalog, replays write-ahead logs when opened read-write, and executes commands. Every other component, including the server, the CLI and every binding, delegates storage to it; nothing else reads or writes the storage files.</p>
+<h2 id="client-abstraction">Client abstraction</h2>
+<p><code>WardrobeClient</code> is the application-facing surface. A connection string is parsed into a <code>ConnectionTarget</code> and a <code>DriverKind</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Driver</th>
+<th>Targets</th>
+<th>Backed by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Embedded</code></td>
+<td>paths, <code>file://</code>, <code>wardrobe://local/...</code>, <code>wardrobe+file://</code></td>
+<td>an in-process <code>WardrobeEngine</code></td>
+</tr>
+<tr>
+<td><code>Network</code></td>
+<td><code>wardrobe://host[:port]</code></td>
+<td>a persistent TCP connection, with mutual TLS when a profile is given</td>
+</tr>
+<tr>
+<td><code>UnixSocket</code></td>
+<td><code>wardrobe+unix:///path</code></td>
+<td>a persistent Unix domain socket</td>
+</tr>
+</tbody>
+</table>
+<p>The standalone <code>wardrobe-client</code> crate implements the network drivers and owns the shared command model, access-mode contract and framing, without depending on the engine. <code>wardrobe-embedded</code> re-exports that model and adds the engine and a unified client that accepts every target. Language bindings follow the same split: a server-only package plus an optional native embedded package.</p>
+<p>This is how Wardrobe supports local and remote access without asking applications to adopt different interaction models: the client API, command vocabulary, result shapes, transactions and errors are the same on every driver. Only transport-specific limits differ, such as remote frames carrying JSON.</p>
+<h2 id="server-architecture">Server architecture</h2>
+<p><code>wardrobe-server</code> is a thin protocol boundary around one shared engine:</p>
+<ul>
+<li><strong>Listeners</strong>: TCP (with <code>managed</code>, <code>external</code> or <code>disabled</code> security) and Unix sockets, with a configurable cap on active connection workers.</li>
+<li><strong>Authentication</strong>: TLS client certificates carry exactly one Wardrobe URI SAN identity (<code>wardrobe:user:&lt;name&gt;</code> or <code>wardrobe:service:&lt;name&gt;</code>), checked against revocation for each new connection.</li>
+<li><strong>Authorization</strong>: the identity resolves to a user in <code>_wardrobe_access_control.json</code>; each command is checked against the user's path-scoped rights.</li>
+<li><strong>Execution</strong>: frames are decoded into canonical commands and passed to the engine, including tenant-scoped execution and transactions.</li>
+<li><strong>Lifecycle</strong>: configuration loading, logging initialization, <code>--check</code> validation and the local PKI subcommands.</li>
+</ul>
+<h2 id="canonical-command-model">Canonical command model</h2>
+<p>Every operation is a variant of one serializable <code>Command</code> with a matching <code>CommandResult</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Family</th>
+<th>Commands</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Documents (RUDIC)</td>
+<td><code>Read</code>, <code>Upsert</code>, <code>Delete</code>, <code>Inspect</code>, <code>Count</code></td>
+</tr>
+<tr>
+<td>Structure (CAD)</td>
+<td><code>Create</code>, <code>Alter</code>, <code>Drop</code></td>
+</tr>
+<tr>
+<td>Maintenance</td>
+<td><code>Compact</code>, <code>Backup</code>, <code>Restore</code></td>
+</tr>
+<tr>
+<td>Administration and runtime</td>
+<td><code>Grant</code>, <code>Revoke</code>, <code>Status</code></td>
+</tr>
+<tr>
+<td>Atomicity</td>
+<td><code>Batch</code>, transaction begin, execute, commit and rollback</td>
+</tr>
+<tr>
+<td>Routing</td>
+<td><code>Execute</code>, <code>ExecuteInScope</code>, <code>ExecuteForTenant</code> wrap a nested command</td>
+</tr>
+</tbody>
+</table>
+<p>Data operations share one shape: <code>read(filter, options)</code>, <code>upsert(payload, filter, options)</code> and so on. Filters and options are normalized once, early, into an explicit selection, so pointer parsing and drawer inference are not duplicated across handlers. Each command declares the access mode it needs, so read-only handles reject writes before dispatch. Commands and results serialize to JSON and BSON; the protocol is pre-stable and keeps no aliases for removed names.</p>
+<h2 id="binary-record-storage">Binary record storage</h2>
+<p>Each drawer is a set of versioned binary files owned by the engine:</p>
+<table>
+<thead>
+<tr>
+<th>Artifact</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;drawer&gt;.drw</code></td>
+<td>Record frames (tenant data in <code>&lt;drawer&gt;.&lt;tenant&gt;.drw</code> sibling files)</td>
+</tr>
+<tr>
+<td><code>&lt;drawer&gt;_index.drw</code></td>
+<td>Primary and secondary index frames and reverse relationship mappings</td>
+</tr>
+<tr>
+<td><code>&lt;drawer&gt;_meta.drw</code></td>
+<td>Field-name map, relationship rules, delete rules, constraints and schema metadata</td>
+</tr>
+<tr>
+<td><code>.catalog.drw</code></td>
+<td>Catalog registry of wardrobes, bays, drawers and tenant routes</td>
+</tr>
+<tr>
+<td>WAL files and <code>.transactions/</code></td>
+<td>Logical and transaction write-ahead logs</td>
+</tr>
+</tbody>
+</table>
+<p>Records are written as <strong>WRDB version 2</strong> frames: a field-count header, a presence bitmap and a positional, self-describing tagged value stream keyed by the drawer's field-name map. Native binary values use tag <code>0x0B</code> with their BSON subtype and raw bytes, never Base64. Version 1 BSON-backed records remain readable without migration, and compaction rewrites everything in the current format. Frames are bounded by a 32-bit length; BSON interchange documents by BSON's signed 32-bit limit.</p>
+<h2 id="catalog-and-routing">Catalog and routing</h2>
+<p>The catalog records the structural inventory and tenant routes. Commands are routed by <code>StorageCoordinate</code> (tenant, wardrobe, bay) or <code>StorageScope</code>; an embedded target that points at a storage root routes to the <code>default</code> wardrobe and bay. Tenant-scoped execution rejects cross-tenant traversal, while non-tenant <code>count</code> and <code>inspect</code> aggregate across tenant files. Structural discovery and routing continue to move toward catalog-backed behavior.</p>
+<h2 id="primary-and-secondary-indexes">Primary and secondary indexes</h2>
+<p>Every drawer has a primary index on <code>_id</code>. Secondary indexes are materialized as ordered B+ tree-style structures that supply equality and numeric or string range candidates and preserve duplicate keys; unique constraints and keys use them. Index frames use the compact <strong>WIDX</strong> encoding, which stores the field token directly so extending the field map preserves existing entries. Binary values are not indexed. Read-only opens rebuild secondary indexes in memory when needed rather than writing to disk.</p>
+<h2 id="write-ahead-logging-and-transaction-durability">Write-ahead logging and transaction durability</h2>
+<p>Wardrobe keeps two durability logs, distinct from application logs:</p>
+<ul>
+<li>The <strong>logical WAL</strong> records storage mutations before they are applied and is checkpointed by size and operation thresholds.</li>
+<li>The <strong>transaction WAL</strong> records multi-record operations, atomic batches and interactive transactions so they are applied completely or not at all.</li>
+</ul>
+<p>The durability policy is <code>Strict</code> (sync on every commit) or <code>Grouped</code> (commit within a short window, up to a batch size). WAL entries with binary values use native binary framing; others remain JSON-encoded. <code>close_checked</code> syncs files and checkpoints the root and opened routes before releasing the lock.</p>
+<h2 id="relationship-management">Relationship management</h2>
+<p>Relationship handling happens during command execution:</p>
+<ol>
+<li><strong>Decomposition.</strong> On upsert, nested values are classified by <code>_id</code>: embedded, linked, updated (cascading upsert) or created. Related records are written to their drawers and replaced by pointers.</li>
+<li><strong>Validation.</strong> Declared relationship rules check pointer form and target drawer, one-to-one uniqueness and many-to-many arrays; constraints check uniqueness and required fields.</li>
+<li><strong>Reverse mappings.</strong> Pointers are mirrored in reverse relationship mappings inside drawer index storage.</li>
+<li><strong>Hydration.</strong> On read, pointers are resolved recursively within a per-request cache, and virtual one-to-many relationships are attached from reverse mappings.</li>
+<li><strong>Delete rules.</strong> Deletes apply cascade rules exactly as if each record were deleted individually.</li>
+</ol>
+<h2 id="caching-and-recovery">Caching and recovery</h2>
+<ul>
+<li>A bounded cache keeps recently used drawers open (<code>max_cached_drawers</code>); evicted drawers flush their metadata, except in read-only mode.</li>
+<li>Read-write opens replay the root WAL, and routed WALs as their routes open. Incomplete transaction records, truncated frames and malformed checkpoint metadata are detected.</li>
+<li>Read-only opens never write: they verify that no committed work is waiting beyond the checkpoint and otherwise return <code>RecoveryRequiredError</code>.</li>
+<li>Backup archives give a consistent, structural copy that can be restored into a new scope.</li>
+</ul>
+<h2 id="further-reading">Further reading</h2>
+<ul>
+<li><a href="design.html">Design notes</a>, published from <code>DESIGN.md</code>, cover these subsystems in more depth.</li>
+<li>The <a href="api-guide.html">canonical API guide</a>, published from <code>API.md</code>, specifies operation shapes and results.</li>
+<li><a href="contributing.html">Contributing</a> explains how to build, test and propose changes.</li>
+</ul></article></main>
+<footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>
+<p>Documents with native relationships. Embedded or server. Written in Rust.</p>
+<p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
+<p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+</body></html>
