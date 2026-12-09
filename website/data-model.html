@@ -90,7 +90,7 @@
 </tr>
 </tbody>
 </table>
-<p>Structural paths are written <code>wardrobe/bay/drawer</code>, for example <code>publishing-house/public/book</code>. When an embedded connection points at a storage root without naming a wardrobe or bay, Wardrobe routes execution into the defaults named <code>default</code> and <code>default</code>.</p>
+<p>Structural paths are written <code>wardrobe/bay/drawer</code>, for example <code>publishing-house/public/book</code>. The bay is optional: leave it empty to keep a drawer directly in its wardrobe. <code>publishing-house//book</code> is stored at <code>publishing-house/book.drw</code>, while <code>publishing-house/public/book</code> is a separate drawer in the <code>public</code> bay. In structured requests an absent bay is an empty string or <code>null</code> (<code>None</code> in Rust and Python). An absent bay is never replaced by a <code>default</code> bay and never listed as a bay; a bay that is explicitly named <code>default</code> is an ordinary bay. See <a href="api-guide.html#drawers-without-a-bay">drawers without a bay</a>.</p>
 <p>Records are typed <code>DocumentValue</code> documents. Supported values are null, booleans, signed and unsigned 64-bit integers, finite doubles, strings, native binary payloads with BSON binary subtypes, arrays and nested objects. Full unsigned 64-bit values are preserved internally and in JSON; at standard BSON boundaries a value above <code>i64::MAX</code> is rejected rather than truncated.</p>
 <h2 id="tenants-and-storage-routing">Tenants and storage routing</h2>
 <p>A <strong>tenant</strong> is a separate routing dimension for isolated execution. It is not a filesystem path chosen by the caller.</p>

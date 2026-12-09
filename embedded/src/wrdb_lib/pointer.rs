@@ -39,11 +39,18 @@ fn try_parse_structural_pointer_parts(pointer: &str) -> Option<(&str, &str)> {
     let (drawer_name, record_key) = pointer.rsplit_once('/')?;
     let record_key = record_key.strip_prefix("lnk_").unwrap_or(record_key);
 
-    if drawer_name.split('/').count() < 2
-        || drawer_name
-            .split('/')
-            .chain(std::iter::once(record_key))
-            .any(is_invalid_structural_segment)
+    let drawer_segments: Vec<&str> = drawer_name.split('/').collect();
+    // `wardrobe//drawer` keeps an empty bay component for a drawer without a bay.
+    let absent_bay_index = (drawer_segments.len() >= 3).then(|| drawer_segments.len() - 2);
+    if drawer_segments.len() < 2
+        || drawer_segments
+            .iter()
+            .enumerate()
+            .any(|(index, segment)| {
+                is_invalid_structural_segment(segment)
+                    && !(segment.is_empty() && Some(index) == absent_bay_index)
+            })
+        || is_invalid_structural_segment(record_key)
     {
         return None;
     }

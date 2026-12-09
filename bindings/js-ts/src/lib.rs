@@ -472,4 +472,20 @@ mod tests {
         assert!(parse_command(r#"{"status":"Databases"}"#).is_err());
         assert!(parse_command(r#"{"status":{"Schemas":{"database_name":"catalog"}}}"#).is_err());
     }
+
+    #[test]
+    fn null_bay_identifies_a_drawer_without_a_bay() {
+        assert_eq!(
+            parse_command(
+                r#"{"create":{"Drawer":{"wardrobe_name":"garden","bay_name":null,"drawer_name":"flowers"}}}"#
+            )
+            .unwrap(),
+            Command::Create(wardrobe_embedded::CreateRequest::drawer("garden", "", "flowers"))
+        );
+        assert_eq!(
+            parse_command(r#"{"status":{"Drawers":{"wardrobe_name":"garden","bay_name":null}}}"#)
+                .unwrap(),
+            Command::Status(wardrobe_embedded::StatusRequest::drawers("garden", "").into_request())
+        );
+    }
 }

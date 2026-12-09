@@ -10,7 +10,7 @@ pub use wardrobe_client::{
     Binary, BinarySubtype, Bson, BsonDocument, CheckEntry, CheckReport, Command, CommandAccess,
     CommandResult, CompactMode, CompactRequest, ConnectionTarget, CreateRequest, CreateResult,
     DEFAULT_NETWORK_PORT, DeleteResult, DocumentMap, DocumentValue, DrawerInspectionMetrics,
-    DriverKind, DropRequest, FilterInput, InspectResult, NormalizedPayload, OperationFilter,
+    DriverKind, DropRequest, FilterInput, InspectResult, IntoBayName, NormalizedPayload, OperationFilter,
     OperationOptions, OrderDirection, PROTOCOL_MAGIC, PaginatedReadResult, PaginationMetadata,
     PayloadEncoding, PayloadInput, PermissionRequest, PermissionScopeDescriptor, ProtocolFrame,
     ProtocolOpcode, QueryModifiers, ReadResult, RestoreReport, ReturnShape, StatusRequest,

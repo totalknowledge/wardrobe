@@ -24,6 +24,31 @@ pub(crate) fn validate_schema_name(schema_name: &str) -> Result<()> {
     validate_catalog_token(schema_name, "schema")
 }
 
+/// Returns true when a bay component is absent: an empty bay identifies a
+/// drawer stored directly within its wardrobe rather than inside a named bay.
+pub(crate) fn is_absent_bay(schema_name: &str) -> bool {
+    schema_name.is_empty()
+}
+
+/// Validates a bay component that may be absent. An empty bay is accepted and
+/// means "no bay"; any other value must be a valid named bay.
+pub(crate) fn validate_optional_schema_name(schema_name: &str) -> Result<()> {
+    if is_absent_bay(schema_name) {
+        return Ok(());
+    }
+    validate_schema_name(schema_name)
+}
+
+/// Resolves the storage directory for a bay within a wardrobe directory.
+/// Drawers without a bay live directly in the wardrobe directory.
+pub(crate) fn schema_storage_path(database_path: &Path, schema_name: &str) -> PathBuf {
+    if is_absent_bay(schema_name) {
+        database_path.to_path_buf()
+    } else {
+        database_path.join(schema_name)
+    }
+}
+
 pub(crate) fn validate_drawer_name(drawer_name: &str) -> Result<()> {
     validate_catalog_token(drawer_name, "drawer")
 }
@@ -88,6 +113,15 @@ pub(crate) fn validate_storage_coordinate_component(label: &str, value: &str) ->
     Ok(())
 }
 
+/// Validates the bay component of a storage coordinate or scope. An empty bay
+/// is accepted and routes to the wardrobe directory itself.
+pub(crate) fn validate_optional_storage_bay(value: &str) -> Result<()> {
+    if is_absent_bay(value) {
+        return Ok(());
+    }
+    validate_storage_coordinate_component("bay", value)
+}
+
 pub(crate) fn catalog_location_path(root_directory: &Path, location: &str) -> PathBuf {
     root_directory.join(location)
 }
@@ -140,6 +174,18 @@ mod tests {
         assert!(validate_schema_name("my_index").is_err());
         assert!(validate_schema_name("my_meta").is_err());
         assert!(validate_schema_name("foo/bar").is_err());
+
+        assert!(validate_optional_schema_name("").is_ok());
+        assert!(validate_optional_schema_name("public").is_ok());
+        assert!(validate_optional_schema_name(" ").is_err());
+        assert!(validate_optional_schema_name("foo/bar").is_err());
+        assert!(validate_optional_storage_bay("").is_ok());
+        assert!(validate_optional_storage_bay("a/b").is_err());
+        assert_eq!(schema_storage_path(Path::new("/root/db"), ""), PathBuf::from("/root/db"));
+        assert_eq!(
+            schema_storage_path(Path::new("/root/db"), "public"),
+            PathBuf::from("/root/db/public")
+        );
 
         assert!(validate_drawer_name("users").is_ok());
         assert!(validate_tenant_identifier("tenant1").is_ok());

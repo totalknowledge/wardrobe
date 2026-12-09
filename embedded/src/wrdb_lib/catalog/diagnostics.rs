@@ -132,10 +132,16 @@ pub(crate) fn diagnose_storage(engine: &WardrobeEngine) -> Result<StorageDiagnos
 }
 
 pub(crate) fn list_drawer_names(engine: &WardrobeEngine) -> Result<Vec<String>> {
+    let wardrobes = engine
+        .show_databases()?
+        .into_iter()
+        .map(|inventory| inventory.name)
+        .collect::<std::collections::BTreeSet<_>>();
     let mut drawers = Vec::new();
     collect_drawer_names(
         engine.root_directory(),
         engine.root_directory(),
+        &wardrobes,
         &mut drawers,
     )?;
     drawers.sort();
@@ -165,9 +171,18 @@ fn inspect_target(root_directory: &Path, raw_path: &str) -> Result<InspectTarget
     })
 }
 
+/// Splits a structural path into its components. The bay component of a
+/// drawer path (`wardrobe//drawer`) may be empty, meaning the drawer has no bay;
+/// the empty component is preserved rather than collapsed.
 pub(crate) fn split_structural_path(raw_path: &str, label: &str) -> Result<Vec<String>> {
+    let raw_segments: Vec<&str> = raw_path.split(|c| c == '/' || c == '\\').collect();
+    let absent_bay_index = (raw_segments.len() >= 3).then(|| raw_segments.len() - 2);
     let mut segments = Vec::new();
-    for segment in raw_path.split(|c| c == '/' || c == '\\') {
+    for (index, segment) in raw_segments.into_iter().enumerate() {
+        if segment.is_empty() && Some(index) == absent_bay_index {
+            segments.push(String::new());
+            continue;
+        }
         if segment.is_empty() || segment == "." || segment == ".." {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -297,7 +312,12 @@ fn check_entry(label: &str, path: &Path) -> Result<CheckEntry> {
     })
 }
 
-fn collect_drawer_names(root: &Path, current: &Path, drawers: &mut Vec<String>) -> Result<()> {
+fn collect_drawer_names(
+    root: &Path,
+    current: &Path,
+    wardrobes: &std::collections::BTreeSet<String>,
+    drawers: &mut Vec<String>,
+) -> Result<()> {
     if !current.exists() {
         return Ok(());
     }
@@ -305,7 +325,7 @@ fn collect_drawer_names(root: &Path, current: &Path, drawers: &mut Vec<String>) 
         let entry = entry?;
         let path = entry.path();
         if path.is_dir() {
-            collect_drawer_names(root, &path, drawers)?;
+            collect_drawer_names(root, &path, wardrobes, drawers)?;
             continue;
         }
         if !is_drawer_data_file(&path) {
@@ -319,7 +339,13 @@ fn collect_drawer_names(root: &Path, current: &Path, drawers: &mut Vec<String>) 
         let name = if relative_parent.as_os_str().is_empty() {
             stem.to_string()
         } else {
-            format!("{}/{}", relative_path_string(relative_parent), stem)
+            let parent_name = relative_path_string(relative_parent);
+            if wardrobes.contains(&parent_name) {
+                // Stored directly in a wardrobe: the drawer has no bay.
+                format!("{parent_name}//{stem}")
+            } else {
+                format!("{parent_name}/{stem}")
+            }
         };
         drawers.push(name);
     }

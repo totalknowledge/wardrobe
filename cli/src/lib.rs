@@ -134,10 +134,9 @@ const HELP_TEXT: &str = r#"wardrobe:
     It can be a filesystem path (e.g., ./wardrobe) for embedded mode, or a network connection string or socket location
     (e.g., wardrobe://127.0.0.1:24842) for remote execution.
 
-    If a targeted filesystem path does not explicitly point to a database or bay context,
-    the engine transparently routes execution into system defaults:
-    - Default Wardrobe fallback:         "default"
-    - Default Bay fallback:              "default"
+    Drawer paths have three components: <wardrobe>/<bay>/<drawer>. The bay is optional:
+    leave it empty (<wardrobe>//<drawer>) for a drawer stored directly in the wardrobe.
+    An empty bay is never replaced by a "default" bay.
 
     ===========================================================================
     STRUCTURAL COMMANDS
@@ -145,10 +144,12 @@ const HELP_TEXT: &str = r#"wardrobe:
     status <type> <?parent_path>
         Show structural and runtime status information. <type> must be one of: wardrobes, bays, drawers, tenants, wal, storage, path, drawer-names, cached-drawer-count, server, config.
         Example: status bays my_wardrobe
+        Example: status drawers my_wardrobe// (drawers without a bay)
 
     create <type> <path>
         Provision a new structural resource. <type> must be one of: wardrobe, bay, drawer, user.
         Example: create drawer my_wardrobe/my_bay/user
+        Example: create drawer my_wardrobe//user (drawer without a bay)
 
     drop <type> <path>
         Drop a structural resource. <type> must be one of: wardrobe, bay, drawer, user.
@@ -157,6 +158,7 @@ const HELP_TEXT: &str = r#"wardrobe:
     compact <path>
         Execute a space-reclaiming vacuum process on a drawer or group of drawers.
         Example: compact my_wardrobe/my_bay (compacts all drawers in bay)
+        Example: compact my_wardrobe// (compacts drawers without a bay)
 
     ===========================================================================
     DOCUMENT MUTATIONS & QUERIES (RUDIC)
@@ -1478,7 +1480,7 @@ fn run_drop_command(client: &WardrobeClient, parts: &[String], pretty: bool) -> 
             if parts.len() < 3 {
                 return Err(Error::new(
                     ErrorKind::InvalidInput,
-                    "drop drawer requires <wardrobe>/<bay>/<drawer>",
+                    "drop drawer requires <wardrobe>/<bay>/<drawer> or <wardrobe>//<drawer>",
                 ));
             }
             let (wardrobe, bay, drawer) = parse_structural_path(&parts[2], 3, "drawer path")?;
@@ -1531,6 +1533,8 @@ fn run_status_command(client: &WardrobeClient, parts: &[String], pretty: bool) -
             }
             let (wardrobe, bay) = if parts.len() >= 4 && !has_path_separator(&parts[2]) {
                 (parts[2].clone(), parts[3].clone())
+            } else if let Some(wardrobe) = absent_bay_wardrobe(&parts[2]) {
+                (wardrobe, String::new())
             } else {
                 let (wardrobe, bay, _) = parse_structural_path(&parts[2], 2, "bay path")?;
                 (wardrobe, bay)
@@ -1615,11 +1619,22 @@ fn run_compact_command(client: &WardrobeClient, parts: &[String], pretty: bool) 
 }
 
 fn compact_targets(client: &WardrobeClient, raw_path: &str) -> io::Result<Vec<String>> {
+    if let Some(wardrobe) = absent_bay_wardrobe(raw_path) {
+        return status_drawers(client, &wardrobe, "").map(|drawers| {
+            drawers
+                .into_iter()
+                .map(|drawer| format!("{wardrobe}//{}", drawer.name))
+                .collect()
+        });
+    }
     let segments = split_structural_path(raw_path, "compact path")?;
     match segments.len() {
         1 => {
             let wardrobe = &segments[0];
             let mut targets = Vec::new();
+            for drawer in status_drawers(client, wardrobe, "")? {
+                targets.push(format!("{wardrobe}//{}", drawer.name));
+            }
             for bay in status_schemas(client, wardrobe)? {
                 for drawer in status_drawers(client, wardrobe, &bay)? {
                     targets.push(format!("{wardrobe}/{bay}/{}", drawer.name));
@@ -1966,6 +1981,16 @@ fn is_structural_create_target(value: &str) -> bool {
     )
 }
 
+/// Recognizes `wardrobe//`, which names the drawers stored directly in a
+/// wardrobe (the absent bay).
+fn absent_bay_wardrobe(raw_path: &str) -> Option<String> {
+    let wardrobe = raw_path.strip_suffix("//")?;
+    if wardrobe.is_empty() || has_path_separator(wardrobe) || wardrobe == "." || wardrobe == ".." {
+        return None;
+    }
+    Some(wardrobe.to_string())
+}
+
 fn has_path_separator(value: &str) -> bool {
     value.contains('/') || value.contains('\\')
 }
@@ -1990,9 +2015,18 @@ fn parse_structural_path(
     ))
 }
 
+/// Splits a structural path into components. The bay component of a drawer
+/// path may be empty (`wardrobe//drawer`), meaning the drawer has no bay; the
+/// empty component is preserved rather than collapsed.
 fn split_structural_path(raw_path: &str, label: &str) -> io::Result<Vec<String>> {
+    let raw_segments: Vec<&str> = raw_path.split(|c| c == '/' || c == '\\').collect();
+    let absent_bay_index = (raw_segments.len() >= 3).then(|| raw_segments.len() - 2);
     let mut segments = Vec::new();
-    for segment in raw_path.split(|c| c == '/' || c == '\\') {
+    for (index, segment) in raw_segments.into_iter().enumerate() {
+        if segment.is_empty() && Some(index) == absent_bay_index {
+            segments.push(String::new());
+            continue;
+        }
         if segment.is_empty() || segment == "." || segment == ".." {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -2068,18 +2102,7 @@ struct InspectTarget {
 }
 
 fn resolve_inspect_target(data_dir: &Path, drawer_tokens: &[String]) -> io::Result<InspectTarget> {
-    let mut segments = Vec::new();
-    for token in drawer_tokens {
-        for segment in token.split(|c| c == '/' || c == '\\') {
-            if segment.is_empty() || segment == "." || segment == ".." {
-                return Err(Error::new(
-                    ErrorKind::InvalidInput,
-                    format!("Invalid inspect path segment: {segment}"),
-                ));
-            }
-            segments.push(segment.to_string());
-        }
-    }
+    let mut segments = split_structural_path(&drawer_tokens.join("/"), "inspect path")?;
 
     let drawer_name = segments
         .pop()
@@ -2327,7 +2350,19 @@ mod tests {
                 "gem".to_string()
             )
         );
-        assert!(split_structural_path("armory//gem", "bad").is_err());
+        assert_eq!(
+            split_structural_path("armory//gem", "drawer").unwrap(),
+            vec!["armory".to_string(), String::new(), "gem".to_string()]
+        );
+        assert_eq!(
+            parse_structural_path("armory//gem", 3, "drawer").unwrap(),
+            ("armory".to_string(), String::new(), "gem".to_string())
+        );
+        assert!(split_structural_path("armory//", "bad").is_err());
+        assert!(split_structural_path("//gem", "bad").is_err());
+        assert!(split_structural_path("armory/", "bad").is_err());
+        assert_eq!(absent_bay_wardrobe("armory//"), Some("armory".to_string()));
+        assert_eq!(absent_bay_wardrobe("armory/public"), None);
         assert!(split_structural_path("../gem", "bad").is_err());
         assert!(parse_structural_path("armory/public/gem", 2, "bay").is_err());
 

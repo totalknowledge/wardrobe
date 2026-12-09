@@ -200,7 +200,7 @@
 </ul>
 <h2 id="compaction">Compaction</h2>
 <ul>
-<li><code>compact &lt;wardrobe | wardrobe/bay | wardrobe/bay/drawer&gt;</code> reclaims space left by deleted and replaced records. Broader scopes fan out to each drawer.</li>
+<li><code>compact &lt;wardrobe | wardrobe/bay | wardrobe// | wardrobe/bay/drawer | wardrobe//drawer&gt;</code> reclaims space left by deleted and replaced records. Broader scopes fan out to each drawer.</li>
 <li>Compaction modes are <code>Vacuum</code> and <code>Migrate</code>; both rewrite live records and index entries in the current WRDB version 2 and WIDX formats.</li>
 <li><code>inspect</code> on a drawer reports sizes, record counts and fragmentation so you can decide when to compact.</li>
 </ul>

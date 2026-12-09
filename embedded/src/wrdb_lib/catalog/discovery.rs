@@ -286,9 +286,20 @@ fn discover_schemas(database_path: &Path) -> Result<Vec<String>> {
 }
 
 fn discover_drawers(database_path: &Path, schema_name: &str) -> Result<Vec<StorageInventory>> {
-    catalog_validation::validate_storage_coordinate_component("schema", schema_name)?;
     let mut drawer_paths = BTreeMap::new();
 
+    if catalog_validation::is_absent_bay(schema_name) {
+        // Drawers without a bay are stored directly in the wardrobe directory.
+        collect_drawers_in_directory(database_path, None, &mut drawer_paths)?;
+        return drawer_paths
+            .into_iter()
+            .map(|(name, (directory, physical_drawer_name))| {
+                drawer_inventory(name, &directory, &physical_drawer_name)
+            })
+            .collect();
+    }
+
+    catalog_validation::validate_storage_coordinate_component("schema", schema_name)?;
     let nested_schema_path = database_path.join(schema_name);
     if nested_schema_path.exists() {
         collect_drawers_in_directory(&nested_schema_path, None, &mut drawer_paths)?;

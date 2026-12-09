@@ -598,6 +598,34 @@ drop removes structures and administrative resources.
 
 delete is reserved for records.
 
+## Drawers Without A Bay
+
+A drawer address has three components: `wardrobe/bay/drawer`. The bay is optional. Leave the bay component empty to address a drawer stored directly within its wardrobe:
+
+```text
+garden/beds/flowers   drawer "flowers" in bay "beds"    -> <root>/garden/beds/flowers.drw
+garden//flowers       drawer "flowers" without a bay    -> <root>/garden/flowers.drw
+```
+
+The empty component is kept, not collapsed, so `garden//flowers` and `garden/beds/flowers` are different drawers and can share a name. No `default` bay is created or substituted for an absent bay, and an absent bay is never listed by `StatusRequest::bays`. A bay that is explicitly named `default` is an ordinary named bay, and drawers already stored in it stay where they are.
+
+In structured arguments an absent bay is an empty string or `null` (`None` in Rust):
+
+```rust
+CreateRequest::drawer("garden", None, "flowers")   // same as CreateRequest::drawer("garden", "", "flowers")
+DropRequest::drawer("garden", None, "flowers")
+StatusRequest::drawers("garden", None)              // drawers without a bay
+StorageScope::bay("garden", "")                     // scope routed to the wardrobe directory
+StorageCoordinate::new("tenant_a", "garden", "")    // coordinate routed to tenant_a/garden
+```
+
+```json
+{"create": {"Drawer": {"wardrobe_name": "garden", "bay_name": null, "drawer_name": "flowers"}}}
+{"status": {"Drawers": {"wardrobe_name": "garden", "bay_name": null}}}
+```
+
+Drawers without a bay take part in every drawer operation: implicit creation on upsert, read, upsert, delete, inspect, count, create, alter, drop, relationships and hydration (`"target_drawer": "garden//flowers"`), transactions, indexes, backup and restore (`backup("garden//flowers")`), compaction (`CompactRequest::drawer("garden//flowers")`), permission scopes (`garden//flowers:r`) and status. Their record pointers keep the empty bay, for example `@garden//flowers:rose`. A structural read of `garden//` lists the drawers stored directly in `garden`.
+
 ## Create Requests
 
 Common creation requests:
@@ -606,6 +634,7 @@ Common creation requests:
 CreateRequest::wardrobe("catalog")
 CreateRequest::bay("catalog", "public")
 CreateRequest::drawer("catalog", "public", "book")
+CreateRequest::drawer("catalog", None, "book")    // drawer without a bay
 CreateRequest::tenant_route("tenant_a", "catalog", "tenant_a/catalog/public")
 CreateRequest::user(json!({"username": "admin"}))
 ```
@@ -680,6 +709,7 @@ Examples:
 DropRequest::wardrobe("catalog")
 DropRequest::bay("catalog", "public")
 DropRequest::drawer("catalog", "public", "book")
+DropRequest::drawer("catalog", None, "book")
 DropRequest::schema_rule("book", "index", "author_id", json!({}))
 DropRequest::user("admin")
 ```
@@ -795,6 +825,7 @@ StatusRequest::tenants()
 StatusRequest::wardrobes()
 StatusRequest::bays("catalog")
 StatusRequest::drawers("catalog", "public")
+StatusRequest::drawers("catalog", None)    // drawers without a bay
 StatusRequest::wal(None::<String>)
 StatusRequest::storage()
 StatusRequest::path("catalog/public/book")
@@ -956,6 +987,8 @@ drawers = wardrobe.status(
 ```
 
 Each value is returned as a Python list directly. The tagged objects above select the requested operation; they do not wrap the response payload.
+
+An absent bay is `null` in JavaScript and TypeScript and `None` in Python. For example, `{ Drawers: { wardrobe_name: 'catalog', bay_name: null } }` and `{"Drawers": {"wardrobe_name": "catalog", "bay_name": None}}` list the drawers stored directly in `catalog`, and `{"create": {"Drawer": {"wardrobe_name": "catalog", "bay_name": None, "drawer_name": "book"}}}` creates one. The C ABI accepts the same JSON or BSON commands with `"bay_name": null`.
 
 ## Storage Format Compatibility
 

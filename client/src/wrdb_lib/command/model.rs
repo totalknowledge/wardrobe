@@ -1331,10 +1331,53 @@ pub struct StorageInventory {
     pub register_file_count: usize,
 }
 
+/// A bay component of a drawer address.
+///
+/// Drawer addresses have three components: `wardrobe/bay/drawer`. The bay is
+/// optional: an empty bay (`wardrobe//drawer`) or `None` identifies a drawer
+/// stored directly within its wardrobe. An absent bay is never replaced by a
+/// named default bay.
+pub trait IntoBayName {
+    fn into_bay_name(self) -> String;
+}
+
+impl IntoBayName for &str {
+    fn into_bay_name(self) -> String {
+        self.to_string()
+    }
+}
+
+impl IntoBayName for String {
+    fn into_bay_name(self) -> String {
+        self
+    }
+}
+
+impl IntoBayName for &String {
+    fn into_bay_name(self) -> String {
+        self.clone()
+    }
+}
+
+impl IntoBayName for Option<&str> {
+    fn into_bay_name(self) -> String {
+        self.map(str::to_string).unwrap_or_default()
+    }
+}
+
+/// Deserializes a bay component, treating `null` as an absent bay.
+fn deserialize_bay_name<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StorageCoordinate {
     tenant: String,
     wardrobe: String,
+    #[serde(deserialize_with = "deserialize_bay_name")]
     bay: String,
 }
 
@@ -1408,6 +1451,7 @@ pub enum StorageScope {
     Tenant {
         tenant_id: String,
         wardrobe: String,
+        #[serde(deserialize_with = "deserialize_bay_name")]
         bay: String,
     },
     Wardrobe {
@@ -1415,6 +1459,7 @@ pub enum StorageScope {
     },
     Bay {
         wardrobe: String,
+        #[serde(deserialize_with = "deserialize_bay_name")]
         bay: String,
     },
     Drawer {
@@ -2588,6 +2633,7 @@ pub enum CreateRequest {
     },
     Drawer {
         wardrobe_name: String,
+        #[serde(deserialize_with = "deserialize_bay_name")]
         bay_name: String,
         drawer_name: String,
     },
@@ -2617,12 +2663,12 @@ impl CreateRequest {
 
     pub fn drawer(
         wardrobe_name: impl Into<String>,
-        bay_name: impl Into<String>,
+        bay_name: impl IntoBayName,
         drawer_name: impl Into<String>,
     ) -> Self {
         Self::Drawer {
             wardrobe_name: wardrobe_name.into(),
-            bay_name: bay_name.into(),
+            bay_name: bay_name.into_bay_name(),
             drawer_name: drawer_name.into(),
         }
     }
@@ -2726,6 +2772,7 @@ pub enum DropRequest {
     },
     Drawer {
         wardrobe_name: String,
+        #[serde(deserialize_with = "deserialize_bay_name")]
         bay_name: String,
         drawer_name: String,
     },
@@ -2756,12 +2803,12 @@ impl DropRequest {
 
     pub fn drawer(
         wardrobe_name: impl Into<String>,
-        bay_name: impl Into<String>,
+        bay_name: impl IntoBayName,
         drawer_name: impl Into<String>,
     ) -> Self {
         Self::Drawer {
             wardrobe_name: wardrobe_name.into(),
-            bay_name: bay_name.into(),
+            bay_name: bay_name.into_bay_name(),
             drawer_name: drawer_name.into(),
         }
     }
@@ -2849,6 +2896,7 @@ pub enum StatusRequest {
     },
     Drawers {
         wardrobe_name: String,
+        #[serde(deserialize_with = "deserialize_bay_name")]
         bay_name: String,
     },
     Wal {
@@ -2893,11 +2941,11 @@ impl StatusRequest {
 
     pub fn drawers(
         wardrobe_name: impl Into<String>,
-        bay_name: impl Into<String>,
+        bay_name: impl IntoBayName,
     ) -> TypedStatusRequest<Vec<StorageInventory>> {
         TypedStatusRequest::new(Self::Drawers {
             wardrobe_name: wardrobe_name.into(),
-            bay_name: bay_name.into(),
+            bay_name: bay_name.into_bay_name(),
         })
     }
 
@@ -3078,6 +3126,7 @@ pub enum Command {
     ExecuteForTenant {
         tenant_id: String,
         wardrobe_name: String,
+        #[serde(deserialize_with = "deserialize_bay_name")]
         bay_name: String,
         command: Box<Command>,
     },
@@ -3352,10 +3401,14 @@ impl Command {
                     "wardrobe_name",
                     take_required_bson_field(&mut fields, "wardrobe_name", "execute_for_tenant")?,
                 )?;
-                let bay_name = expect_bson_string(
+                let bay_name = match take_required_bson_field(
+                    &mut fields,
                     "bay_name",
-                    take_required_bson_field(&mut fields, "bay_name", "execute_for_tenant")?,
-                )?;
+                    "execute_for_tenant",
+                )? {
+                    Bson::Null => String::new(),
+                    value => expect_bson_string("bay_name", value)?,
+                };
                 let command_doc = expect_bson_document(
                     "command",
                     take_required_bson_field(&mut fields, "command", "execute_for_tenant")?,
@@ -3948,10 +4001,14 @@ impl Command {
                     "wardrobe_name",
                     take_required_doc_field(&mut fields, "wardrobe_name", "execute_for_tenant")?,
                 )?;
-                let bay_name = expect_doc_string(
+                let bay_name = match take_required_doc_field(
+                    &mut fields,
                     "bay_name",
-                    take_required_doc_field(&mut fields, "bay_name", "execute_for_tenant")?,
-                )?;
+                    "execute_for_tenant",
+                )? {
+                    DocumentValue::Null => String::new(),
+                    value => expect_doc_string("bay_name", value)?,
+                };
                 let command_value =
                     take_required_doc_field(&mut fields, "command", "execute_for_tenant")?;
                 reject_extra_doc_fields(&fields, "execute_for_tenant")?;

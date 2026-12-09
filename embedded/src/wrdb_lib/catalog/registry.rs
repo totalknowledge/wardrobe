@@ -85,11 +85,11 @@ impl CatalogRegistry {
         }
 
         for entry in self.entries.values() {
-            validation::validate_schema_name(&entry.schema)?;
+            validation::validate_optional_schema_name(&entry.schema)?;
             validation::validate_drawer_name(&entry.drawer)?;
             let database_path = validation::database_path_from_name(root, &entry.database)?;
-            let conventional_file = database_path
-                .join(&entry.schema)
+            let conventional_file =
+                validation::schema_storage_path(&database_path, &entry.schema)
                 .join(format!("{}.drw", entry.drawer));
             if conventional_file.is_file() {
                 continue;
@@ -169,7 +169,13 @@ impl CatalogRegistry {
         drawer: &str,
         location: impl Into<String>,
     ) {
-        self.register_schema(database, schema);
+        // A drawer without a bay belongs to the wardrobe itself; the absent bay is
+        // never registered as a named bay.
+        if super::validation::is_absent_bay(schema) {
+            self.register_database(database);
+        } else {
+            self.register_schema(database, schema);
+        }
         let entry = CatalogEntry {
             database: database.to_string(),
             schema: schema.to_string(),
@@ -223,6 +229,9 @@ impl CatalogRegistry {
     }
 
     pub fn contains_schema(&self, database: &str, schema: &str) -> bool {
+        if super::validation::is_absent_bay(schema) {
+            return self.contains_database(database);
+        }
         self.schemas.contains(&Self::schema_key(database, schema))
             || self
                 .entries
@@ -253,7 +262,10 @@ impl CatalogRegistry {
         names.extend(
             self.entries
                 .values()
-                .filter(|entry| entry.database == database)
+                .filter(|entry| {
+                    entry.database == database
+                        && !super::validation::is_absent_bay(&entry.schema)
+                })
                 .map(|entry| entry.schema.clone()),
         );
 

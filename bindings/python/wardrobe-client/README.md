@@ -39,6 +39,8 @@ with WardrobeClient.open("wardrobe://localhost:24842") as client:
 
 Wardrobe, bay, and drawer status requests return lists directly.
 
+A drawer can also live directly in a wardrobe without a bay. Pass `"bay_name": None` in structured requests, for example `{"Drawer": {"wardrobe_name": "publishing-house", "bay_name": None, "drawer_name": "book"}}`, and address it as `"publishing-house//book"` (empty bay component). `{"Drawers": {"wardrobe_name": "publishing-house", "bay_name": None}}` lists those drawers.
+
 ## Local and certificate-authenticated access
 
 ```python

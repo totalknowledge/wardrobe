@@ -32,6 +32,8 @@ Use `WardrobeClient.openWithProfile` for managed or external mutual-TLS TCP conn
 
 Wardrobe, bay, and drawer status requests return arrays directly.
 
+A drawer can also live directly in a wardrobe without a bay. Pass `bay_name: null` in structured requests, for example `{ Drawer: { wardrobe_name: 'publishing-house', bay_name: null, drawer_name: 'book' } }`, and address it as `publishing-house//book` (empty bay component). `{ Drawers: { wardrobe_name: 'publishing-house', bay_name: null } }` lists those drawers.
+
 Install `@wardrobe/embedded` alongside this package for local access. Server-only applications can install this package on its own.
 
 ```js

@@ -784,3 +784,78 @@ fn run_execution_unsupported_unix_platform_guard() {
     };
     assert!(wardrobe_server::run(cfg).is_err());
 }
+
+#[test]
+fn tcp_daemon_routes_drawers_without_a_bay() {
+    let storage_directory = temp_storage_directory("tcp_routes_top_level_drawers");
+    let engine =
+        Arc::new(WardrobeEngine::open(storage_directory.to_string_lossy().as_ref()).unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
+    let address = listener.local_addr().expect("listener address should read");
+    let server = {
+        let engine = Arc::clone(&engine);
+        spawn_test_tcp_server(listener, engine, Some(1))
+    };
+
+    let client =
+        WardrobeClient::open(format!("wardrobe://{address}")).expect("client should connect");
+    client.create(CreateRequest::wardrobe("garden")).unwrap();
+    client.create(CreateRequest::bay("garden", "beds")).unwrap();
+    client
+        .create(CreateRequest::drawer("garden", None, "flowers"))
+        .expect("remote top-level drawer should create");
+    client
+        .execute_json(
+            r#"{"create":{"Drawer":{"wardrobe_name":"garden","bay_name":null,"drawer_name":"trees"}}}"#,
+        )
+        .expect("remote null bay should create a top-level drawer");
+    client
+        .create(CreateRequest::drawer("garden", "beds", "flowers"))
+        .unwrap();
+    client
+        .upsert(
+            json!({"_id": "rose"}),
+            OperationFilter::drawer("garden//flowers"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    client
+        .upsert(
+            json!({"_id": "tulip"}),
+            OperationFilter::drawer("garden/beds/flowers"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+
+    let top = read_records(&client, OperationFilter::drawer("garden//flowers"));
+    assert_eq!(top.len(), 1);
+    assert_eq!(top[0]["_id"], "rose");
+    let bayed = read_records(&client, OperationFilter::drawer("garden/beds/flowers"));
+    assert_eq!(bayed.len(), 1);
+    assert_eq!(bayed[0]["_id"], "tulip");
+
+    let bays: Vec<String> = client.status(StatusRequest::bays("garden")).unwrap();
+    assert_eq!(bays, vec!["beds".to_string()]);
+    let drawers = client
+        .status(StatusRequest::drawers("garden", None))
+        .unwrap();
+    let drawer_names: Vec<&str> = drawers.iter().map(|drawer| drawer.name.as_str()).collect();
+    assert_eq!(drawer_names, vec!["flowers", "trees"]);
+
+    drop(client);
+    server
+        .join()
+        .expect("server thread should finish")
+        .expect("server should finish cleanly");
+
+    assert!(storage_directory.join("garden").join("flowers.drw").is_file());
+    assert!(storage_directory.join("garden").join("trees.drw").is_file());
+    assert!(
+        storage_directory
+            .join("garden")
+            .join("beds")
+            .join("flowers.drw")
+            .is_file()
+    );
+    let _ = std::fs::remove_dir_all(storage_directory);
+}

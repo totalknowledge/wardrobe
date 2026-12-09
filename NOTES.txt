@@ -34,16 +34,18 @@ wardrobe:
       create wardrobe <wardrobe>
       create bay <wardrobe>/<bay>
       create drawer <wardrobe>/<bay>/<drawer>
+      create drawer <wardrobe>//<drawer>   (drawer without a bay)
       create user <json_user_payload>
       alter <index|key|constraint|relationship|trigger|cascade-delete> <drawer_path> <field> <?extra_args>
       drop wardrobe <wardrobe>
       drop bay <wardrobe>/<bay>
       drop drawer <wardrobe>/<bay>/<drawer>
+      drop drawer <wardrobe>//<drawer>
       drop user <username>
       drop <index|key|constraint|relationship|trigger|cascade-delete> <drawer_path> <field> <?extra_args>
 
     Canonical maintenance commands:
-      compact <wardrobe|bay|drawer_path>
+      compact <wardrobe|bay|drawer_path>   (<wardrobe>// compacts drawers without a bay)
       backup <source_path> <destination_archive_path>
       restore <destination_path> <source_archive_path>
 
