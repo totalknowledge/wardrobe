@@ -1131,6 +1131,26 @@ impl WardrobeEngine {
         let Some(path) = selection.drawer_name.as_deref() else {
             return structural_inventory_records(self.show_databases()?).map(Some);
         };
+        let raw_path = path.trim().replace('\\', "/");
+        let inner_path = raw_path.trim_matches('/');
+        if let Some(database_name) = raw_path
+            .trim_start_matches('/')
+            .strip_suffix("//")
+            .filter(|database_name| !database_name.is_empty() && !database_name.contains("//"))
+        {
+            // `wardrobe//` lists the drawers stored directly in the wardrobe.
+            let databases = self.show_databases()?;
+            if databases.iter().any(|database| database.name == database_name) {
+                return structural_inventory_records(self.show_drawers(database_name, "")?)
+                    .map(Some);
+            }
+            return Ok(None);
+        }
+        if inner_path.contains("//") {
+            // An empty bay component addresses a drawer without a bay, never a
+            // structural listing, so it must not be collapsed here.
+            return Ok(None);
+        }
         let path = normalize_structural_read_path(path);
         if path.is_empty() {
             return structural_inventory_records(self.show_databases()?).map(Some);

@@ -1961,3 +1961,63 @@ fn issue_32_cli_batch_command_commits_and_rolls_back_atomically() {
 
     let _ = fs::remove_dir_all(storage_directory);
 }
+
+#[test]
+fn cli_commands_address_drawers_without_a_bay() {
+    let storage_directory = temp_storage_directory("top_level_drawers");
+    let client = WardrobeClient::open(storage_directory.to_string_lossy().as_ref())
+        .expect("embedded client should open");
+    let run = |args: &[&str]| {
+        let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        run_command(&client, &args, false)
+    };
+
+    run(&["create", "wardrobe", "garden"]).expect("create wardrobe");
+    run(&["create", "bay", "garden/beds"]).expect("create bay");
+    run(&["create", "drawer", "garden//flowers"]).expect("create top-level drawer");
+    run(&["create", "drawer", "garden/beds/flowers"]).expect("create bay drawer");
+    run(&["upsert", "garden//flowers", r#"{"_id":"rose"}"#]).expect("upsert top-level");
+    run(&["upsert", "garden/beds/flowers", r#"{"_id":"tulip"}"#]).expect("upsert bay");
+    run(&["read", "garden//flowers"]).expect("read top-level");
+    run(&["count", "garden//flowers"]).expect("count top-level");
+    run(&["inspect", "garden//flowers"]).expect("inspect top-level");
+    run(&["status", "drawers", "garden//"]).expect("status top-level drawers");
+    run(&["compact", "garden"]).expect("compact wardrobe including top-level drawers");
+    run(&["compact", "garden//"]).expect("compact top-level drawers");
+    run(&["compact", "garden//flowers"]).expect("compact top-level drawer");
+
+    assert!(storage_directory.join("garden").join("flowers.drw").is_file());
+    assert!(
+        storage_directory
+            .join("garden")
+            .join("beds")
+            .join("flowers.drw")
+            .is_file()
+    );
+    assert_eq!(status_schemas(&client, "garden"), vec!["beds".to_string()]);
+    let top_level = status_drawers(&client, "garden", "");
+    assert_eq!(top_level.len(), 1);
+    assert_eq!(top_level[0].name, "flowers");
+    assert_eq!(top_level[0].record_count, 1);
+    assert_eq!(
+        client
+            .count(OperationFilter::drawer("garden/beds/flowers"), None::<OperationOptions>)
+            .unwrap(),
+        1
+    );
+
+    run(&["drop", "drawer", "garden//flowers"]).expect("drop top-level drawer");
+    assert!(!storage_directory.join("garden").join("flowers.drw").exists());
+    assert!(
+        storage_directory
+            .join("garden")
+            .join("beds")
+            .join("flowers.drw")
+            .is_file()
+    );
+    assert!(run(&["create", "bay", "garden/"]).is_err());
+    assert!(run(&["create", "drawer", "garden///flowers"]).is_err());
+
+    drop(client);
+    let _ = fs::remove_dir_all(storage_directory);
+}

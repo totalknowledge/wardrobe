@@ -510,7 +510,7 @@ wardrobe<span class="w"> </span>./data<span class="w"> </span>restore<span class
 <h2 id="compaction-and-maintenance">Compaction and maintenance</h2>
 <ul>
 <li><code>wardrobe &lt;target&gt; inspect &lt;drawer_path&gt;</code> reports sizes, record counts and fragmentation.</li>
-<li><code>wardrobe &lt;target&gt; compact &lt;wardrobe | wardrobe/bay | wardrobe/bay/drawer&gt;</code> reclaims space and rewrites records and indexes in the current formats. Broader scopes fan out to each drawer. In Rust: <code>compact(CompactRequest::drawer("book"))</code> or <code>CompactRequest::drawer_with_mode("book", CompactMode::Migrate)</code>.</li>
+<li><code>wardrobe &lt;target&gt; compact &lt;wardrobe | wardrobe/bay | wardrobe// | wardrobe/bay/drawer | wardrobe//drawer&gt;</code> reclaims space and rewrites records and indexes in the current formats. Broader scopes fan out to each drawer. In Rust: <code>compact(CompactRequest::drawer("book"))</code> or <code>CompactRequest::drawer_with_mode("book", CompactMode::Migrate)</code>.</li>
 <li><code>status wal</code> verifies the write-ahead log; <code>status storage</code> and <code>status path &lt;path&gt;</code> summarise storage health and check a path.</li>
 <li>Rebuild an index by dropping and re-adding it: <code>drop index &lt;drawer_path&gt; &lt;field&gt;</code> then <code>alter index &lt;drawer_path&gt; &lt;field&gt;</code>.</li>
 </ul>

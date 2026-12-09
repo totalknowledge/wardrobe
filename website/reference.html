@@ -126,8 +126,8 @@ count   &lt;filter&gt; &lt;options&gt;
 <p>The JavaScript, Python and C bindings return the same results as plain objects, dictionaries or JSON and BSON documents.</p>
 <h2 id="addressing-data">Addressing data</h2>
 <ul>
-<li><strong>Storage scopes.</strong> A root holds wardrobes, a wardrobe holds bays and a bay holds drawers. A drawer holds records. Scopes organize storage and permissions; they are not relationships between documents.</li>
-<li><strong>Connection scope.</strong> A client opened on a root, a wardrobe or a bay resolves short drawer names inside that scope. Paths such as <code>shop/public/order</code> name a drawer from the root.</li>
+<li><strong>Storage scopes.</strong> A root holds wardrobes, a wardrobe holds bays and a bay holds drawers. A wardrobe can also hold drawers directly, without a bay. A drawer holds records. Scopes organize storage and permissions; they are not relationships between documents.</li>
+<li><strong>Connection scope.</strong> A client opened on a root, a wardrobe or a bay resolves short drawer names inside that scope. Paths such as <code>shop/public/order</code> name a drawer from the root; <code>shop//order</code>, with an empty bay, names a drawer stored directly in the <code>shop</code> wardrobe. See <a href="api-guide.html#drawers-without-a-bay">drawers without a bay</a>.</li>
 <li><strong>Tenants.</strong> Commands can be routed to a tenant, whose data lives in isolated files. Pointers cannot cross tenants.</li>
 <li><strong>Pointers.</strong> <code>@drawer:id</code> refers to a record. The engine stores the canonical form, such as <code>@shop/public/order:o-1001</code>.</li>
 </ul>

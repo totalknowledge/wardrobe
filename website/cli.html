@@ -149,8 +149,8 @@
 </thead>
 <tbody>
 <tr>
-<td><code>create wardrobe &lt;name&gt;</code> · <code>create bay &lt;w&gt;/&lt;b&gt;</code> · <code>create drawer &lt;w&gt;/&lt;b&gt;/&lt;d&gt;</code></td>
-<td>Create storage scopes</td>
+<td><code>create wardrobe &lt;name&gt;</code> · <code>create bay &lt;w&gt;/&lt;b&gt;</code> · <code>create drawer &lt;w&gt;/&lt;b&gt;/&lt;d&gt;</code> · <code>create drawer &lt;w&gt;//&lt;d&gt;</code></td>
+<td>Create storage scopes. <code>&lt;w&gt;//&lt;d&gt;</code> (empty bay) creates a drawer directly in the wardrobe, without a bay</td>
 </tr>
 <tr>
 <td><code>drop wardrobe|bay|drawer &lt;path&gt;</code></td>
@@ -204,7 +204,7 @@
 </thead>
 <tbody>
 <tr>
-<td><code>compact &lt;wardrobe | wardrobe/bay | wardrobe/bay/drawer&gt;</code></td>
+<td><code>compact &lt;wardrobe | wardrobe/bay | wardrobe// | wardrobe/bay/drawer | wardrobe//drawer&gt;</code></td>
 <td>Reclaim space and rewrite to current formats</td>
 </tr>
 <tr>
@@ -310,10 +310,9 @@ wardrobe<span class="w"> </span>./security<span class="w"> </span>identity<span 
     It can be a filesystem path (e.g., ./wardrobe) for embedded mode, or a network connection string or socket location
     (e.g., wardrobe://127.0.0.1:24842) for remote execution.
 
-    If a targeted filesystem path does not explicitly point to a database or bay context,
-    the engine transparently routes execution into system defaults:
-    - Default Wardrobe fallback:         &quot;default&quot;
-    - Default Bay fallback:              &quot;default&quot;
+    Drawer paths have three components: &lt;wardrobe&gt;/&lt;bay&gt;/&lt;drawer&gt;. The bay is optional:
+    leave it empty (&lt;wardrobe&gt;//&lt;drawer&gt;) for a drawer stored directly in the wardrobe.
+    An empty bay is never replaced by a &quot;default&quot; bay.
 
     ===========================================================================
     STRUCTURAL COMMANDS
@@ -321,10 +320,12 @@ wardrobe<span class="w"> </span>./security<span class="w"> </span>identity<span 
     status &lt;type&gt; &lt;?parent_path&gt;
         Show structural and runtime status information. &lt;type&gt; must be one of: wardrobes, bays, drawers, tenants, wal, storage, path, drawer-names, cached-drawer-count, server, config.
         Example: status bays my_wardrobe
+        Example: status drawers my_wardrobe// (drawers without a bay)
 
     create &lt;type&gt; &lt;path&gt;
         Provision a new structural resource. &lt;type&gt; must be one of: wardrobe, bay, drawer, user.
         Example: create drawer my_wardrobe/my_bay/user
+        Example: create drawer my_wardrobe//user (drawer without a bay)
 
     drop &lt;type&gt; &lt;path&gt;
         Drop a structural resource. &lt;type&gt; must be one of: wardrobe, bay, drawer, user.
@@ -333,6 +334,7 @@ wardrobe<span class="w"> </span>./security<span class="w"> </span>identity<span 
     compact &lt;path&gt;
         Execute a space-reclaiming vacuum process on a drawer or group of drawers.
         Example: compact my_wardrobe/my_bay (compacts all drawers in bay)
+        Example: compact my_wardrobe// (compacts drawers without a bay)
 
     ===========================================================================
     DOCUMENT MUTATIONS &amp; QUERIES (RUDIC)

@@ -104,10 +104,8 @@ pub(super) fn execute_in_scope(
             let database_path =
                 routing::schema_scope_path(&engine.root_directory, &wardrobe, &bay)?;
             wal::append_command(engine, &database_path, Some(&bay), &command)?;
-            let routed_database = engine.database_for_route(DatabaseRoute::Schema {
-                database: wardrobe.clone(),
-                schema: bay.clone(),
-            })?;
+            let routed_database =
+                engine.database_for_route(DatabaseRoute::schema(wardrobe.clone(), bay.clone()))?;
             let result = command_dispatch::execute_in_database::<WardrobeEngine>(
                 &routed_database,
                 command,
@@ -240,7 +238,7 @@ pub(super) fn execute_for_tenant(
 ) -> Result<CommandResult> {
     catalog_validation::validate_tenant_identifier(tenant_id)?;
     catalog_validation::validate_database_name(database_name)?;
-    catalog_validation::validate_schema_name(schema_name)?;
+    catalog_validation::validate_optional_schema_name(schema_name)?;
 
     let tenant_route = {
         let registry = WardrobeEngine::read_lock(&engine.registry)?;
@@ -310,10 +308,8 @@ pub(super) fn begin_transaction_session(
                 StorageScope::Bay { wardrobe, bay } => {
                     let schema_path =
                         routing::schema_scope_path(&engine.root_directory, &wardrobe, &bay)?;
-                    let db = engine.database_for_route(DatabaseRoute::Schema {
-                        database: wardrobe.clone(),
-                        schema: bay.clone(),
-                    })?;
+                    let db = engine
+                        .database_for_route(DatabaseRoute::schema(wardrobe.clone(), bay.clone()))?;
                     (
                         TransactionTarget::Routed(db),
                         None,
@@ -330,7 +326,7 @@ pub(super) fn begin_transaction_session(
                 } => {
                     catalog_validation::validate_tenant_identifier(&tenant_id)?;
                     catalog_validation::validate_database_name(&wardrobe)?;
-                    catalog_validation::validate_schema_name(&bay)?;
+                    catalog_validation::validate_optional_schema_name(&bay)?;
                     let tenant_route = {
                         let registry = WardrobeEngine::read_lock(&engine.registry)?;
                         registry.tenant_route(&tenant_id).ok_or_else(|| {
@@ -592,9 +588,10 @@ fn register_implicit_qualified_drawer_if_upsert(
         return Ok(());
     };
 
-    let schema_path =
-        catalog_validation::database_path_from_name(&engine.root_directory, &database_name)?
-            .join(&schema_name);
+    let schema_path = catalog_validation::schema_storage_path(
+        &catalog_validation::database_path_from_name(&engine.root_directory, &database_name)?,
+        &schema_name,
+    );
     register_implicit_drawer(
         engine,
         &database_name,
@@ -612,7 +609,7 @@ fn register_implicit_drawer(
     drawer_path: PathBuf,
 ) -> Result<()> {
     catalog_validation::validate_database_name(database_name)?;
-    catalog_validation::validate_schema_name(schema_name)?;
+    catalog_validation::validate_optional_schema_name(schema_name)?;
     catalog_validation::validate_drawer_name(drawer_name)?;
 
     let mut registry = WardrobeEngine::write_lock(&engine.registry)?;
@@ -638,17 +635,7 @@ fn implicit_qualified_drawer(
     }
 
     let drawer_name = command_dispatch::command_drawer_name(command)?;
-    let parts: Vec<&str> = drawer_name
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
-    if parts.len() < 3 {
-        return None;
-    }
-
-    let drawer = parts[parts.len() - 1].to_string();
-    let schema = parts[parts.len() - 2].to_string();
-    let database = parts[..parts.len() - 2].join("/");
+    let (database, schema, drawer) = split_qualified_drawer_path(&drawer_name)?;
     if !registry.contains_schema(&database, &schema)
         || registry.contains_drawer(&database, &schema, &drawer)
     {
@@ -656,6 +643,32 @@ fn implicit_qualified_drawer(
     }
 
     Some((database, schema, drawer))
+}
+
+/// Splits a qualified drawer address into wardrobe, bay and drawer components.
+///
+/// The last component is the drawer and the one before it is the bay; an empty
+/// bay component (`wardrobe//drawer`) means the drawer has no bay and is kept as
+/// an empty bay rather than collapsed. Leading, trailing and other empty
+/// components are not part of a qualified address.
+pub(crate) fn split_qualified_drawer_path(path: &str) -> Option<(String, String, String)> {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    if parts.len() < 3 {
+        return None;
+    }
+
+    let drawer = parts[parts.len() - 1];
+    let schema = parts[parts.len() - 2];
+    let database_parts = &parts[..parts.len() - 2];
+    if drawer.is_empty() || database_parts.iter().any(|part| part.is_empty()) {
+        return None;
+    }
+
+    Some((
+        database_parts.join("/"),
+        schema.to_string(),
+        drawer.to_string(),
+    ))
 }
 
 impl command_dispatch::BoundaryCommandExecutor for WardrobeEngine {

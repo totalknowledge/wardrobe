@@ -93,7 +93,7 @@ export type StatusRequest =
   | 'DrawerNames'
   | 'CachedDrawerCount'
   | { Bays: { wardrobe_name: string } }
-  | { Drawers: { wardrobe_name: string; bay_name: string } }
+  | { Drawers: { wardrobe_name: string; bay_name: string | null } }
   | { Wal: { wardrobe_name?: string | null } }
   | { Path: { path: string } };
 
@@ -204,7 +204,7 @@ export class WardrobeClient {
   status(request: 'Wardrobes'): Promise<StorageInventory[]>;
   status(request: { Bays: { wardrobe_name: string } }): Promise<string[]>;
   status(request: {
-    Drawers: { wardrobe_name: string; bay_name: string };
+    Drawers: { wardrobe_name: string; bay_name: string | null };
   }): Promise<StorageInventory[]>;
   status(request: 'CachedDrawerCount'): Promise<number>;
   status(request?: StatusRequest): Promise<unknown>;

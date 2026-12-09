@@ -978,6 +978,56 @@ mod tests {
     }
 
     #[test]
+    fn null_or_empty_bay_addresses_drawers_directly_in_a_wardrobe() {
+        let root = temporary_storage_path("absent_bay");
+        let target = CString::new(root.to_str().unwrap()).unwrap();
+        let mut error = ptr::null_mut();
+        unsafe {
+            let handle = wardrobe_open(target.as_ptr(), 0, ptr::null(), &mut error);
+            assert!(!handle.is_null());
+            for command in [
+                c"{\"create\":{\"Wardrobe\":{\"wardrobe_name\":\"garden\"}}}",
+                c"{\"create\":{\"Drawer\":{\"wardrobe_name\":\"garden\",\"bay_name\":null,\"drawer_name\":\"flowers\"}}}",
+                c"{\"create\":{\"Drawer\":{\"wardrobe_name\":\"garden\",\"bay_name\":\"\",\"drawer_name\":\"trees\"}}}",
+                c"{\"upsert\":{\"payload\":{\"_id\":\"rose\"},\"filter\":{\"Drawer\":\"garden//flowers\"},\"options\":{}}}",
+            ] {
+                let response = wardrobe_execute(handle, command.as_ptr());
+                let json: serde_json::Value =
+                    serde_json::from_slice(CStr::from_ptr(response).to_bytes()).unwrap();
+                assert!(json.get("error").is_none(), "{json}");
+                wardrobe_free_string(response);
+            }
+
+            let status = wardrobe_execute(
+                handle,
+                c"{\"status\":{\"Drawers\":{\"wardrobe_name\":\"garden\",\"bay_name\":null}}}"
+                    .as_ptr(),
+            );
+            let json: serde_json::Value =
+                serde_json::from_slice(CStr::from_ptr(status).to_bytes()).unwrap();
+            let names: Vec<&str> = json["status"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|drawer| drawer["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, vec!["flowers", "trees"]);
+            wardrobe_free_string(status);
+
+            let bays = wardrobe_execute(
+                handle,
+                c"{\"status\":{\"Bays\":{\"wardrobe_name\":\"garden\"}}}".as_ptr(),
+            );
+            assert_eq!(CStr::from_ptr(bays).to_bytes(), br#"{"status":[]}"#);
+            wardrobe_free_string(bays);
+            wardrobe_close(handle);
+        }
+        assert!(root.join("garden").join("flowers.drw").is_file());
+        assert!(root.join("garden").join("trees.drw").is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn checked_close_finalizes_native_client_and_reports_invalid_wal() {
         let root = temporary_storage_path("checked_close");
         let target = CString::new(root.to_str().unwrap()).unwrap();

@@ -15,7 +15,7 @@ Wardrobe uses one structural hierarchy across API, CLI, protocol, and bindings:
 ### Addressing & Pointer Rules
 
 - Structural path: `wardrobe/bay/drawer`.
-- Default fallback when an embedded filesystem path points to a storage root without an explicit wardrobe/bay: `default/default`.
+- The bay is optional: `wardrobe//drawer` (empty bay, or `null`/`None` in structured arguments) is a drawer stored directly in the wardrobe directory. It is distinct from `wardrobe/bay/drawer`, is never moved into a `default` bay, and its pointers keep the empty bay (`@wardrobe//drawer:id`). `status drawers wardrobe//` lists such drawers.
 - Canonical pointer forms:
   - `@drawer` — drawer-only pointer (create a new record in `drawer`).
   - `@drawer:record_id` — fully qualified record pointer within current scope.

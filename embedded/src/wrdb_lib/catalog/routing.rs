@@ -16,6 +16,17 @@ pub(crate) enum DatabaseRoute {
 }
 
 impl DatabaseRoute {
+    /// Routes a wardrobe/bay pair. Without a bay, drawers live directly in the
+    /// wardrobe directory, so the route is the wardrobe route itself; this keeps a
+    /// single database handle per storage directory.
+    pub(crate) fn schema(database: String, schema: String) -> Self {
+        if catalog_validation::is_absent_bay(&schema) {
+            Self::Database(database)
+        } else {
+            Self::Schema { database, schema }
+        }
+    }
+
     pub(crate) fn storage_path(&self, root_directory: &Path) -> Result<PathBuf> {
         match self {
             Self::Coordinate(coordinate) => {
@@ -72,11 +83,14 @@ pub(crate) fn schema_scope_path(
     database: &str,
     schema: &str,
 ) -> Result<PathBuf> {
+    if catalog_validation::is_absent_bay(schema) {
+        return catalog_validation::database_path_from_name(root_directory, database);
+    }
     catalog_validation::database_path_from_name(root_directory, &format!("{database}/{schema}"))
 }
 
 pub(crate) fn tenant_schema_path(route_path: &Path, schema: &str) -> PathBuf {
-    route_path.join(schema)
+    catalog_validation::schema_storage_path(route_path, schema)
 }
 
 pub(crate) fn scoped_drawer_name(drawer_name: &str, drawer_namespace: Option<&str>) -> String {

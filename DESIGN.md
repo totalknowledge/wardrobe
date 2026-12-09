@@ -143,9 +143,11 @@ Structural paths are expressed as:
 wardrobe/bay/drawer
 ```
 
+The bay component is optional. An empty bay (`wardrobe//drawer`) identifies a drawer stored directly in the wardrobe directory (`<root>/wardrobe/drawer.drw`); a `null` bay in structured arguments means the same. The empty component is never collapsed or replaced by a `default` bay, the absent bay is never registered as a named bay, and a top-level drawer may share its name with a drawer inside a named bay.
+
 Important routing rules:
 
-- When an embedded filesystem target points at a storage root rather than an explicit wardrobe or bay, execution falls back to the default wardrobe and bay names `default` and `default`
+- A drawer address without a bay (`wardrobe//drawer`) routes to the wardrobe directory itself; there is no default bay
 - Fully qualified document pointers may bypass positional path arguments entirely:
   `@storage_root/wardrobe_name/bay_name/drawer_name:document_id`
 - Cross-boundary traversal is allowed only when the executing context has direct clearance and the request uses explicit fully qualified paths

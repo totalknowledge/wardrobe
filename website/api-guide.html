@@ -32,6 +32,7 @@
 <li><a href="#count">Count</a></li>
 <li><a href="#execution-normalization">Execution Normalization</a></li>
 <li><a href="#structural-operations">Structural Operations</a></li>
+<li><a href="#drawers-without-a-bay">Drawers Without A Bay</a></li>
 <li><a href="#create-requests">Create Requests</a></li>
 <li><a href="#alter-requests">Alter Requests</a></li>
 <li><a href="#drop-requests">Drop Requests</a></li>
@@ -565,11 +566,32 @@
 <p>alter modifies structures, schema rules, metadata, and administrative state.</p>
 <p>drop removes structures and administrative resources.</p>
 <p>delete is reserved for records.</p>
+<h2 id="drawers-without-a-bay">Drawers Without A Bay</h2>
+<p>A drawer address has three components: <code>wardrobe/bay/drawer</code>. The bay is optional. Leave the bay component empty to address a drawer stored directly within its wardrobe:</p>
+<div class="codehilite"><pre><span></span><code>garden/beds/flowers   drawer "flowers" in bay "beds"    -&gt; &lt;root&gt;/garden/beds/flowers.drw
+garden//flowers       drawer "flowers" without a bay    -&gt; &lt;root&gt;/garden/flowers.drw
+</code></pre></div>
+
+<p>The empty component is kept, not collapsed, so <code>garden//flowers</code> and <code>garden/beds/flowers</code> are different drawers and can share a name. No <code>default</code> bay is created or substituted for an absent bay, and an absent bay is never listed by <code>StatusRequest::bays</code>. A bay that is explicitly named <code>default</code> is an ordinary named bay, and drawers already stored in it stay where they are.</p>
+<p>In structured arguments an absent bay is an empty string or <code>null</code> (<code>None</code> in Rust):</p>
+<div class="codehilite"><pre><span></span><code>CreateRequest::drawer("garden", None, "flowers")   // same as CreateRequest::drawer("garden", "", "flowers")
+DropRequest::drawer("garden", None, "flowers")
+StatusRequest::drawers("garden", None)              // drawers without a bay
+StorageScope::bay("garden", "")                     // scope routed to the wardrobe directory
+StorageCoordinate::new("tenant_a", "garden", "")    // coordinate routed to tenant_a/garden
+</code></pre></div>
+
+<div class="codehilite"><pre><span></span><code>{"create": {"Drawer": {"wardrobe_name": "garden", "bay_name": null, "drawer_name": "flowers"}}}
+{"status": {"Drawers": {"wardrobe_name": "garden", "bay_name": null}}}
+</code></pre></div>
+
+<p>Drawers without a bay take part in every drawer operation: implicit creation on upsert, read, upsert, delete, inspect, count, create, alter, drop, relationships and hydration (<code>"target_drawer": "garden//flowers"</code>), transactions, indexes, backup and restore (<code>backup("garden//flowers")</code>), compaction (<code>CompactRequest::drawer("garden//flowers")</code>), permission scopes (<code>garden//flowers:r</code>) and status. Their record pointers keep the empty bay, for example <code>@garden//flowers:rose</code>. A structural read of <code>garden//</code> lists the drawers stored directly in <code>garden</code>.</p>
 <h2 id="create-requests">Create Requests</h2>
 <p>Common creation requests:</p>
 <div class="codehilite"><pre><span></span><code><span class="n">CreateRequest</span><span class="p">::</span><span class="n">wardrobe</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">)</span>
 <span class="n">CreateRequest</span><span class="p">::</span><span class="n">bay</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">)</span>
 <span class="n">CreateRequest</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">,</span><span class="w"> </span><span class="s">"book"</span><span class="p">)</span>
+<span class="n">CreateRequest</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="nb">None</span><span class="p">,</span><span class="w"> </span><span class="s">"book"</span><span class="p">)</span><span class="w">    </span><span class="c1">// drawer without a bay</span>
 <span class="n">CreateRequest</span><span class="p">::</span><span class="n">tenant_route</span><span class="p">(</span><span class="s">"tenant_a"</span><span class="p">,</span><span class="w"> </span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"tenant_a/catalog/public"</span><span class="p">)</span>
 <span class="n">CreateRequest</span><span class="p">::</span><span class="n">user</span><span class="p">(</span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"username"</span><span class="p">:</span><span class="w"> </span><span class="s">"admin"</span><span class="p">}))</span>
 </code></pre></div>
@@ -630,6 +652,7 @@
 <div class="codehilite"><pre><span></span><code><span class="n">DropRequest</span><span class="p">::</span><span class="n">wardrobe</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">)</span>
 <span class="n">DropRequest</span><span class="p">::</span><span class="n">bay</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">)</span>
 <span class="n">DropRequest</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">,</span><span class="w"> </span><span class="s">"book"</span><span class="p">)</span>
+<span class="n">DropRequest</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="nb">None</span><span class="p">,</span><span class="w"> </span><span class="s">"book"</span><span class="p">)</span>
 <span class="n">DropRequest</span><span class="p">::</span><span class="n">schema_rule</span><span class="p">(</span><span class="s">"book"</span><span class="p">,</span><span class="w"> </span><span class="s">"index"</span><span class="p">,</span><span class="w"> </span><span class="s">"author_id"</span><span class="p">,</span><span class="w"> </span><span class="n">json</span><span class="o">!</span><span class="p">({}))</span>
 <span class="n">DropRequest</span><span class="p">::</span><span class="n">user</span><span class="p">(</span><span class="s">"admin"</span><span class="p">)</span>
 </code></pre></div>
@@ -723,6 +746,7 @@
 <span class="n">StatusRequest</span><span class="p">::</span><span class="n">wardrobes</span><span class="p">()</span>
 <span class="n">StatusRequest</span><span class="p">::</span><span class="n">bays</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">)</span>
 <span class="n">StatusRequest</span><span class="p">::</span><span class="n">drawers</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="s">"public"</span><span class="p">)</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">drawers</span><span class="p">(</span><span class="s">"catalog"</span><span class="p">,</span><span class="w"> </span><span class="nb">None</span><span class="p">)</span><span class="w">    </span><span class="c1">// drawers without a bay</span>
 <span class="n">StatusRequest</span><span class="p">::</span><span class="n">wal</span><span class="p">(</span><span class="nb">None</span><span class="p">::</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="p">)</span>
 <span class="n">StatusRequest</span><span class="p">::</span><span class="n">storage</span><span class="p">()</span>
 <span class="n">StatusRequest</span><span class="p">::</span><span class="n">path</span><span class="p">(</span><span class="s">"catalog/public/book"</span><span class="p">)</span>
@@ -858,6 +882,7 @@ Passing a raw <code>StatusRequest</code> rather than a typed constructor returns
 </code></pre></div>
 
 <p>Each value is returned as a Python list directly. The tagged objects above select the requested operation; they do not wrap the response payload.</p>
+<p>An absent bay is <code>null</code> in JavaScript and TypeScript and <code>None</code> in Python. For example, <code>{ Drawers: { wardrobe_name: 'catalog', bay_name: null } }</code> and <code>{"Drawers": {"wardrobe_name": "catalog", "bay_name": None}}</code> list the drawers stored directly in <code>catalog</code>, and <code>{"create": {"Drawer": {"wardrobe_name": "catalog", "bay_name": None, "drawer_name": "book"}}}</code> creates one. The C ABI accepts the same JSON or BSON commands with <code>"bay_name": null</code>.</p>
 <h2 id="storage-format-compatibility">Storage Format Compatibility</h2>
 <p><code>wardrobe-client</code> and <code>wardrobe-embedded</code> publicly export <code>DocumentValue</code>, <code>DocumentMap</code>, <code>Binary</code>, and <code>BinarySubtype</code> for typed document execution and BSON/JSON interchange.</p>
 <ul>

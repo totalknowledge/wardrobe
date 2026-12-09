@@ -84,7 +84,7 @@ where
     F: FnOnce(&Command) -> Result<()>,
 {
     catalog_validation::validate_database_name(database_name)?;
-    catalog_validation::validate_schema_name(schema_name)?;
+    catalog_validation::validate_optional_schema_name(schema_name)?;
     catalog_validation::validate_drawer_name(drawer_name)?;
     let command = Command::Create(CreateRequest::drawer(
         database_name,
@@ -95,7 +95,14 @@ where
 
     {
         let registry = read_registry(registry_lock)?;
-        if !registry.contains_schema(database_name, schema_name) {
+        if catalog_validation::is_absent_bay(schema_name) {
+            if !registry.contains_database(database_name) {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    format!("Database '{database_name}' is not registered in the catalog"),
+                ));
+            }
+        } else if !registry.contains_schema(database_name, schema_name) {
             return Err(Error::new(
                 ErrorKind::NotFound,
                 format!("Schema '{schema_name}' is not registered for database '{database_name}'"),
@@ -103,8 +110,10 @@ where
         }
     }
 
-    let schema_path = catalog_validation::database_path_from_name(root_directory, database_name)?
-        .join(schema_name);
+    let schema_path = catalog_validation::schema_storage_path(
+        &catalog_validation::database_path_from_name(root_directory, database_name)?,
+        schema_name,
+    );
     fs::create_dir_all(&schema_path)?;
     let drawer_path = schema_path.join(format!("{drawer_name}.drw"));
     if !drawer_path.exists() {
@@ -238,14 +247,22 @@ where
     F: FnOnce(&Command) -> Result<()>,
 {
     catalog_validation::validate_database_name(database_name)?;
-    catalog_validation::validate_schema_name(schema_name)?;
+    catalog_validation::validate_optional_schema_name(schema_name)?;
     catalog_validation::validate_drawer_name(drawer_name)?;
     let command = Command::Drop(DropRequest::drawer(database_name, schema_name, drawer_name));
     append_wal(&command)?;
 
-    let schema_path = catalog_validation::database_path_from_name(root_directory, database_name)?
-        .join(schema_name);
-    let removed_storage = remove_drawer_files(&schema_path, drawer_name)?;
+    let schema_path = catalog_validation::schema_storage_path(
+        &catalog_validation::database_path_from_name(root_directory, database_name)?,
+        schema_name,
+    );
+    // Wardrobe directories may also hold legacy flat-layout files named
+    // `<bay>.<drawer>.drw`, so only sweep dotted variants inside a named bay.
+    let removed_storage = remove_drawer_files(
+        &schema_path,
+        drawer_name,
+        !catalog_validation::is_absent_bay(schema_name),
+    )?;
     let removed_catalog = {
         let mut registry = write_registry(registry_lock)?;
         let removed = registry.unregister_drawer(database_name, schema_name, drawer_name);
@@ -271,12 +288,16 @@ fn remove_dir_if_exists(path: &Path) -> Result<bool> {
     Ok(true)
 }
 
-fn remove_drawer_files(schema_path: &Path, drawer_name: &str) -> Result<bool> {
+fn remove_drawer_files(
+    schema_path: &Path,
+    drawer_name: &str,
+    sweep_dotted_variants: bool,
+) -> Result<bool> {
     let mut removed = remove_file_if_exists(&schema_path.join(format!("{drawer_name}.drw")))?;
     removed |= remove_file_if_exists(&schema_path.join(format!("{drawer_name}_index.drw")))?;
     removed |= remove_file_if_exists(&schema_path.join(format!("{drawer_name}_meta.drw")))?;
 
-    if schema_path.is_dir() {
+    if sweep_dotted_variants && schema_path.is_dir() {
         for entry in fs::read_dir(schema_path)? {
             let entry = entry?;
             let path = entry.path();

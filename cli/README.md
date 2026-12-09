@@ -39,14 +39,22 @@ Structural commands:
 create wardrobe <wardrobe>
 create bay <wardrobe>/<bay>
 create drawer <wardrobe>/<bay>/<drawer>
+create drawer <wardrobe>//<drawer>
 create user <json_user_payload>
 alter <index|key|constraint|relationship|trigger|cascade-delete|timestamp> <drawer_path> <?field> <?extra_args>
 drop wardrobe <wardrobe>
 drop bay <wardrobe>/<bay>
 drop drawer <wardrobe>/<bay>/<drawer>
+drop drawer <wardrobe>//<drawer>
 drop user <username>
 drop <index|key|constraint|relationship|trigger|cascade-delete|timestamp> <drawer_path> <?field> <?extra_args>
 ```
+
+A drawer can sit directly in a wardrobe without a bay. Leave the bay component
+empty: `garden//flowers` is the drawer `flowers` stored in `garden/flowers.drw`,
+while `garden/beds/flowers` is a different drawer in the `beds` bay. Use
+`status drawers garden//` to list drawers without a bay and `compact garden//`
+to compact them. An empty bay is never replaced by a `default` bay.
 
 Maintenance commands:
 

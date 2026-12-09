@@ -134,6 +134,9 @@ fn register_restored_catalog(
     engine.create_database(wardrobe)?;
     match target.scope {
         BackupScope::Wardrobe => {
+            for drawer in restored_drawer_names(&target.storage_path)? {
+                engine.create_drawer(wardrobe, "", &drawer)?;
+            }
             for bay in restored_bay_names(&target.storage_path)? {
                 engine.create_schema(wardrobe, &bay)?;
                 let bay_path = target.storage_path.join(&bay);
@@ -155,7 +158,9 @@ fn register_restored_catalog(
             let (Some(bay), Some(drawer)) = (target.segments.get(1), target.segments.get(2)) else {
                 return Ok(());
             };
-            engine.create_schema(wardrobe, bay)?;
+            if !super::validation::is_absent_bay(bay) {
+                engine.create_schema(wardrobe, bay)?;
+            }
             engine.create_drawer(wardrobe, bay, drawer)?;
         }
     }
@@ -176,7 +181,10 @@ fn structural_backup_target(
             .fold(root_directory.to_path_buf(), |path, segment| {
                 path.join(segment)
             }),
-        BackupScope::Drawer => root_directory.join(&segments[0]).join(&segments[1]),
+        BackupScope::Drawer => super::validation::schema_storage_path(
+            &root_directory.join(&segments[0]),
+            &segments[1],
+        ),
     };
     Ok(StructuralBackupTarget {
         scope,
