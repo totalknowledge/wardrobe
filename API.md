@@ -1,6 +1,6 @@
 # Wardrobe API
 
-This document describes the canonical public Rust API exposed by `wardrobe-embedded` and `wardrobe-client` in workspace release `0.26.725`.
+This document describes the canonical public Rust API exposed by `wardrobe-embedded` and `wardrobe-client` in workspace release `0.26.1211`.
 
 The current operation vocabulary is:
 

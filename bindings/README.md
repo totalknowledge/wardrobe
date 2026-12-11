@@ -1,6 +1,6 @@
 # Wardrobe Language Bindings
 
-Current binding version: `0.26.725`.
+Current binding version: `0.26.1211`.
 
 Wardrobe clients open a local storage root or a remote connection based on the connection target. One open client can execute multiple commands and retain its engine or socket until close.
 

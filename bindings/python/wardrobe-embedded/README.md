@@ -1,6 +1,6 @@
 # wardrobe-embedded
 
-MIT-licensed native Python bindings for embedded Wardrobe storage. Current version: `0.26.725`; Python 3.10 or newer is required.
+MIT-licensed native Python bindings for embedded Wardrobe storage. Current version: `0.26.1211`; Python 3.10 or newer is required.
 
 This package provides the PyO3 storage binding for local targets opened with `wardrobe_client.WardrobeClient`. The existing `WardrobeEmbedded.open(target, access_mode=...)` entry point also supports persistent local access and context managers.
 

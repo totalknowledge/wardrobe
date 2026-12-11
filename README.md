@@ -21,6 +21,7 @@ A BSON document database with native relationships, embedded or server, written 
   <a href="https://totalknowledge.github.io/wardrobe/getting-started.html">Get started</a> ·
   <a href="https://totalknowledge.github.io/wardrobe/api/index.html">API reference</a> ·
   <a href="https://totalknowledge.github.io/wardrobe/downloads.html">Downloads</a> ·
+  <a href="https://totalknowledge.github.io/wardrobe/changelog.html">Changelog</a> ·
   <a href="#support-wardrobe">Support Wardrobe</a>
 </p>
 
@@ -68,7 +69,7 @@ Reading the order hydrates its pointers back into full documents, unless you ask
 - **Durability.** Write-ahead logging with strict or grouped commits, crash recovery, backups and compaction.
 - **Deployment-neutral client.** One `WardrobeClient` opens a directory, a TCP address or a Unix socket and sends the same commands.
 
-Wardrobe is a single-node database. It does not implement clustering or replication. See [capabilities](https://totalknowledge.github.io/wardrobe/capabilities.html) for what is released, what is on `master` and what is planned.
+Wardrobe is a single-node database. It does not implement clustering or replication. See [capabilities](https://totalknowledge.github.io/wardrobe/capabilities.html) for what is released and what is planned, and the [changelog](https://totalknowledge.github.io/wardrobe/changelog.html) for what changed in 0.26.1211.
 
 ## Embedded or server
 
@@ -88,16 +89,16 @@ The [deployment guide](https://totalknowledge.github.io/wardrobe/deployment.html
 | Python | [`wardrobe-client`](https://pypi.org/project/wardrobe-client/), [`wardrobe-embedded`](https://pypi.org/project/wardrobe-embedded/) | Yes | Yes |
 | Command line | `wardrobe` | Yes | Yes |
 
-Published packages are at 0.26.725 and trail `master`. See the [language bindings guide](https://totalknowledge.github.io/wardrobe/bindings.html) for what each package includes.
+Published packages for this release are version 0.26.1211. See the [changelog](https://totalknowledge.github.io/wardrobe/changelog.html) and the [language bindings guide](https://totalknowledge.github.io/wardrobe/bindings.html).
 
 ## Download
 
-Linux x86-64 packages from release [v0.26.725](https://github.com/totalknowledge/wardrobe/releases/tag/v0.26.725):
+Linux x86-64 packages from release [v0.26.1211](https://github.com/totalknowledge/wardrobe/releases/tag/v0.26.1211):
 
-- **Wardrobe CLI** (MIT): [.deb](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-cli_0.26.725_amd64.deb) · [.tar.gz](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-cli_0.26.725_amd64.tar.gz)
-- **Wardrobe Server** (BSL 1.1): [.deb](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-server_0.26.725_amd64.deb) · [.tar.gz](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-server_0.26.725_amd64.tar.gz)
-- **Native client for C and C++** (MIT): the `wardrobe-client_<version>_amd64.tar.gz` archive will be attached to the next tagged release. Until then, [build it from source](bindings/c/README.md).
-- **Container image:** `docker pull totalknowledge/wardrobe-server:0.26.725`
+- **Wardrobe CLI** (MIT): [.deb](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.1211/wardrobe-cli_0.26.1211_amd64.deb) · [.tar.gz](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.1211/wardrobe-cli_0.26.1211_amd64.tar.gz)
+- **Wardrobe Server** (BSL 1.1): [.deb](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.1211/wardrobe-server_0.26.1211_amd64.deb) · [.tar.gz](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.1211/wardrobe-server_0.26.1211_amd64.tar.gz)
+- **Native client for C and C++** (MIT): [.tar.gz](https://github.com/totalknowledge/wardrobe/releases/download/v0.26.1211/wardrobe-client_0.26.1211_amd64.tar.gz)
+- **Container image:** `docker pull totalknowledge/wardrobe-server:0.26.1211`
 
 ## Install a library
 

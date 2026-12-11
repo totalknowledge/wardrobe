@@ -1,6 +1,6 @@
 # Wardrobe Server Reference (`wardrobe-server`)
 
-Standalone TCP and Unix-socket daemon (`0.26.725`, Business Source License 1.1) wrapping `WardrobeEngine` with mutual-TLS authentication and path-scoped authorization.
+Standalone TCP and Unix-socket daemon (`0.26.1211`, Business Source License 1.1) wrapping `WardrobeEngine` with mutual-TLS authentication and path-scoped authorization.
 
 ## Running the Daemon & CLI Flags
 

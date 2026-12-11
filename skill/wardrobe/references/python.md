@@ -1,6 +1,6 @@
 # Wardrobe Python Reference
 
-Python 3.10+ bindings (`0.26.725`, MIT): `wardrobe-client` and `wardrobe-embedded`.
+Python 3.10+ bindings (`0.26.1211`, MIT): `wardrobe-client` and `wardrobe-embedded`.
 
 ## Packages & Imports
 

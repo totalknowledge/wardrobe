@@ -20,7 +20,7 @@ export type {
 } from '@wardrobe/client';
 
 export declare const PACKAGE_NAME: '@wardrobe/embedded';
-export declare const PACKAGE_VERSION: '0.26.725';
+export declare const PACKAGE_VERSION: '0.26.1211';
 export declare function relationshipRequest(
   drawerName: string,
   fieldName: string,

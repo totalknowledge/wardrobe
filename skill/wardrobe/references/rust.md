@@ -1,6 +1,6 @@
 # Wardrobe Rust Reference
 
-Idiomatic Rust usage across `wardrobe-embedded` (`wardrobe_embedded`) and `wardrobe-client` (`wardrobe_client`) for release `0.26.725`.
+Idiomatic Rust usage across `wardrobe-embedded` (`wardrobe_embedded`) and `wardrobe-client` (`wardrobe_client`) for release `0.26.1211`.
 
 ## Crate Selection & Imports
 

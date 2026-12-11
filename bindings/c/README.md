@@ -8,7 +8,7 @@ Download `wardrobe-client_<version>_<architecture>.tar.gz` as a standalone asset
 
 ```bash
 mkdir -p external/wardrobe
-tar -xzf wardrobe-client_0.26.725_amd64.tar.gz -C external/wardrobe
+tar -xzf wardrobe-client_0.26.1211_amd64.tar.gz -C external/wardrobe
 ```
 
 Save the C example as `client.c` in your application directory. Both builds use the same source and public header. The shared build below looks up `libwardrobe-client.so` relative to the executable, so keep `external/wardrobe/lib` in that location or configure the deployment's dynamic loader search path. [C example](../../samples/c-abi/client.c)

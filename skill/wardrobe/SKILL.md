@@ -5,7 +5,7 @@ description: Build, configure, query, administer, and integrate with Wardrobe â€
 
 # Wardrobe
 
-Wardrobe (`0.26.725`) preserves one data model, one command model, and one client surface across embedded files, TCP (mTLS), and Unix sockets.
+Wardrobe (`0.26.1211`) preserves one data model, one command model, and one client surface across embedded files, TCP (mTLS), and Unix sockets.
 
 ## Core Best Practices
 

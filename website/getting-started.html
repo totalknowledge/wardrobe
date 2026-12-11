@@ -36,10 +36,7 @@
 </aside><article class="prose"><p class="eyebrow">Get started</p>
 
 <h1 id="get-started">Get started</h1>
-<p>This guide installs Wardrobe, creates storage scopes, stores related documents and reads them back hydrated, first with the embedded engine and then through a server. Every example uses the canonical client interface, so the same calls work locally and remotely.</p>
-<div class="callout warn">
-<p><strong>Release status.</strong> The latest published release is <strong>v0.26.725</strong> (July 2026). The <code>master</code> branch has since added the unified local and remote <code>WardrobeClient</code> across languages, shared read-only access, atomic batches and interactive transactions, raw BSON intake, the native C and C++ library, and the <code>wardrobe</code>/<code>bay</code> names throughout the Rust API. The examples on this site follow <code>master</code>. Until the next release, use the <a href="#install-from-source">source installs</a> below for these APIs; the published CLI and server binaries work with the CLI examples.</p>
-</div>
+<p>This guide installs Wardrobe, creates storage scopes, stores related documents and reads them back hydrated, first with the embedded engine and then through a server. Every example uses the canonical client interface, so the same calls work locally and remotely. The examples match release <strong>v0.26.1211</strong>. <a href="downloads.html">Download it</a> or read what changed in the <a href="changelog.html">changelog</a>.</p>
 <h2 id="install-wardrobe">Install Wardrobe</h2>
 <h3 id="command-line-tools">Command-line tools</h3>
 <p>Download the Linux x86-64 packages directly from GitHub Releases:</p>
@@ -54,17 +51,17 @@
 <tbody>
 <tr>
 <td>Wardrobe CLI (<code>wardrobe</code>)</td>
-<td><a href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-cli_0.26.725_amd64.deb">.deb</a></td>
-<td><a href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-cli_0.26.725_amd64.tar.gz">.tar.gz</a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.1211/wardrobe-cli_0.26.1211_amd64.deb">.deb</a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.1211/wardrobe-cli_0.26.1211_amd64.tar.gz">.tar.gz</a></td>
 </tr>
 <tr>
 <td>Wardrobe Server (<code>wardrobe-server</code>)</td>
-<td><a href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-server_0.26.725_amd64.deb">.deb</a></td>
-<td><a href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.725/wardrobe-server_0.26.725_amd64.tar.gz">.tar.gz</a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.1211/wardrobe-server_0.26.1211_amd64.deb">.deb</a></td>
+<td><a href="https://github.com/totalknowledge/wardrobe/releases/download/v0.26.1211/wardrobe-server_0.26.1211_amd64.tar.gz">.tar.gz</a></td>
 </tr>
 </tbody>
 </table>
-<div class="codehilite"><pre><span></span><code>sudo<span class="w"> </span>apt<span class="w"> </span>install<span class="w"> </span>./wardrobe-cli_0.26.725_amd64.deb<span class="w"> </span>./wardrobe-server_0.26.725_amd64.deb
+<div class="codehilite"><pre><span></span><code>sudo<span class="w"> </span>apt<span class="w"> </span>install<span class="w"> </span>./wardrobe-cli_0.26.1211_amd64.deb<span class="w"> </span>./wardrobe-server_0.26.1211_amd64.deb
 wardrobe<span class="w"> </span>--version
 </code></pre></div>
 
@@ -337,5 +334,5 @@ bash<span class="w"> </span>./utilities/scripts/wardrobe-cli-demo.sh<span class=
 <p>Documents with native relationships. Embedded or server. Written in Rust.</p>
 <p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
 <p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
-<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
 </body></html>

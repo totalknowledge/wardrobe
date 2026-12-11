@@ -1,6 +1,6 @@
 {
   "name": "wardrobe-js-ts-bindings",
-  "version": "0.26.725",
+  "version": "0.26.1211",
   "description": "Workspace for the Wardrobe client and embedded JavaScript/TypeScript bindings.",
   "private": true,
   "license": "MIT",

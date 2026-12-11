@@ -36,8 +36,8 @@
 </aside><article class="prose"><p class="eyebrow">What Wardrobe does today</p>
 
 <h1 id="capabilities">Capabilities</h1>
-<p>This page lists what is implemented, what is on the <code>master</code> branch but not yet in a published release, and what is planned. Wardrobe is pre-stable, so its command protocol can still change between releases.</p>
-<p><span class="status done">Released</span> in the latest published release, v0.26.725. &nbsp;<span class="status master">On master</span> implemented on the <code>master</code> branch, not yet in a published package. &nbsp;<span class="status planned">Planned</span> not implemented.</p>
+<p>This page lists what shipped in the current release and what is not built yet. Wardrobe is pre-stable, so its command protocol can still change between releases. Changes since the first release are summarized in the <a href="changelog.html">changelog</a>.</p>
+<p><span class="status done">Released</span> in v0.26.1211. &nbsp;<span class="status master">On master</span> landed since that release and not yet published. &nbsp;<span class="status planned">Planned</span> not implemented.</p>
 
 <h2 id="at-a-glance">At a glance</h2>
 <table>
@@ -61,7 +61,7 @@
 </tr>
 <tr>
 <td>Create, link, update or inline nested objects by <code>_id</code></td>
-<td><span class="status master">On master</span></td>
+<td><span class="status done">Released</span></td>
 <td>Blank <code>_id</code> creates child records; inline relationship rule</td>
 </tr>
 <tr>
@@ -81,7 +81,7 @@
 </tr>
 <tr>
 <td>Atomic batches and interactive transactions</td>
-<td><span class="status master">On master</span></td>
+<td><span class="status done">Released</span></td>
 <td><code>batch</code>, <code>begin_transaction</code>, commit and rollback, in every binding</td>
 </tr>
 <tr>
@@ -111,17 +111,17 @@
 </tr>
 <tr>
 <td>Shared read-only access</td>
-<td><span class="status master">On master</span></td>
+<td><span class="status done">Released</span></td>
 <td>Many read-only handles across processes; read-only media</td>
 </tr>
 <tr>
 <td>Native binary values and raw BSON execution</td>
-<td><span class="status master">On master</span></td>
+<td><span class="status done">Released</span></td>
 <td>Local clients; remote transport carries JSON</td>
 </tr>
 <tr>
 <td>Native C and C++ client library</td>
-<td><span class="status master">On master</span></td>
+<td><span class="status done">Released</span></td>
 <td><code>wardrobe-client.h</code>, shared and static libraries</td>
 </tr>
 <tr>
@@ -142,7 +142,7 @@
 <li><strong>Upsert</strong> accepts one object or an array of objects (a bulk upsert) and returns the stored pointers in input order. Candidate-key filters update matching records, with <code>multi</code> and <code>create_if_missing</code> controlling the outcome.</li>
 <li><strong>Typed documents</strong> with null, booleans, 64-bit signed and unsigned integers, doubles, strings, binary payloads, arrays and nested objects.</li>
 <li><strong>Return shapes</strong>: a single record, a list of records, a page, pointers only or an existence check.</li>
-<li><strong>Payload intake</strong> from JSON, <code>serde_json::Value</code>, <code>DocumentValue</code> or BSON. <span class="status master">On master</span> every intake path also auto-detects raw BSON or UTF-8 JSON bytes.</li>
+<li><strong>Payload intake</strong> from JSON, <code>serde_json::Value</code>, <code>DocumentValue</code> or BSON. Every intake path auto-detects raw BSON or UTF-8 JSON bytes.</li>
 </ul>
 <h2 id="filtering-ordering-and-pagination">Filtering, ordering and pagination</h2>
 <ul>
@@ -176,8 +176,8 @@
 <li><strong>Durability policies.</strong> <code>strict</code> (the default) syncs each commit. <code>grouped</code> batches commits within a window (default 5 ms, up to 128 operations).</li>
 <li><strong>Transaction WAL.</strong> Multi-record operations are recorded for atomicity and replayed or discarded on recovery.</li>
 <li><strong>Mixed-drawer bulk upserts</strong> keep one logical operation boundary.</li>
-<li><span class="status master">On master</span> <strong>Atomic batches.</strong> <code>batch([...commands])</code> executes a list of canonical commands all or nothing.</li>
-<li><span class="status master">On master</span> <strong>Interactive transactions.</strong> <code>begin_transaction()</code> returns a handle that can read and write, then <code>commit()</code> or <code>rollback()</code>. A transaction that is dropped without commit rolls back. Transactions are available on embedded and remote clients and in every binding.</li>
+<li><strong>Atomic batches.</strong> <code>batch([...commands])</code> executes a list of canonical commands all or nothing.</li>
+<li><strong>Interactive transactions.</strong> <code>begin_transaction()</code> returns a handle that can read and write, then <code>commit()</code> or <code>rollback()</code>. A transaction that is dropped without commit rolls back. Transactions are available on embedded and remote clients and in every binding.</li>
 </ul>
 <div class="codehilite"><pre><span></span><code><span class="kd">let</span><span class="w"> </span><span class="n">tx</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">client</span><span class="p">.</span><span class="n">begin_transaction</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
 <span class="n">tx</span><span class="p">.</span><span class="n">upsert</span><span class="p">(</span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"_id"</span><span class="p">:</span><span class="w"> </span><span class="s">"a1"</span><span class="p">,</span><span class="w"> </span><span class="s">"balance"</span><span class="p">:</span><span class="w"> </span><span class="mi">90</span><span class="p">}),</span><span class="w"> </span><span class="n">OperationFilter</span><span class="p">::</span><span class="n">drawer</span><span class="p">(</span><span class="s">"account"</span><span class="p">),</span><span class="w"> </span><span class="n">OperationOptions</span><span class="p">::</span><span class="n">default</span><span class="p">())</span><span class="o">?</span><span class="p">;</span>
@@ -190,7 +190,7 @@
 <li>A read-write open replays the root WAL; routed WALs are replayed when their routes open.</li>
 <li>Incomplete transaction records, truncated frames and malformed checkpoint metadata are detected and rejected.</li>
 <li><code>status wal</code> (<code>StatusRequest::wal</code>) verifies the write-ahead log, and <code>status storage</code> summarizes storage health.</li>
-<li><span class="status master">On master</span> A read-only open refuses storage that needs recovery with a typed <code>RecoveryRequiredError</code>, and <code>close_checked</code> syncs and checkpoints a writer so its storage is immediately ready for read-only use or packaging.</li>
+<li>A read-only open refuses storage that needs recovery with a typed <code>RecoveryRequiredError</code>, and <code>close_checked</code> syncs and checkpoints a writer so its storage is immediately ready for read-only use or packaging.</li>
 </ul>
 <h2 id="backup-and-restoration">Backup and restoration</h2>
 <ul>
@@ -244,5 +244,5 @@
 <p>Documents with native relationships. Embedded or server. Written in Rust.</p>
 <p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
 <p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
-<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
 </body></html>

@@ -1,6 +1,6 @@
 # Wardrobe Client Reference (`wardrobe-client`)
 
-Transport, connection target parsing, mutual-TLS profiles, lifecycle, and remote constraints shared across `wardrobe-client` and all language bindings (`0.26.725`).
+Transport, connection target parsing, mutual-TLS profiles, lifecycle, and remote constraints shared across `wardrobe-client` and all language bindings (`0.26.1211`).
 
 ## Server-Only vs. Unified Client Crates
 

@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define WARDROBE_CLIENT_VERSION "0.26.725"
+#define WARDROBE_CLIENT_VERSION "0.26.1211"
 #define WARDROBE_READ_WRITE 0
 #define WARDROBE_READ_ONLY 1
 

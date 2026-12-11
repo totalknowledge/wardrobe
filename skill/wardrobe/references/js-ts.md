@@ -1,6 +1,6 @@
 # Wardrobe JavaScript & TypeScript Reference
 
-Node.js 24+ bindings (`0.26.725`, MIT): `@wardrobe/client` and `@wardrobe/embedded`.
+Node.js 24+ bindings (`0.26.1211`, MIT): `@wardrobe/client` and `@wardrobe/embedded`.
 
 ## Packages & Imports
 
