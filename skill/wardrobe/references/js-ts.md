@@ -7,7 +7,7 @@ Node.js 24+ bindings (`0.26.1211`, MIT): `@wardrobe/client` and `@wardrobe/embed
 | Package | Role |
 | --- | --- |
 | `@wardrobe/client` | Server TCP/mTLS/Unix client + unified `WardrobeClient`, `WardrobeTransaction`, `relationshipRequest`, `classifyConnectionTarget`, `DEFAULT_NETWORK_PORT` |
-| `@wardrobe/embedded` | Native Node-API addon for local storage; depends on and re-exports `WardrobeClient`, `WardrobeTransaction`, `relationshipRequest`, and all TS types |
+| `@wardrobe/embedded` | Native Node-API addon for local storage. Re-exports `WardrobeClient`, `WardrobeTransaction`, `relationshipRequest`, and the document, filter, options, status, and transaction types. `classifyConnectionTarget`, `DEFAULT_NETWORK_PORT`, and `WardrobeConnectionTarget` stay on `@wardrobe/client`. |
 
 Install `@wardrobe/client` alone for server-only apps; install `@wardrobe/embedded` (which pulls `@wardrobe/client`) for local storage.
 

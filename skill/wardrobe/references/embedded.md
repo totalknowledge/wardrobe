@@ -13,7 +13,7 @@ Primary exports from `wardrobe_embedded`:
 - Engine & transactions: `WardrobeEngine`, `WardrobeEngineBuilder`, `WardrobeTransaction`, `WardrobeClient`, `WardrobeClientTransaction`
 - Config: `WardrobeConfig`, `DataConfig`, `NetworkConfig`, `CacheConfig`, `WalConfig`, `TransactionConfig`, `TransactionRecoveryMode`, `SecurityConfig`, `SecurityMode`, `DurabilityPolicy`
 - Access control & locking: `AccessMode`, `CommandAccess`, `AccessModeError`, `RecoveryRequiredError`
-- Routing: `StorageCoordinate`, `StorageScope`, `StorageLocator`, `StorageInventory`
+- Routing: `StorageCoordinate`, `StorageScope`, `StorageLocator`, `StorageInventory`, `IntoBayName`
 - Operations & results: `OperationFilter`, `OperationOptions`, `ReturnShape`, `QueryModifiers`, `OrderDirection`, `ReadResult`, `PaginatedReadResult`, `PaginationMetadata`, `UpsertResult`, `DeleteResult`, `InspectResult`, `BatchResult`, `TransactionResult`, `TransactionStatus`
 - Lifecycle/admin requests: `CreateRequest`, `CreateResult`, `AlterRequest`, `DropRequest`, `CompactRequest`, `CompactMode`, `StatusRequest`, `TypedStatusRequest`, `StatusRequestOutput`, `PermissionRequest`, `PermissionScopeDescriptor`
 - Documents & intake: `DocumentValue`, `DocumentMap`, `Binary`, `BinarySubtype`, `PayloadInput`, `FilterInput`, `Command`, `CommandResult`
@@ -145,7 +145,15 @@ engine.execute_for_tenant("tenant_a", "production", "public", Command::Count {
     filter: OperationFilter::drawer("account"),
     options: OperationOptions::default(),
 })?;
+
+// Drawer stored directly in the wardrobe (empty bay, not a `default` bay)
+engine.execute_in_scope(StorageScope::bay("publishing-house", ""), Command::Count {
+    filter: OperationFilter::drawer("book"),
+    options: OperationOptions::default(),
+})?;
 ```
+
+`CreateRequest::drawer`, `DropRequest::drawer`, and `StatusRequest::drawers` take `impl IntoBayName`. Pass `None`, `""`, or `null` in JSON for a drawer with no bay (`publishing-house//book`). Pointers keep the empty bay (`@publishing-house//book:id`).
 
 Low-level dispatch methods on `WardrobeEngine`:
 - `execute_command(Command)`

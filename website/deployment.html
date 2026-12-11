@@ -88,7 +88,7 @@
 <h2 id="embedded-deployments">Embedded deployments</h2>
 <p>The embedded engine owns a storage directory. Open it once, reuse the handle, and close it when the application shuts down.</p>
 <ul>
-<li><strong>Ownership and locking.</strong> A read-write open takes an exclusive operating-system lock on the storage root; a second writer fails with <code>WouldBlock</code>. <span class="status master">On master</span> Read-only opens take a shared lock, so many processes can read the same root at once, including from read-only media.</li>
+<li><strong>Ownership and locking.</strong> A read-write open takes an exclusive operating-system lock on the storage root; a second writer fails with <code>WouldBlock</code>. Read-only opens take a shared lock, so many processes can read the same root at once, including from read-only media.</li>
 <li><strong>Read-only packaging.</strong> Call <code>close_checked()</code> (or <code>wardrobe_close_checked</code> in C) after writing. It syncs drawer files and metadata and checkpoints the write-ahead logs before releasing the lock, so the directory can be opened read-only or shipped with your application. On Windows, open the database once read-write to create <code>.wardrobe-shared.lock</code> and include that file in the package.</li>
 <li><strong>Configuration in code.</strong> The embedded engine never reads global configuration files. Configure it with <code>WardrobeEngine::builder()</code> or <code>WardrobeConfig</code>:</li>
 </ul>

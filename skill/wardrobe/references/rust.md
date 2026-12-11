@@ -31,6 +31,8 @@ let wardrobes: Vec<StorageInventory> = engine.status(StatusRequest::wardrobes())
 let bays: Vec<String> = engine.status(StatusRequest::bays("publishing-house"))?;
 let drawers: Vec<StorageInventory> =
     engine.status(StatusRequest::drawers("publishing-house", "public"))?;
+let direct: Vec<StorageInventory> =
+    engine.status(StatusRequest::drawers("publishing-house", None::<String>))?;
 let tenants: Vec<String> = engine.status(StatusRequest::tenants())?;
 let wal = engine.status(StatusRequest::wal(None::<String>))?;
 let storage = engine.status(StatusRequest::storage())?;

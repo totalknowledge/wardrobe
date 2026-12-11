@@ -10,14 +10,14 @@ Wardrobe (`0.26.1211`) preserves one data model, one command model, and one clie
 ## Core Best Practices
 
 1. **Deployment-Neutral Architecture First**
-   - Always use the canonical structural model (`tenant` -> `wardrobe` -> `bay` -> `drawer` -> document). Bays are flat and cannot be nested.
+   - Always use the canonical structural model (`tenant` -> `wardrobe` -> `bay` -> `drawer` -> document). Bays are flat and cannot be nested. A drawer may live directly in a wardrobe: `wardrobe//drawer`, or `null`/`None` for the bay. Do not invent a `default` bay.
    - Use canonical RUDIC data verbs (`read`, `upsert`, `delete`, `inspect`, `count`) alongside `status`, `create`, `alter`, `drop`, `compact`, `backup`, `restore`, `grant`, `revoke`, `batch`, and interactive transactions so code works identically across embedded and server-backed targets.
    - Never reintroduce removed legacy command names (`FindAll`, `FindById`, `FindByFilter`, `DeleteByFilter`, `BulkUpsert`, `Vacuum`, `Migrate`). Bulk upserts are top-level arrays passed to `upsert`.
 
 2. **Embedded vs. Client Selection**
    - Default to `WardrobeEngine` (embedded) for single-process desktop tools, games, CLI utilities, and local caches. Local opens support `ReadWrite` (default, exclusive OS lock) and `ReadOnly` (shared OS lock across finalized/checkpointed storage).
    - Use `WardrobeClient` (`wardrobe://host:24842` with a `profile.toml` mTLS profile or `wardrobe+unix:///path.sock`) when multi-process or networked access is needed. Remote opens require `ReadWrite`; remote `ReadOnly` is rejected.
-   - Open one handle/client, reuse it across operations, and close cleanly. Call `close_checked` / `wardrobe_close_checked` after local writes when preparing storage for immediate `ReadOnly` readers or packaging.
+   - Open one handle/client, reuse it across operations, and close cleanly. After local writes that must be readable immediately as `ReadOnly` or packaged, call Rust `close_checked` or C `wardrobe_close_checked`. Python and JavaScript expose `close()` only; that release does not checkpoint.
 
 3. **Relationship & Hydration Discipline**
    - Persist application objects directly. Nested objects and array elements without `_id` remain embedded values in the parent record — do not decompose ordinary fields into drawers or stringify objects/arrays into `*Json` fields.

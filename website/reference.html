@@ -20,7 +20,7 @@
 <li><a href="#results">Results</a></li>
 <li><a href="#addressing-data">Addressing data</a></li>
 <li><a href="#relationships-and-hydration">Relationships and hydration</a></li>
-<li><a href="#atomic-batches-and-transactions-on-master">Atomic batches and transactions On master</a></li>
+<li><a href="#atomic-batches-and-transactions-on-master">Atomic batches and transactions</a></li>
 <li><a href="#client-lifecycle-and-ownership">Client lifecycle and ownership</a></li>
 <li><a href="#errors">Errors</a></li>
 <li><a href="#values-and-encodings">Values and encodings</a></li>
@@ -61,7 +61,7 @@
 <td><code>grant</code>, <code>revoke</code>, <code>status</code></td>
 </tr>
 <tr>
-<td>Atomic groups <span class="status master">On master</span></td>
+<td>Atomic groups</td>
 <td><code>batch</code>, and the interactive transaction commands begin, execute, commit and rollback</td>
 </tr>
 <tr>
@@ -155,7 +155,7 @@ count   &lt;filter&gt; &lt;options&gt;
 <td>The related record is updated or created, and linked.</td>
 </tr>
 <tr>
-<td>Blank <code>_id</code> <span class="status master">On master</span></td>
+<td>Blank <code>_id</code></td>
 <td>A new related record is created with a generated identifier, and linked.</td>
 </tr>
 <tr>
@@ -165,7 +165,7 @@ count   &lt;filter&gt; &lt;options&gt;
 </tbody>
 </table>
 <p>Declared relationship rules (<code>alter … relationship</code>) choose many-to-one, one-to-one, many-to-many, virtual one-to-many with <code>mapped_by</code>, or inline storage, and add cascade delete when requested. Reads <strong>hydrate</strong> pointers into the related documents by default; pass <code>hydrate: false</code> for raw pointers. See <a href="data-model.html#embedded-documents-and-native-relationships">relationships</a> and the <a href="roadmap.html#known-gaps">known gaps</a>.</p>
-<h2 id="atomic-batches-and-transactions-on-master">Atomic batches and transactions <span class="status master">On master</span></h2>
+<h2 id="atomic-batches-and-transactions-on-master">Atomic batches and transactions</h2>
 <ul>
 <li>A <strong>batch</strong> runs a list of commands atomically and returns one result per command. If any command fails, none of them is applied.</li>
 <li>An <strong>interactive transaction</strong> begins, executes commands one at a time, and then commits or rolls back.</li>
@@ -203,7 +203,7 @@ count   &lt;filter&gt; &lt;options&gt;
 </table>
 <h2 id="client-lifecycle-and-ownership">Client lifecycle and ownership</h2>
 <ul>
-<li><strong>One client for every target</strong> <span class="status master">On master</span>. <code>WardrobeClient</code> opens a local path, a <code>wardrobe://</code> TCP address or a Unix socket. The server-only <code>wardrobe-client</code> crate rejects local paths; use <code>wardrobe-embedded</code> when one program must support both.</li>
+<li><strong>One client for every target</strong>. <code>WardrobeClient</code> opens a local path, a <code>wardrobe://</code> TCP address or a Unix socket. The server-only <code>wardrobe-client</code> crate rejects local paths; use <code>wardrobe-embedded</code> when one program must support both.</li>
 <li><strong>Access modes.</strong> Local roots open read-write by default, which takes an exclusive lock. Read-only opens take a shared lock, so many processes can read at once. Remote targets are always read-write at the client; the server enforces permissions.</li>
 <li><strong>Closing.</strong> <code>close</code> releases the client. <code>close_checked</code> also syncs files and checkpoints the write-ahead logs, and reports failure. Call it after local writes, especially before the same root is opened read-only.</li>
 <li><strong>Concurrency.</strong> Serialize every call on one C handle, including the close, across threads. JavaScript clients queue commands and drain the queue on close.</li>
@@ -243,7 +243,7 @@ count   &lt;filter&gt; &lt;options&gt;
 </ul>
 <p>Read them with <code>error.get_ref().and_then(|e| e.downcast_ref::&lt;AccessModeError&gt;())</code>.</p>
 <h2 id="values-and-encodings">Values and encodings</h2>
-<p>Documents hold null, booleans, 64-bit signed and unsigned integers, doubles, strings, arrays, nested objects and <span class="status master">on master</span> native binary values. Commands can be sent as typed values, JSON or BSON. Local clients accept raw BSON or UTF-8 JSON bytes and detect which one they received. The remote protocol carries JSON, so binary values and BSON execution are available only on local targets.</p>
+<p>Documents hold null, booleans, 64-bit signed and unsigned integers, doubles, strings, arrays, nested objects and native binary values. Commands can be sent as typed values, JSON or BSON. Local clients accept raw BSON or UTF-8 JSON bytes and detect which one they received. The remote protocol carries JSON, so binary values and BSON execution are available only on local targets.</p>
 <h2 id="configuration">Configuration</h2>
 <p><code>WardrobeConfig</code>, or a TOML file, configures the data directory and access mode, the network listeners, the drawer cache, write-ahead log durability (strict, or grouped every 5 ms or 128 operations), transactions, security and logging. The <a href="api-guide.html#configuration">canonical API guide</a> lists every key, and <a href="deployment.html">deployment</a> shows a complete server configuration.</p></article></main>
 <footer><div class="wrap footer-grid"><div class="footer-brand"><a class="wordmark" href="index.html"><img src="assets/wardrobe.svg" alt="" width="28" height="28">Wardrobe</a>

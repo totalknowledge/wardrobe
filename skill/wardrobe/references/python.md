@@ -58,7 +58,7 @@ with WardrobeEmbedded.open("./wardrobe", access_mode="read_write") as engine:
     ...
 ```
 
-- Calling any method after `close()` raises `RuntimeError`.
+- Calling any method after `close()` raises `RuntimeError`. `close()` does not checkpoint. Use Rust `close_checked` or C `wardrobe_close_checked` before a `ReadOnly` reopen or packaging.
 - Opening a remote target with `access_mode="read_only"` raises `ValueError`.
 - Passing `profile` or `tls` with a local path or Unix socket raises `ValueError`.
 
@@ -126,6 +126,7 @@ client.create({"Wardrobe": {"wardrobe_name": "publishing-house"}})
 client.create({"Bay": {"wardrobe_name": "publishing-house", "bay_name": "public_py"}})
 client.create({"Drawer": {"wardrobe_name": "publishing-house", "bay_name": "public_py", "drawer_name": "book"}})
 client.compact({"Drawer": {"drawer_name": "book", "mode": "Vacuum"}})
+client.clean({"Drawer": {"drawer_name": "book", "mode": "Vacuum"}})  # alias of compact
 
 # Atomic batch
 client.batch([
