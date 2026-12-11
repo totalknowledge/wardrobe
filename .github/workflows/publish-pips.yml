@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 jobs:
   publish:
@@ -28,11 +29,15 @@ jobs:
 
       - name: Build wardrobe-client
         working-directory: bindings/python/wardrobe-client
-        run: python -m build
+        run: |
+          rm -rf dist
+          python -m build
 
       - name: Build wardrobe-embedded
         working-directory: bindings/python/wardrobe-embedded
-        run: maturin build --release
+        run: |
+          rm -rf target/wheels
+          maturin build --release
 
       - name: Gather distributions
         run: |
@@ -44,3 +49,4 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
+          skip-existing: true

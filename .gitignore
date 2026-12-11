@@ -10,6 +10,7 @@ AGENTS.md
 .agents/
 .github/copilot-instructions.md
 /bindings/python/*/target
+/bindings/python/*/dist
 **/__pycache__
 **/*.py[cod]
 /testbed
