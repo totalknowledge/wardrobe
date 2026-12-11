@@ -1,6 +1,6 @@
 # wardrobe-client
 
-MIT-licensed Python client bindings for Wardrobe. Current version: `0.26.725`; Python 3.10 or newer is required.
+MIT-licensed Python client bindings for Wardrobe. Current version: `0.26.1211`; Python 3.10 or newer is required.
 
 This package uses Python sockets for remote connections. Install `wardrobe-embedded` for local access. The native binding loads on the first local open.
 

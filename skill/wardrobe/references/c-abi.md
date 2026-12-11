@@ -1,12 +1,12 @@
 # Wardrobe C / C++ ABI Reference (`bindings/c`)
 
-Native C11/C++ ABI (`0.26.725`, MIT) provided by crate `wardrobe-c`, header `bindings/c/include/wardrobe-client.h`, and libraries `libwardrobe-client.so` / `libwardrobe-client.a`.
+Native C11/C++ ABI (`0.26.1211`, MIT) provided by crate `wardrobe-c`, header `bindings/c/include/wardrobe-client.h`, and libraries `libwardrobe-client.so` / `libwardrobe-client.a`.
 
 ## Header, Artifacts & Linking
 
 Both `libwardrobe-client.so` (shared) and `libwardrobe-client.a` (static) currently bundle `wardrobe-embedded`, supporting local storage and remote TCP/Unix server connections through one C API.
 
-- Release archive (Linux x86-64): `wardrobe-client_0.26.725_amd64.tar.gz` containing `include/wardrobe-client.h`, `lib/libwardrobe-client.so`, `lib/libwardrobe-client.a`, `BUILD-INFO`, `LICENSE`, and `licenses/`.
+- Release archive (Linux x86-64): `wardrobe-client_0.26.1211_amd64.tar.gz` containing `include/wardrobe-client.h`, `lib/libwardrobe-client.so`, `lib/libwardrobe-client.a`, `BUILD-INFO`, `LICENSE`, and `licenses/`.
 - Build/test from source:
   ```bash
   cargo build --locked --release -p wardrobe-c
@@ -31,7 +31,7 @@ Both `libwardrobe-client.so` (shared) and `libwardrobe-client.a` (static) curren
 ```c
 #include <wardrobe-client.h>
 
-// WARDROBE_CLIENT_VERSION == "0.26.725"
+// WARDROBE_CLIENT_VERSION == "0.26.1211"
 // WARDROBE_READ_WRITE == 0, WARDROBE_READ_ONLY == 1
 char *error = NULL;
 WardrobeCClient *client = wardrobe_open("./wardrobe", WARDROBE_READ_WRITE, NULL, &error);
@@ -104,7 +104,7 @@ Pass `NULL` (or empty string) for optional `filter_json` / `options_json`.
 
 - `char *tx_id = wardrobe_begin_transaction(client, &error)` — returns owned transaction ID string (free with `wardrobe_free_string`) or `NULL` on error.
 - `wardrobe_commit_transaction(client, tx_id, &error)` / `wardrobe_rollback_transaction(client, tx_id, &error)` — return `1` on success, `0` on failure.
-- `const char *wardrobe_version(void)` — returns **borrowed** static string `"wardrobe-cabi-0.26.725"`; **do NOT free**.
+- `const char *wardrobe_version(void)` — returns **borrowed** static string `"wardrobe-cabi-0.26.1211"`; **do NOT free**.
 - `wardrobe_relationship_command(drawer, field, target_drawer)` and `wardrobe_duplicate_path(value)` — return owned `char*` (free with `wardrobe_free_string`) or `NULL`.
 - Stateless convenience helpers (open a default `ReadWrite` client per call): `wardrobe_status_wardrobes(target) -> WardrobeCStatus` and `wardrobe_execute_command(target, command_json) -> char*`.
 

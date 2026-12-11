@@ -16,8 +16,8 @@
 </div></header>
 <main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
 <ul>
+<li><a href="#released-in-v0261211">Released in v0.26.1211</a></li>
 <li><a href="#released-in-v026725">Released in v0.26.725</a></li>
-<li><a href="#on-master-in-the-next-release">On master, in the next release</a></li>
 <li><a href="#known-gaps">Known gaps</a></li>
 <li><a href="#planned">Planned</a></li>
 <li><a href="#exploratory">Exploratory</a></li>
@@ -27,8 +27,21 @@
 </aside><article class="prose"><p class="eyebrow">Direction</p>
 
 <h1 id="roadmap">Roadmap</h1>
-<p>Wardrobe is pre-stable and developed in the open. This page separates three things: what is in the latest published release, what is finished on the <code>master</code> branch and waiting for the next release, and what is not built yet. Nothing in the last group has a release date, and an item's presence here is not a commitment to ship it in a particular form.</p>
+<p>Wardrobe is pre-stable and developed in the open. This page separates what has shipped from what is not built yet. Nothing in the second group has a release date, and an item's presence here is not a commitment to ship it in a particular form. The <a href="changelog.html">changelog</a> summarizes each release.</p>
+<h2 id="released-in-v0261211">Released in v0.26.1211</h2>
+<p><time datetime="2026-12-11">December 11, 2026</time>. This release publishes the work finished since the initial release.</p>
+<ul>
+<li>JSON and BSON intake on every path, with native binary values preserved.</li>
+<li>One client for local files and remote servers, with read-only and read-write access.</li>
+<li>Shared read-only readers, including finalized databases.</li>
+<li>Nested objects created, linked, updated or kept inline according to <code>_id</code>.</li>
+<li>Atomic command batches and interactive transactions.</li>
+<li>Drawers stored directly in a wardrobe, without a bay.</li>
+<li>The native C and C++ client library and its release archive.</li>
+<li>One public vocabulary — wardrobe, bay and drawer — across the Rust and C APIs.</li>
+</ul>
 <h2 id="released-in-v026725">Released in v0.26.725</h2>
+<p><time datetime="2026-07-25">July 25, 2026</time>. Initial release.</p>
 <ul>
 <li>Embedded engine with the <code>wardrobe</code> / <code>bay</code> / <code>drawer</code> storage hierarchy and tenant routing.</li>
 <li>The <code>read</code>, <code>upsert</code>, <code>delete</code>, <code>inspect</code> and <code>count</code> data commands with filtering, ordering and cursor or page pagination.</li>
@@ -39,18 +52,6 @@
 <li>Wardrobe Server over TCP and Unix sockets, with managed or external mutual TLS, users and path-scoped permissions.</li>
 <li>The <code>wardrobe</code> CLI and interactive shell.</li>
 <li>Rust, JavaScript/TypeScript and Python packages; Debian packages, archives and a container image.</li>
-</ul>
-<h2 id="on-master-in-the-next-release">On master, in the next release</h2>
-<p>These are implemented and tested on <code>master</code>. The <a href="capabilities.html">capabilities page</a> marks each one.</p>
-<ul>
-<li>One <code>WardrobeClient</code> for local and remote access with a persistent lifecycle in every binding.</li>
-<li>Atomic batches and interactive transactions.</li>
-<li>Shared read-only access for many processes, including databases on read-only media.</li>
-<li>Creating, linking, updating or inlining nested objects by <code>_id</code>, and the <code>inline</code> relationship rule.</li>
-<li>Native binary values and raw BSON or JSON intake on every local path.</li>
-<li>The native C and C++ library, <code>libwardrobe-client</code>, with a release archive.</li>
-<li>The <code>wardrobe</code> and <code>bay</code> names throughout the Rust and C APIs.</li>
-<li>An AI agent skill that documents Wardrobe for coding assistants.</li>
 </ul>
 <h2 id="known-gaps">Known gaps</h2>
 <p>These are differences between documented intent and current behavior. Closing them is the nearest planned work.</p>
@@ -94,7 +95,6 @@
 </table>
 <h2 id="planned">Planned</h2>
 <ul>
-<li><strong>A tagged release</strong> that publishes everything now on <code>master</code>, including the native client archive and refreshed language packages.</li>
 <li><strong>Published benchmark results</strong> from the <a href="benchmarks.html">benchmark harness</a>, with hardware, configuration and raw output.</li>
 <li><strong>Armoire packages.</strong> The <a href="armoire.html">administration application</a> has no published builds yet.</li>
 </ul>
@@ -111,5 +111,5 @@
 <p>Documents with native relationships. Embedded or server. Written in Rust.</p>
 <p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
 <p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
-<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
 </body></html>

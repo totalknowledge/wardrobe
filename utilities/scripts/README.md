@@ -1,6 +1,6 @@
 # Utility Scripts
 
-This folder contains utility scripts for demoing, building, packaging, and publishing Wardrobe workspace components (release `0.26.725`).
+This folder contains utility scripts for demoing, building, packaging, and publishing Wardrobe workspace components (release `0.26.1211`).
 
 ## Scripts
 
@@ -33,7 +33,7 @@ Publishes `wardrobe-client` and `wardrobe-embedded` to `crates.io` in the requir
 Builds and pushes multi-architecture Docker container images for `wardrobe-server`.
 
 ```bash
-./utilities/scripts/publish-containers.sh --tag 0.26.725
+./utilities/scripts/publish-containers.sh --tag 0.26.1211
 ```
 
 ### 4. `build-debs.sh`

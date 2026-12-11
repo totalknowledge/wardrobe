@@ -4,7 +4,7 @@ const path = require('node:path');
 const tls = require('node:tls');
 
 const PACKAGE_NAME = '@wardrobe/client';
-const PACKAGE_VERSION = '0.26.725';
+const PACKAGE_VERSION = '0.26.1211';
 const DEFAULT_NETWORK_PORT = 24842;
 
 function relationshipRequest(drawerName, fieldName, targetDrawer) {

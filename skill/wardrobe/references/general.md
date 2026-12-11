@@ -1,6 +1,6 @@
 # Wardrobe General Reference
 
-Core architecture, storage format, relationships, maintenance, CLI, and observability for Wardrobe (`0.26.725`).
+Core architecture, storage format, relationships, maintenance, CLI, and observability for Wardrobe (`0.26.1211`).
 
 ## Structural Vocabulary & Addressing
 

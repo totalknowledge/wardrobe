@@ -4,11 +4,11 @@ build-backend = "maturin"
 
 [project]
 name = "wardrobe-embedded"
-version = "0.26.725"
+version = "0.26.1211"
 description = "Native embedded Python bindings for Wardrobe."
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["wardrobe-client==0.26.725"]
+dependencies = ["wardrobe-client==0.26.1211"]
 license = "MIT"
 authors = [{ name = "Wardrobe Maintainers" }]
 keywords = ["wardrobe", "database", "embedded", "bindings"]

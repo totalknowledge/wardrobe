@@ -74,9 +74,7 @@
 </tr>
 </tbody>
 </table>
-<div class="callout warn">
-<p><strong>Published packages lag <code>master</code>.</strong> The registry packages at version 0.26.725 were published in July 2026 and predate the APIs shown here: the unified local and remote client, read-only access, transactions and batches, certificate profiles in Python and JavaScript, raw BSON intake and the C library. Install from source for these until the next release (see <a href="getting-started.html#install-from-source">install from source</a>). In addition, the published <code>@wardrobe/embedded</code> package does not include the native addon, and <code>wardrobe-embedded</code> on PyPI ships a prebuilt wheel only for CPython 3.14 on x86-64 Linux; other platforms build from the source distribution, which needs a Rust toolchain.</p>
-</div>
+<p>The packages below are release <strong>0.26.1211</strong> and match the APIs on this page. <code>@wardrobe/embedded</code> on npm includes the native addon for x86-64 Linux; other platforms build that addon from source. <code>wardrobe-embedded</code> on PyPI ships a prebuilt wheel for the publish workflow's CPython on x86-64 Linux, currently CPython 3.12. Other interpreters and platforms build from the source distribution, which needs a Rust toolchain.</p>
 <h2 id="shared-contract">Shared contract</h2>
 <ul>
 <li><strong>Connection targets.</strong> Local: a path, <code>file://path</code>, <code>wardrobe://local/path</code> or <code>wardrobe+file://path</code>. Remote: <code>wardrobe://host[:port]</code> (default port 24842) or <code>wardrobe+unix:///path/to/socket</code>.</li>
@@ -127,9 +125,9 @@ cargo<span class="w"> </span>add<span class="w"> </span>wardrobe-client<span cla
 <h2 id="c-and-c">C and C++</h2>
 <p>Applications that consume Wardrobe directly link the native <strong><code>libwardrobe-client</code></strong> library. It is the only native library Wardrobe distributes: both the shared <code>libwardrobe-client.so</code> and the static <code>libwardrobe-client.a</code> include the storage engine, so one handle API opens local storage or connects to a server.</p>
 <h3 id="install-and-link">Install and link</h3>
-<p>The Linux release archive <code>wardrobe-client_&lt;version&gt;_amd64.tar.gz</code> contains <code>include/wardrobe-client.h</code>, <code>lib/libwardrobe-client.so</code>, <code>lib/libwardrobe-client.a</code>, <code>BUILD-INFO</code>, <code>LICENSE</code> and third-party notices. It is produced by <code>utilities/scripts/build-native-client.sh</code> and attached to release tags by the release workflow; it is not part of v0.26.725 (see <a href="downloads.html#download-client">downloads</a>).</p>
+<p>The Linux release archive <a href="downloads.html#download-client"><code>wardrobe-client_0.26.1211_amd64.tar.gz</code></a> contains <code>include/wardrobe-client.h</code>, <code>lib/libwardrobe-client.so</code>, <code>lib/libwardrobe-client.a</code>, <code>BUILD-INFO</code>, <code>LICENSE</code> and third-party notices.</p>
 <div class="codehilite"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>external/wardrobe
-tar<span class="w"> </span>-xzf<span class="w"> </span>wardrobe-client_0.26.725_amd64.tar.gz<span class="w"> </span>-C<span class="w"> </span>external/wardrobe
+tar<span class="w"> </span>-xzf<span class="w"> </span>wardrobe-client_0.26.1211_amd64.tar.gz<span class="w"> </span>-C<span class="w"> </span>external/wardrobe
 
 <span class="c1"># Shared library, found relative to the executable at run time</span>
 cc<span class="w"> </span>-std<span class="o">=</span>c11<span class="w"> </span>-Iexternal/wardrobe/include<span class="w"> </span>client.c<span class="w"> </span><span class="se">\</span>
@@ -253,5 +251,5 @@ pip<span class="w"> </span>install<span class="w"> </span>wardrobe-client<span c
 <p>Documents with native relationships. Embedded or server. Written in Rust.</p>
 <p class="muted">Engine, client, CLI and bindings: MIT. Server: BSL 1.1. <a href="contributing.html#licensing">Licensing</a></p>
 <p><a href="https://github.com/sponsors/totalknowledge">Support Wardrobe ♥</a></p></div>
-<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
+<nav aria-label="Site directory" class="directory"><div><h2>Learn</h2><a href="about.html">About</a><a href="data-model.html">Data model</a><a href="capabilities.html">Capabilities</a><a href="architecture.html">Architecture</a><a href="benchmarks.html">Benchmarks</a><a href="roadmap.html">Roadmap</a></div><div><h2>Build</h2><a href="getting-started.html">Get started</a><a href="deployment.html">Deployment</a><a href="api/index.html">API</a><a href="cli.html">CLI</a><a href="bindings.html">Languages</a></div><div><h2>Project</h2><a href="armoire.html">Armoire</a><a href="projects.html">Projects</a><a href="downloads.html">Downloads</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a></div></nav></div></footer>
 </body></html>
