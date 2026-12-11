@@ -89,7 +89,7 @@ The [deployment guide](https://totalknowledge.github.io/wardrobe/deployment.html
 | Python | [`wardrobe-client`](https://pypi.org/project/wardrobe-client/), [`wardrobe-embedded`](https://pypi.org/project/wardrobe-embedded/) | Yes | Yes |
 | Command line | `wardrobe` | Yes | Yes |
 
-Published packages for this release are version 0.26.1211. See the [changelog](https://totalknowledge.github.io/wardrobe/changelog.html) and the [language bindings guide](https://totalknowledge.github.io/wardrobe/bindings.html).
+Rust crates and Python packages for this release are version 0.26.1211. The npm packages are still 0.26.725. See the [changelog](https://totalknowledge.github.io/wardrobe/changelog.html) and the [language bindings guide](https://totalknowledge.github.io/wardrobe/bindings.html).
 
 ## Download
 
