@@ -308,7 +308,6 @@ wardrobe<span class="w"> </span>./data<span class="w"> </span>--pretty<span clas
 
 <p>In Rust use <code>OperationOptions::new().hydrate(false)</code>; in JavaScript <code>{ hydrate: false }</code>; in Python <code>{"hydrate": False}</code>.</p>
 <h2 id="group-changes-in-a-transaction">Group changes in a transaction</h2>
-<p><span class="status master">On master</span></p>
 <div class="codehilite"><pre><span></span><code><span class="k">with</span> <span class="n">client</span><span class="o">.</span><span class="n">begin_transaction</span><span class="p">()</span> <span class="k">as</span> <span class="n">tx</span><span class="p">:</span>      <span class="c1"># rolls back unless committed</span>
     <span class="n">tx</span><span class="o">.</span><span class="n">upsert</span><span class="p">({</span><span class="s2">"_id"</span><span class="p">:</span> <span class="s2">"a1"</span><span class="p">,</span> <span class="s2">"balance"</span><span class="p">:</span> <span class="mi">90</span><span class="p">},</span> <span class="s2">"account"</span><span class="p">)</span>
     <span class="n">tx</span><span class="o">.</span><span class="n">upsert</span><span class="p">({</span><span class="s2">"_id"</span><span class="p">:</span> <span class="s2">"a2"</span><span class="p">,</span> <span class="s2">"balance"</span><span class="p">:</span> <span class="mi">110</span><span class="p">},</span> <span class="s2">"account"</span><span class="p">)</span>

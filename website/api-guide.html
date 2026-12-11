@@ -384,6 +384,8 @@
 <span class="nt">"create_if_missing"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
 <span class="nt">"return_shape"</span><span class="p">:</span><span class="w"> </span><span class="s2">"default"</span><span class="p">,</span>
 <span class="nt">"hydrate"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="nt">"exclude_hydration"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"author"</span><span class="p">],</span>
+<span class="nt">"projection"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"title"</span><span class="p">,</span><span class="w"> </span><span class="s2">"author"</span><span class="p">],</span>
 <span class="nt">"limit"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span>
 <span class="nt">"offset"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
 <span class="nt">"order_by"</span><span class="p">:</span><span class="w"> </span><span class="s2">"name"</span><span class="p">,</span>
@@ -596,7 +598,7 @@ StorageCoordinate::new("tenant_a", "garden", "")    // coordinate routed to tena
 <span class="n">CreateRequest</span><span class="p">::</span><span class="n">user</span><span class="p">(</span><span class="n">json</span><span class="o">!</span><span class="p">({</span><span class="s">"username"</span><span class="p">:</span><span class="w"> </span><span class="s">"admin"</span><span class="p">}))</span>
 </code></pre></div>
 
-<p>Terminology note: Rust request types use database/schema/drawer. The CLI presents the same structure as wardrobe/bay/drawer.</p>
+<p>Rust request types and the CLI use the same names: wardrobe, bay, and drawer. <code>schema_rule</code> names a drawer rule change, not a storage scope.</p>
 <p>Current shape:</p>
 <div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="nc">CreateRequest</span><span class="w"> </span><span class="p">{</span>
 <span class="n">Wardrobe</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">wardrobe_name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
@@ -770,8 +772,8 @@ StorageCoordinate::new("tenant_a", "garden", "")    // coordinate routed to tena
 
 <p>Typed status requests return their payloads directly:</p>
 <div class="codehilite"><pre><span></span><code>tenants             -&gt; Vec&lt;String&gt;
-databases           -&gt; Vec&lt;StorageInventory&gt;
-schemas             -&gt; Vec&lt;String&gt;
+wardrobes           -&gt; Vec&lt;StorageInventory&gt;
+bays                -&gt; Vec&lt;String&gt;
 drawers             -&gt; Vec&lt;StorageInventory&gt;
 wal                 -&gt; WalVerification
 storage             -&gt; StorageDiagnosis

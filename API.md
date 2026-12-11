@@ -379,6 +379,8 @@ Serialized JSON equivalent:
 "create_if_missing": true,
 "return_shape": "default",
 "hydrate": true,
+"exclude_hydration": ["author"],
+"projection": ["title", "author"],
 "limit": 100,
 "offset": 0,
 "order_by": "name",
@@ -639,7 +641,7 @@ CreateRequest::tenant_route("tenant_a", "catalog", "tenant_a/catalog/public")
 CreateRequest::user(json!({"username": "admin"}))
 ```
 
-Terminology note: Rust request types use database/schema/drawer. The CLI presents the same structure as wardrobe/bay/drawer.
+Rust request types and the CLI use the same names: wardrobe, bay, and drawer. `schema_rule` names a drawer rule change, not a storage scope.
 
 Current shape:
 
@@ -853,8 +855,8 @@ Typed status requests return their payloads directly:
 
 ```text
 tenants             -> Vec<String>
-databases           -> Vec<StorageInventory>
-schemas             -> Vec<String>
+wardrobes           -> Vec<StorageInventory>
+bays                -> Vec<String>
 drawers             -> Vec<StorageInventory>
 wal                 -> WalVerification
 storage             -> StorageDiagnosis
