@@ -430,12 +430,15 @@ impl BackupStagingDirectory {
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or_default();
-        let mut directory = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let directory = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut directory = fs::DirBuilder::new();
             directory.mode(0o700);
-        }
+            directory
+        };
+        #[cfg(not(unix))]
+        let directory = fs::DirBuilder::new();
         for attempt in 0..100 {
             let path = root.join(format!(
                 "wardrobe-backup-{}-{timestamp}-{attempt}",

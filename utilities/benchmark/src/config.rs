@@ -527,7 +527,19 @@ pub(crate) fn parse_targets(raw: &str) -> io::Result<Vec<TargetSpec>> {
             "wardrobe-remote" | "remote" | "wardrobe-tcp" => Ok(TargetSpec::WardrobeRemote),
             "sqlite" => Ok(TargetSpec::Sqlite),
             "redb" => Ok(TargetSpec::Redb),
-            "rocksdb" => Ok(TargetSpec::RocksDb),
+            "rocksdb" => {
+                #[cfg(not(windows))]
+                {
+                    Ok(TargetSpec::RocksDb)
+                }
+                #[cfg(windows)]
+                {
+                    Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "RocksDB benchmark target is unavailable on Windows (native RocksDB build needs libclang)",
+                    ))
+                }
+            }
             "mongodb" | "mongo" => Ok(TargetSpec::MongoDb),
             "mysql" | "mariadb" => Ok(TargetSpec::MySql),
             "postgres" | "postgresql" => Ok(TargetSpec::Postgres),
