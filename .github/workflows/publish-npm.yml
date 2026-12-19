@@ -1,0 +1,81 @@
+name: Publish npm
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag or commit to publish (for example v0.26.1211)"
+        required: true
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    environment: npm-environment
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      # Trusted publishing (OIDC) needs npm 11.5.1 or later.
+      - name: Update npm
+        run: npm install -g npm@latest
+
+      - name: Build native addon
+        run: cargo build --release -p wardrobe-js-ts
+
+      - name: Stage native addon in @wardrobe/embedded
+        run: |
+          cp target/release/libwardrobe_js_ts.so bindings/js-ts/embedded/
+          node -e "const m={exports:{}};process.dlopen(m,'$PWD/bindings/js-ts/embedded/libwardrobe_js_ts.so');if(!m.exports.NativeClient)process.exit(1)"
+
+      - name: Check package versions match the release
+        working-directory: bindings/js-ts
+        run: |
+          set -euo pipefail
+          CRATE_VERSION=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
+          for pkg in client embedded; do
+            PKG_VERSION=$(node -p "require('./$pkg/package.json').version")
+            if [ "$PKG_VERSION" != "$CRATE_VERSION" ]; then
+              echo "::error::$pkg/package.json is $PKG_VERSION but the crate is $CRATE_VERSION"
+              exit 1
+            fi
+          done
+          echo "VERSION=$CRATE_VERSION" >> "$GITHUB_ENV"
+
+      # @wardrobe/embedded depends on @wardrobe/client at the same version,
+      # so the client goes first. Versions already on npm are skipped so a
+      # re-run after a partial failure finishes the job.
+      - name: Publish @wardrobe/client and @wardrobe/embedded
+        working-directory: bindings/js-ts
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          for pkg in client embedded; do
+            if npm view "@wardrobe/$pkg@$VERSION" version >/dev/null 2>&1; then
+              echo "@wardrobe/$pkg@$VERSION is already published, skipping"
+            else
+              npm publish --access public --provenance --workspace="@wardrobe/$pkg"
+            fi
+          done
