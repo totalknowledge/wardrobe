@@ -164,6 +164,8 @@ cargo build --workspace
 cargo test --workspace
 ```
 
+On Windows, use the MSVC toolchain (`x86_64-pc-windows-msvc`) with the Visual Studio C++ build tools. Unix domain sockets are unavailable on Windows (TCP and embedded paths work). The benchmark's RocksDB target is Unix-only because the native RocksDB crate needs libclang; other workspace members build on Windows.
+
 Read the [contributing guide](https://totalknowledge.github.io/wardrobe/contributing.html) before opening a pull request, and report security issues privately through the repository's Security tab.
 
 ## Support Wardrobe

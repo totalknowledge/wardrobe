@@ -75,6 +75,7 @@ Targets:
 - `wardrobe-remote` uses an authenticated TLS Wardrobe server. If `--wardrobe-remote-uri` is omitted, the harness initializes managed PKI and starts an authenticated in-process server on a loopback port. An existing server requires `--wardrobe-client-profile`.
 - `sqlite` uses an in-process persistent `rusqlite` connection backed by a WAL file under the run directory by default.
 - `redb` uses the in-process pure Rust embedded key-value database with typed tables and native multimap secondary indexes.
+- `rocksdb` uses the native RocksDB crate (Unix builds only; unavailable on Windows because libclang is required).
 - `mongodb` uses a persistent native MongoDB Rust client against `--mongo-uri` and `--mongo-database`.
 - `mysql` uses a persistent native MySQL Rust connection against `--mysql-host`, `--mysql-port`, and `--mysql-database`.
 - `postgres` uses a persistent native PostgreSQL Rust connection against `--postgres-host`, `--postgres-port`, and `--postgres-database`.

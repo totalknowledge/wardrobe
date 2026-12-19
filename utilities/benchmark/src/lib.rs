@@ -272,9 +272,13 @@ mod tests {
 
     #[test]
     fn benchmark_config_parses_full_option_matrix() {
+        #[cfg(not(windows))]
+        let targets = "wardrobe-embedded,wardrobe-remote,sqlite,redb,rocksdb,mongodb,mysql,postgres,neo4j,surrealdb";
+        #[cfg(windows)]
+        let targets = "wardrobe-embedded,wardrobe-remote,sqlite,redb,mongodb,mysql,postgres,neo4j,surrealdb";
         let ParseOutcome::Run(config) = BenchmarkConfig::from_args([
             "--targets".to_string(),
-            "wardrobe-embedded,wardrobe-remote,sqlite,redb,rocksdb,mongodb,mysql,postgres,neo4j,surrealdb".to_string(),
+            targets.to_string(),
             "--work-dir".to_string(),
             "target/custom-bench".to_string(),
             "--output".to_string(),
@@ -1310,6 +1314,7 @@ VALUES ('book_00000000', 'isbn-0', 'SQLite Join Book', 'entity_00000000', 'entit
     }
 
     #[test]
+    #[cfg(not(windows))]
     fn tiny_rocksdb_benchmark_uses_persistent_directory() {
         let work_dir = env::temp_dir().join(format!(
             "wardrobe_benchmark_rocksdb_test_{}",

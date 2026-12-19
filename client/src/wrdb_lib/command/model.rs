@@ -4478,7 +4478,10 @@ fn resolve_path(base_dir: &Path, raw_path: Option<&str>) -> Result<PathBuf> {
         )
     })?;
     let path = PathBuf::from(raw);
-    if path.is_absolute() {
+    // On Windows, rooted paths like "/ca.pem" or "\ca.pem" are not absolute
+    // (they lack a drive letter). Treat them as already resolved so profile
+    // absolute paths are not rewritten against the profile directory drive.
+    if path.is_absolute() || path.has_root() {
         Ok(path)
     } else {
         Ok(base_dir.join(path))

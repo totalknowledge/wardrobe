@@ -17,6 +17,33 @@ permissions:
   contents: write
 
 jobs:
+  windows:
+    name: Windows workspace build
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build workspace
+        run: cargo build --workspace
+
+      - name: Test core packages
+        run: >
+          cargo test
+          -p wardrobe-embedded
+          -p wardrobe-client
+          -p wardrobe-cli
+          -p wardrobe-server
+          -p wardrobe-c
+          -- --test-threads=1
+
   build:
     name: Build Wardrobe CLI & Server
     runs-on: ubuntu-latest

@@ -7410,6 +7410,14 @@ fn read_only_open_reports_missing_and_inconsistent_storage_without_repairing_it(
     );
     assert!(snapshot_storage(&database.path).is_empty());
 
+    // Writable open installs platform lock state (including Windows
+    // `.wardrobe-shared.lock`) before we corrupt the catalog for the check.
+    {
+        let _writer = WardrobeEngine::builder()
+            .directory(&database.path)
+            .open()
+            .unwrap();
+    }
     let catalog = database.path.join(wardrobe_embedded::CATALOG_FILE_NAME);
     fs::write(&catalog, b"invalid catalog").unwrap();
     let original = snapshot_storage(&database.path);

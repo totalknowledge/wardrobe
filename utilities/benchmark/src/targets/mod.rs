@@ -3,6 +3,7 @@ pub(crate) mod mysql;
 pub(crate) mod neo4j;
 pub(crate) mod postgres;
 pub(crate) mod redb;
+#[cfg(not(windows))]
 pub(crate) mod rocksdb;
 pub(crate) mod sqlite;
 pub(crate) mod surrealdb;
@@ -14,6 +15,7 @@ pub(crate) use mysql::MySqlTarget;
 pub(crate) use neo4j::Neo4jTarget;
 pub(crate) use postgres::PostgresTarget;
 pub(crate) use redb::RedbTarget;
+#[cfg(not(windows))]
 pub(crate) use rocksdb::RocksdbTarget;
 pub(crate) use sqlite::SqliteTarget;
 pub(crate) use surrealdb::SurrealdbTarget;

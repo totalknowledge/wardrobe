@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use crate::wrdb_lib::protocol::{ProtocolFrame, ProtocolOpcode};
 use serde_json::Value;
 use std::io::{Error, ErrorKind, Result};

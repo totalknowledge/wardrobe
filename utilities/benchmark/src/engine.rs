@@ -5,8 +5,10 @@ use crate::config::{
 use crate::report::{BenchmarkReport, PhaseMetrics, TargetReport};
 use crate::targets::{
     read_default_surreal_credentials, BenchmarkTarget, MongoTarget, MySqlTarget, Neo4jTarget,
-    PostgresTarget, RedbTarget, RocksdbTarget, SqliteTarget, SurrealdbTarget, WardrobeTarget,
+    PostgresTarget, RedbTarget, SqliteTarget, SurrealdbTarget, WardrobeTarget,
 };
+#[cfg(not(windows))]
+use crate::targets::RocksdbTarget;
 use crate::utils::unix_timestamp_micros;
 use std::fs;
 use std::io::{self, Error, ErrorKind};
@@ -29,18 +31,35 @@ pub enum TargetSpec {
 
 impl TargetSpec {
     pub(crate) fn all() -> Vec<Self> {
-        vec![
-            Self::WardrobeEmbedded,
-            Self::WardrobeRemote,
-            Self::Sqlite,
-            Self::Redb,
-            Self::RocksDb,
-            Self::MongoDb,
-            Self::MySql,
-            Self::Postgres,
-            Self::Neo4j,
-            Self::SurrealDb,
-        ]
+        #[cfg(not(windows))]
+        {
+            vec![
+                Self::WardrobeEmbedded,
+                Self::WardrobeRemote,
+                Self::Sqlite,
+                Self::Redb,
+                Self::RocksDb,
+                Self::MongoDb,
+                Self::MySql,
+                Self::Postgres,
+                Self::Neo4j,
+                Self::SurrealDb,
+            ]
+        }
+        #[cfg(windows)]
+        {
+            vec![
+                Self::WardrobeEmbedded,
+                Self::WardrobeRemote,
+                Self::Sqlite,
+                Self::Redb,
+                Self::MongoDb,
+                Self::MySql,
+                Self::Postgres,
+                Self::Neo4j,
+                Self::SurrealDb,
+            ]
+        }
     }
 
     pub(crate) fn label(self) -> &'static str {
@@ -482,13 +501,24 @@ pub(crate) fn build_target(
             Ok(Box::new(RedbTarget::new(db_path)?))
         }
         TargetSpec::RocksDb => {
-            let db_path = run_dir.join("rocksdb").join("library.rocksdb");
-            progress.log(format!(
-                "{}: opening persistent RocksDB directory at {}",
-                spec.label(),
-                db_path.display()
-            ));
-            Ok(Box::new(RocksdbTarget::new(db_path)?))
+            #[cfg(not(windows))]
+            {
+                let db_path = run_dir.join("rocksdb").join("library.rocksdb");
+                progress.log(format!(
+                    "{}: opening persistent RocksDB directory at {}",
+                    spec.label(),
+                    db_path.display()
+                ));
+                Ok(Box::new(RocksdbTarget::new(db_path)?))
+            }
+            #[cfg(windows)]
+            {
+                let _ = (run_dir, progress);
+                Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "RocksDB benchmark target requires a non-Windows build with libclang available",
+                ))
+            }
         }
         TargetSpec::MongoDb => {
             progress.log(format!(
