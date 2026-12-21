@@ -74,7 +74,7 @@
 </tr>
 </tbody>
 </table>
-<p>The Rust, Python, and npm packages are release <strong>0.26.1211</strong> and match the APIs on this page. <code>@wardrobe/embedded</code> on npm ships a prebuilt native library for x86-64 Linux. <code>wardrobe-embedded</code> on PyPI ships a prebuilt wheel for CPython 3.12 on x86-64 Linux. Other interpreters and platforms build from the source distribution, which needs a Rust toolchain.</p>
+<p>The Rust, Python, and npm packages are release <strong>0.26.1221</strong> and match the APIs on this page. <code>@wardrobe/embedded</code> on npm ships a prebuilt native library for x86-64 Linux. <code>wardrobe-embedded</code> on PyPI ships a prebuilt wheel for CPython 3.12 on x86-64 Linux. Other interpreters and platforms build from the source distribution, which needs a Rust toolchain.</p>
 <h2 id="shared-contract">Shared contract</h2>
 <ul>
 <li><strong>Connection targets.</strong> Local: a path, <code>file://path</code>, <code>wardrobe://local/path</code> or <code>wardrobe+file://path</code>. Remote: <code>wardrobe://host[:port]</code> (default port 24842) or <code>wardrobe+unix:///path/to/socket</code>.</li>
@@ -125,9 +125,9 @@ cargo<span class="w"> </span>add<span class="w"> </span>wardrobe-client<span cla
 <h2 id="c-and-c">C and C++</h2>
 <p>Applications that consume Wardrobe directly link the native <strong><code>libwardrobe-client</code></strong> library. It is the only native library Wardrobe distributes: both the shared <code>libwardrobe-client.so</code> and the static <code>libwardrobe-client.a</code> include the storage engine, so one handle API opens local storage or connects to a server.</p>
 <h3 id="install-and-link">Install and link</h3>
-<p>The Linux release archive <a href="downloads.html#download-client"><code>wardrobe-client_0.26.1211_amd64.tar.gz</code></a> contains <code>include/wardrobe-client.h</code>, <code>lib/libwardrobe-client.so</code>, <code>lib/libwardrobe-client.a</code>, <code>BUILD-INFO</code>, <code>LICENSE</code> and third-party notices.</p>
+<p>The Linux release archive <a href="downloads.html#download-client"><code>wardrobe-client_0.26.1221_amd64.tar.gz</code></a> contains <code>include/wardrobe-client.h</code>, <code>lib/libwardrobe-client.so</code>, <code>lib/libwardrobe-client.a</code>, <code>BUILD-INFO</code>, <code>LICENSE</code> and third-party notices.</p>
 <div class="codehilite"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>external/wardrobe
-tar<span class="w"> </span>-xzf<span class="w"> </span>wardrobe-client_0.26.1211_amd64.tar.gz<span class="w"> </span>-C<span class="w"> </span>external/wardrobe
+tar<span class="w"> </span>-xzf<span class="w"> </span>wardrobe-client_0.26.1221_amd64.tar.gz<span class="w"> </span>-C<span class="w"> </span>external/wardrobe
 
 <span class="c1"># Shared library, found relative to the executable at run time</span>
 cc<span class="w"> </span>-std<span class="o">=</span>c11<span class="w"> </span>-Iexternal/wardrobe/include<span class="w"> </span>client.c<span class="w"> </span><span class="se">\</span>

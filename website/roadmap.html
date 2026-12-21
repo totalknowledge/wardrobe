@@ -16,6 +16,7 @@
 </div></header>
 <main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
 <ul>
+<li><a href="#released-in-v0261221">Released in v0.26.1221</a></li>
 <li><a href="#released-in-v0261211">Released in v0.26.1211</a></li>
 <li><a href="#released-in-v026725">Released in v0.26.725</a></li>
 <li><a href="#known-gaps">Known gaps</a></li>
@@ -28,6 +29,16 @@
 
 <h1 id="roadmap">Roadmap</h1>
 <p>Wardrobe is pre-stable and developed in the open. This page separates what has shipped from what is not built yet. Nothing in the second group has a release date, and an item's presence here is not a commitment to ship it in a particular form. The <a href="changelog.html">changelog</a> summarizes each release.</p>
+<h2 id="released-in-v0261221">Released in v0.26.1221</h2>
+<p><time datetime="2026-12-21">December 21, 2026</time>. This release publishes the work finished since 0.26.1211.</p>
+<ul>
+<li>Remote client connection pooling, with configurable size and timeouts.</li>
+<li>Remote read-only and read-write clients, with writes rejected locally on a read-only handle.</li>
+<li>Server idle disconnects and handshake timeouts.</li>
+<li>Phase I distributed persistence: validate-on-read caching and write-around remote writes.</li>
+<li><code>status revisions</code> and <code>status cache</code> for authoritative revisions and cache diagnostics.</li>
+<li>Windows workspace builds and tests. Release packages remain Linux x86-64.</li>
+</ul>
 <h2 id="released-in-v0261211">Released in v0.26.1211</h2>
 <p><time datetime="2026-12-11">December 11, 2026</time>. This release publishes the work finished since the initial release.</p>
 <ul>

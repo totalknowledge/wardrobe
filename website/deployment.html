@@ -376,7 +376,7 @@ wardrobe ./security identity remove adminuser
 <p>Mount data and security as persistent volumes:</p>
 <div class="codehilite"><pre><span></span><code><span class="nt">services</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">wardrobe</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">totalknowledge/wardrobe-server:0.26.1211</span>
+<span class="w">    </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">totalknowledge/wardrobe-server:0.26.1221</span>
 <span class="w">    </span><span class="nt">command</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"/config/wardrobe.toml"</span><span class="p p-Indicator">]</span>
 <span class="w">    </span><span class="nt">volumes</span><span class="p">:</span>
 <span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">wardrobe-data:/data</span>
@@ -549,6 +549,10 @@ wardrobe<span class="w"> </span>./data<span class="w"> </span>restore<span class
 <tr>
 <td><code>status cached-drawer-count</code></td>
 <td>Drawer cache occupancy</td>
+</tr>
+<tr>
+<td><code>status revisions</code>, <code>status cache</code></td>
+<td>Authoritative revisions and Phase I cache diagnostics</td>
 </tr>
 <tr>
 <td><code>inspect &lt;drawer_path&gt;</code></td>

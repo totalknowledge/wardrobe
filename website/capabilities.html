@@ -37,7 +37,7 @@
 
 <h1 id="capabilities">Capabilities</h1>
 <p>This page lists what shipped in the current release and what is not built yet. Wardrobe is pre-stable, so its command protocol can still change between releases. Changes since the first release are summarized in the <a href="changelog.html">changelog</a>.</p>
-<p><span class="status done">Released</span> in v0.26.1211. &nbsp;<span class="status master">On master</span> landed since that release and not yet published. &nbsp;<span class="status planned">Planned</span> not implemented.</p>
+<p><span class="status done">Released</span> in v0.26.1221. &nbsp;<span class="status master">On master</span> landed since that release and not yet published. &nbsp;<span class="status planned">Planned</span> not implemented.</p>
 
 <h2 id="at-a-glance">At a glance</h2>
 <table>
@@ -130,6 +130,16 @@
 <td>Embedded engine, TCP, Unix sockets</td>
 </tr>
 <tr>
+<td>Remote client connection pooling</td>
+<td><span class="status done">Released</span></td>
+<td>Bounded reusable connections, timeouts, and remote read-only handles</td>
+</tr>
+<tr>
+<td>Phase I embedded caching</td>
+<td><span class="status done">Released</span></td>
+<td>Validate-on-read cache and write-around remote writes for configured drawers</td>
+</tr>
+<tr>
 <td>Clustering, replication, high availability</td>
 <td><span class="status planned">Not implemented</span></td>
 <td>Wardrobe is a single-node database today</td>
@@ -208,6 +218,8 @@
 <ul>
 <li>The embedded engine keeps a bounded cache of open drawers, configured with <code>max_cached_drawers</code> in <code>[cache]</code>, the builder or <code>--max-cached-drawers</code> on the server.</li>
 <li><code>status cached-drawer-count</code> reports the current cache occupancy.</li>
+<li>Phase I distributed persistence lets the unified embedded client cache configured drawers from a remote source. Reads validate against the remote revision; writes go to the remote first and then update the local copy. Drawers with no <code>[distributed]</code> strategy stay local-only.</li>
+<li><code>status revisions</code> and <code>status cache</code> report authoritative revisions and cache diagnostics.</li>
 </ul>
 <h2 id="multi-tenant-execution">Multi-tenant execution</h2>
 <ul>
@@ -231,6 +243,7 @@
 <li><strong>TCP</strong>: <code>wardrobe://host:24842</code> with a client certificate profile.</li>
 <li><strong>Unix sockets</strong>: <code>wardrobe+unix:///path/to/socket</code>.</li>
 <li>The same canonical <code>Command</code> and <code>CommandResult</code> model is used on every path. Remote frames carry JSON; native binary values and raw BSON execution are available on local clients.</li>
+<li>Remote clients keep a bounded connection pool. The default is one reusable connection, with acquisition, connect and I/O timeouts. A remote <code>ReadOnly</code> handle rejects writes before they are sent.</li>
 </ul>
 <h2 id="observability">Observability</h2>
 <ul>

@@ -362,7 +362,7 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "basic-usage"
-version = "0.26.1211"
+version = "0.26.1221"
 dependencies = [
  "serde_json",
  "wardrobe-embedded",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "c-abi-sample"
-version = "0.26.1211"
+version = "0.26.1221"
 dependencies = [
  "libloading",
 ]
@@ -4050,7 +4050,7 @@ dependencies = [
 
 [[package]]
 name = "wardrobe-benchmark"
-version = "0.26.1211"
+version = "0.26.1221"
 dependencies = [
  "mongodb",
  "mysql",
@@ -4071,7 +4071,7 @@ dependencies = [
 
 [[package]]
 name = "wardrobe-c"
-version = "0.26.1211"
+version = "0.26.1221"
 dependencies = [
  "serde_json",
  "wardrobe-embedded",
@@ -4079,7 +4079,7 @@ dependencies = [
 
 [[package]]
 name = "wardrobe-cli"
-version = "0.26.1211"
+version = "0.26.1221"
 dependencies = [
  "atty",
  "serde",
@@ -4089,7 +4089,7 @@ dependencies = [
 
 [[package]]
 name = "wardrobe-client"
-version = "0.26.1211"
+version = "0.26.1221"
 dependencies = [
  "bson",
  "rcgen",
@@ -4104,7 +4104,7 @@ dependencies = [
 
 [[package]]
 name = "wardrobe-embedded"
-version = "0.26.1211"
+version = "0.26.1221"
 dependencies = [
  "bson",
  "rand 0.10.1",
@@ -4122,7 +4122,7 @@ dependencies = [
 
 [[package]]
 name = "wardrobe-js-ts"
-version = "0.26.1211"
+version = "0.26.1221"
 dependencies = [
  "napi",
  "napi-derive",
@@ -4132,7 +4132,7 @@ dependencies = [
 
 [[package]]
 name = "wardrobe-server"
-version = "0.26.1211"
+version = "0.26.1221"
 dependencies = [
  "rustls 0.23.41",
  "rustls-pemfile 2.2.0",

@@ -1,13 +1,16 @@
-Wardrobe 0.26.1211
+Wardrobe 0.26.1221
 
 Current release highlights:
-  - Rust, JavaScript/TypeScript, Python, C ABI, CLI, server, samples, and benchmark versions are aligned at 0.26.1211.
+  - Rust, JavaScript/TypeScript, Python, C ABI, CLI, server, samples, and benchmark versions are aligned at 0.26.1221.
   - Database, schema, and drawer status payloads return raw arrays without result-side variant wrappers.
   - JavaScript/TypeScript packages are @wardrobe/client and @wardrobe/embedded.
   - Python packages are wardrobe-client and wardrobe-embedded.
   - Embedded JavaScript, TypeScript, and Python samples use ./wardrobe with public_js, public_ts, and public_py bays.
   - The server uses Business Source License 1.1; core, CLI, bindings, and samples use MIT.
   - Current record writes use native WRDB version-2 payloads, indexes use WIDX frames, and ordered secondary indexes support equality and range candidates.
+  - Remote clients reuse a bounded connection pool. Remote ReadOnly handles reject writes before they are sent.
+  - Phase I distributed persistence caches configured drawers from a remote source with validate-on-read and write-around. Unconfigured drawers stay local-only.
+  - status revisions and status cache report authoritative revisions and cache diagnostics.
 
 wardrobe:
     -h, --help                  Show this message and exit
@@ -52,7 +55,7 @@ wardrobe:
     Canonical admin/runtime commands:
       grant permission <username> <path:rights>
       revoke permission <username> <path:rights>
-      status <tenants|wardrobes|bays|drawers|wal|storage|path|drawer-names|cached-drawer-count|server|config> <?path>
+      status <tenants|wardrobes|bays|drawers|wal|storage|path|drawer-names|cached-drawer-count|revisions|cache|server|config> <?path>
 
     Examples:
       wardrobe ./data create wardrobe inventory

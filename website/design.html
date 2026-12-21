@@ -50,7 +50,7 @@
 </ul>
 </div>
 </aside><article class="prose"><p class="source-note">This guide is published from <a href="https://github.com/totalknowledge/wardrobe/blob/master/DESIGN.md"><code>DESIGN.md</code></a> in the repository.</p><h1 id="wardrobe-design">Wardrobe Design</h1>
-<p>This document reflects workspace release <code>0.26.1211</code>.</p>
+<p>This document reflects workspace release <code>0.26.1221</code>.</p>
 <h2 id="purpose">Purpose</h2>
 <p>Wardrobe is a document database platform designed to preserve one storage model and one client-facing programming model across multiple deployment shapes.</p>
 <p>Wardrobe currently runs as:</p>
@@ -64,6 +64,7 @@
 <p>One data model. One command model. One client surface.</p>
 </blockquote>
 <p><code>WardrobeEngine</code> owns local embedded behavior. <code>WardrobeClient</code> owns TCP and Unix-socket server connections.</p>
+<p>When a local storage root contains a <code>[distributed]</code> section in <code>wardrobe.toml</code>, the unified <code>wardrobe_embedded::WardrobeClient</code> coordinates the existing local engine with a remote Wardrobe source. Phase I supports write-around writes and validate-on-read caching. Unconfigured drawers stay local-only. <code>WardrobeEngine</code> and <code>wardrobe-server</code> remain local-authoritative and do not open outbound cache connections.</p>
 <hr />
 <h2 id="product-family">Product Family</h2>
 <p>The current workspace is organized around the following deliverables and supporting tools.</p>

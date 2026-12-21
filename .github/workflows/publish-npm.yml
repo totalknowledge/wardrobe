@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Tag or commit to publish (for example v0.26.1211)"
+        description: "Tag or commit to publish (for example v0.26.1221)"
         required: true
 
 jobs:
