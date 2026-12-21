@@ -142,7 +142,7 @@ const HELP_TEXT: &str = r#"wardrobe:
     STRUCTURAL COMMANDS
     ===========================================================================
     status <type> <?parent_path>
-        Show structural and runtime status information. <type> must be one of: wardrobes, bays, drawers, tenants, wal, storage, path, drawer-names, cached-drawer-count, server, config.
+        Show structural and runtime status information. <type> must be one of: wardrobes, bays, drawers, tenants, wal, storage, path, drawer-names, cached-drawer-count, revisions, cache, server, config.
         Example: status bays my_wardrobe
         Example: status drawers my_wardrobe// (drawers without a bay)
 
@@ -1098,6 +1098,17 @@ fn run_read_command(client: &WardrobeClient, parts: &[String], pretty: bool) -> 
         ReadResult::Record(None) => print_json(&Value::Null, pretty),
         ReadResult::Pointers(pointers) => print_json(&pointers, pretty),
         ReadResult::Exists(exists) => print_json(&exists, pretty),
+        ReadResult::Unchanged {
+            source_id,
+            revision,
+        } => print_json(
+            &json!({
+                "unchanged": true,
+                "source_id": source_id,
+                "revision": revision
+            }),
+            pretty,
+        ),
     }
 }
 
@@ -1500,7 +1511,7 @@ fn run_status_command(client: &WardrobeClient, parts: &[String], pretty: bool) -
     if parts.len() < 2 {
         return Err(Error::new(
             ErrorKind::InvalidInput,
-            "status requires tenants, wardrobes, bays, drawers, wal, storage, path, drawer-names, cached-drawer-count, server, or config",
+            "status requires tenants, wardrobes, bays, drawers, wal, storage, path, drawer-names, cached-drawer-count, revisions, cache, server, or config",
         ));
     }
 
@@ -1570,6 +1581,20 @@ fn run_status_command(client: &WardrobeClient, parts: &[String], pretty: bool) -
         "cached-drawer-count" | "cached_drawer_count" => {
             let status = client
                 .status(StatusRequest::cached_drawer_count())
+                .map_err(client_error)?;
+            print_json(&status, pretty)
+        }
+        "revisions" => {
+            let path = parts.get(2).cloned();
+            let status = client
+                .status(StatusRequest::revisions(path))
+                .map_err(client_error)?;
+            print_json(&status, pretty)
+        }
+        "cache" => {
+            let path = parts.get(2).cloned();
+            let status = client
+                .status(StatusRequest::cache(path))
                 .map_err(client_error)?;
             print_json(&status, pretty)
         }

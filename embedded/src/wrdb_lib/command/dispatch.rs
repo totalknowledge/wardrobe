@@ -57,6 +57,8 @@ pub(crate) trait BoundaryCommandExecutor {
     fn diagnose_storage(&self) -> Result<StorageDiagnosis>;
     fn list_drawer_names(&self) -> Result<Vec<String>>;
     fn cached_drawer_count(&self) -> Result<usize>;
+    fn revision_status(&self, path: Option<&str>) -> Result<Value>;
+    fn cache_status(&self, path: Option<&str>) -> Result<Value>;
     fn backup_archive(&self, source_path: &str) -> Result<BackupArchive>;
     fn restore_archive(
         &self,
@@ -361,6 +363,14 @@ where
             .map(CommandResult::Status),
         StatusRequest::CachedDrawerCount => engine
             .cached_drawer_count()
+            .and_then(super::encode_status_payload)
+            .map(CommandResult::Status),
+        StatusRequest::Revisions { path } => engine
+            .revision_status(path.as_deref())
+            .and_then(super::encode_status_payload)
+            .map(CommandResult::Status),
+        StatusRequest::Cache { path } => engine
+            .cache_status(path.as_deref())
             .and_then(super::encode_status_payload)
             .map(CommandResult::Status),
     }
@@ -1125,6 +1135,14 @@ mod tests {
         fn cached_drawer_count(&self) -> Result<usize> {
             self.record("cached_drawer_count");
             Ok(1)
+        }
+
+        fn revision_status(&self, _path: Option<&str>) -> Result<Value> {
+            Ok(json!({"source_id": "test", "revision": 1}))
+        }
+
+        fn cache_status(&self, _path: Option<&str>) -> Result<Value> {
+            Ok(json!({"read_strategy": "local"}))
         }
 
         fn backup_archive(&self, source_path: &str) -> Result<BackupArchive> {

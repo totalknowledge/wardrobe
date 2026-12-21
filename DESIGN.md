@@ -18,6 +18,8 @@ The architectural goal is still simple:
 
 `WardrobeEngine` owns local embedded behavior. `WardrobeClient` owns TCP and Unix-socket server connections.
 
+When a local storage root contains a `[distributed]` section in `wardrobe.toml`, the unified `wardrobe_embedded::WardrobeClient` coordinates the existing local engine with a remote Wardrobe source. Phase I supports write-around writes and validate-on-read caching. Unconfigured drawers stay local-only. `WardrobeEngine` and `wardrobe-server` remain local-authoritative and do not open outbound cache connections.
+
 ---
 
 ## Product Family

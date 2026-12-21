@@ -9,6 +9,7 @@ use crate::wrdb_lib::drawer::VacuumReport;
 use crate::wrdb_lib::registry::CatalogRegistry;
 use crate::wrdb_lib::routing::{DatabaseRoute, ExecutionContext};
 use crate::wrdb_lib::storage_lock::{self, StorageRootLockGuard};
+use crate::wrdb_lib::revisions::RevisionStore;
 use crate::wrdb_lib::wal::{self, DurabilityPolicy, WalJournal, WalVerification};
 use crate::{AccessMode, CommandAccess};
 use serde_json::Value;
@@ -64,6 +65,7 @@ pub struct WardrobeEngine {
     wal_ops_threshold_count: u64,
     durability_policy: DurabilityPolicy,
     logical_wal_journals: RwLock<HashMap<PathBuf, WalJournal>>,
+    revisions: Mutex<RevisionStore>,
     server_lock: StorageRootLockGuard,
 }
 
@@ -621,6 +623,7 @@ impl WardrobeEngine {
                 ],
             );
         }
+        let revisions = RevisionStore::open(&root_directory, access_mode == AccessMode::ReadWrite)?;
         Ok(Self {
             root_directory,
             access_mode,
@@ -634,7 +637,107 @@ impl WardrobeEngine {
             durability_policy,
             server_lock,
             logical_wal_journals: RwLock::new(HashMap::new()),
+            revisions: Mutex::new(revisions),
         })
+    }
+
+    pub fn revision_snapshot(&self) -> Result<crate::wrdb_lib::revisions::RevisionSnapshot> {
+        let revisions = self
+            .revisions
+            .lock()
+            .map_err(|_| Error::other("Wardrobe revision lock was poisoned"))?;
+        Ok(revisions.snapshot().clone())
+    }
+
+    pub(crate) fn bump_record_revision(&self, drawer: &str, record_key: &str) -> Result<()> {
+        if self.access_mode != AccessMode::ReadWrite {
+            return Ok(());
+        }
+        let mut revisions = self
+            .revisions
+            .lock()
+            .map_err(|_| Error::other("Wardrobe revision lock was poisoned"))?;
+        revisions.bump_record(drawer, record_key)
+    }
+
+    pub(crate) fn bump_drawer_revision(&self, drawer: &str) -> Result<()> {
+        if self.access_mode != AccessMode::ReadWrite {
+            return Ok(());
+        }
+        let mut revisions = self
+            .revisions
+            .lock()
+            .map_err(|_| Error::other("Wardrobe revision lock was poisoned"))?;
+        revisions.bump_drawer(drawer)
+    }
+
+    pub(crate) fn bump_wardrobe_revision(&self) -> Result<()> {
+        if self.access_mode != AccessMode::ReadWrite {
+            return Ok(());
+        }
+        let mut revisions = self
+            .revisions
+            .lock()
+            .map_err(|_| Error::other("Wardrobe revision lock was poisoned"))?;
+        revisions.bump_wardrobe()
+    }
+
+    pub(crate) fn bump_committed_transaction(
+        &self,
+        operations: &[crate::wrdb_lib::wal::TransactionWalOperation],
+        touched_drawers: &std::collections::HashSet<String>,
+    ) -> Result<()> {
+        use crate::wrdb_lib::wal::TransactionWalOperation;
+        for operation in operations {
+            match operation {
+                TransactionWalOperation::Upsert { drawer_name, payload, .. }
+                | TransactionWalOperation::PutRecord {
+                    drawer_name,
+                    record: payload,
+                } => {
+                    if let Some(key) = payload.get("_id").and_then(DocumentValue::as_str) {
+                        self.bump_record_revision(drawer_name, key)?;
+                    } else {
+                        self.bump_drawer_revision(drawer_name)?;
+                    }
+                }
+                TransactionWalOperation::BulkUpsert { drawer_name, records, .. } => {
+                    for record in records {
+                        if let Some(key) = record.get("_id").and_then(DocumentValue::as_str) {
+                            self.bump_record_revision(drawer_name, key)?;
+                        }
+                    }
+                    self.bump_drawer_revision(drawer_name)?;
+                }
+                TransactionWalOperation::DeleteById { pointer, .. } => {
+                    self.bump_from_pointers(std::slice::from_ref(pointer))?;
+                }
+                TransactionWalOperation::DeleteByFilter { drawer_name, .. }
+                | TransactionWalOperation::RemoveRecord { drawer_name, .. } => {
+                    self.bump_drawer_revision(drawer_name)?;
+                }
+                _ => {}
+            }
+        }
+        for drawer in touched_drawers {
+            self.bump_drawer_revision(drawer)?;
+        }
+        if operations.is_empty() && touched_drawers.is_empty() {
+            return Ok(());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn bump_from_pointers(&self, pointers: &[String]) -> Result<()> {
+        for pointer in pointers {
+            let pointer = pointer.trim_start_matches('@');
+            if let Some((drawer, key)) = pointer.split_once(':') {
+                self.bump_record_revision(drawer, key)?;
+            } else {
+                self.bump_drawer_revision(pointer)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn close(self) {}
@@ -689,6 +792,7 @@ impl WardrobeEngine {
         let context = UpsertContext::from_filter(filter.into_operation_filter()?)?;
         let pointers =
             self.upsert_normalized_payload(payload.into_document_value()?, context, &options)?;
+        self.bump_from_pointers(&pointers)?;
         Ok(UpsertResult::Pointers(pointers))
     }
 
@@ -712,6 +816,22 @@ impl WardrobeEngine {
         CommandAccess::READ.validate(self.access_mode)?;
         let options = options.into();
         let selection = OperationSelection::from_filter(filter.into_operation_filter()?)?;
+        if let (Some(source_id), Some(revision)) = (&options.if_source_id, options.if_revision) {
+            let snapshot = self.revision_snapshot()?;
+            let path = selection
+                .resolved_pointers()
+                .ok()
+                .and_then(|pointers| pointers.into_iter().next())
+                .or_else(|| selection.drawer_name.clone());
+            if snapshot.source_id == *source_id
+                && snapshot.revision_for_path(path.as_deref()) == revision
+            {
+                return Ok(ReadResult::Unchanged {
+                    source_id: snapshot.source_id,
+                    revision,
+                });
+            }
+        }
         let mut query_records = self.read_selection_records(&selection, &options)?;
         if let Some(ref projection) = options.projection {
             if !projection.is_empty() {
@@ -820,6 +940,7 @@ impl WardrobeEngine {
                     ExecutionContext::root(),
                 )?);
             }
+            self.bump_from_pointers(&selection.resolved_pointers()?)?;
             return Ok(DeleteResult { deleted });
         }
         let drawer_name = selection.required_drawer("delete-by-filter")?;
@@ -829,13 +950,16 @@ impl WardrobeEngine {
                 "delete requires a record pointer or a drawer query filter",
             ));
         };
-        Self::delete_by_filter_in_database(
+        let deleted = Self::delete_by_filter_in_database(
             &self.database_core,
             &drawer_name,
             query,
             ExecutionContext::root(),
-        )
-        .map(|deleted| DeleteResult { deleted })
+        )?;
+        if deleted > 0 {
+            self.bump_drawer_revision(&drawer_name)?;
+        }
+        Ok(DeleteResult { deleted })
     }
 
     pub fn delete_json<O>(&self, filter_json: &str, options: O) -> Result<DeleteResult>
@@ -1211,15 +1335,19 @@ impl WardrobeEngine {
                 kind,
                 field_name,
                 payload,
-            } => Self::manage_schema_in_database(
-                &self.database_core,
-                &drawer_name,
-                &action,
-                &kind,
-                &field_name,
-                payload,
-                ExecutionContext::root(),
-            ),
+            } => {
+                let result = Self::manage_schema_in_database(
+                    &self.database_core,
+                    &drawer_name,
+                    &action,
+                    &kind,
+                    &field_name,
+                    payload,
+                    ExecutionContext::root(),
+                )?;
+                self.bump_drawer_revision(&drawer_name)?;
+                Ok(result)
+            }
         }
     }
 
@@ -1316,7 +1444,7 @@ impl WardrobeEngine {
         C: Into<CreateRequest>,
     {
         CommandAccess::CREATE.validate(self.access_mode)?;
-        match request.into() {
+        let result = match request.into() {
             CreateRequest::Wardrobe { wardrobe_name } => {
                 boundary_execution::create_database(self, &wardrobe_name)
                     .map(CreateResult::StorageInventory)
@@ -1348,7 +1476,9 @@ impl WardrobeEngine {
             CreateRequest::User { payload } => self
                 .manage_user_authorization("add_user", payload)
                 .map(CreateResult::Admin),
-        }
+        }?;
+        self.bump_wardrobe_revision()?;
+        Ok(result)
     }
 
     pub fn drop<D>(&self, request: D) -> Result<Value>
@@ -1356,7 +1486,7 @@ impl WardrobeEngine {
         D: Into<DropRequest>,
     {
         CommandAccess::DROP.validate(self.access_mode)?;
-        match request.into() {
+        let result = match request.into() {
             DropRequest::Wardrobe { wardrobe_name } => {
                 boundary_execution::drop_database(self, &wardrobe_name)
             }
@@ -1387,7 +1517,9 @@ impl WardrobeEngine {
                 "drop_user",
                 serde_json::json!({ "username": username }),
             ),
-        }
+        }?;
+        self.bump_wardrobe_revision()?;
+        Ok(result)
     }
 
     pub fn grant(&self, request: PermissionRequest) -> Result<Value> {
@@ -1457,7 +1589,43 @@ impl WardrobeEngine {
             StatusRequest::CachedDrawerCount => self
                 .cached_drawer_count()
                 .and_then(crate::wrdb_lib::command::encode_status_payload),
+            StatusRequest::Revisions { path } => self
+                .revision_status(path.as_deref())
+                .and_then(crate::wrdb_lib::command::encode_status_payload),
+            StatusRequest::Cache { path } => self
+                .cache_status(path.as_deref())
+                .and_then(crate::wrdb_lib::command::encode_status_payload),
         }
+    }
+
+    pub(crate) fn revision_status(&self, path: Option<&str>) -> Result<Value> {
+        let snapshot = self.revision_snapshot()?;
+        Ok(serde_json::json!({
+            "source_id": snapshot.source_id,
+            "revision": snapshot.revision_for_path(path),
+            "wardrobe": snapshot.wardrobe,
+            "bays": snapshot.bays,
+            "drawers": snapshot.drawers,
+            "records": snapshot.records,
+            "path": path,
+        }))
+    }
+
+    pub(crate) fn cache_status(&self, path: Option<&str>) -> Result<Value> {
+        let snapshot = self.revision_snapshot()?;
+        Ok(serde_json::json!({
+            "read_strategy": "local",
+            "write_strategy": "local",
+            "remote_source": Value::Null,
+            "validation_interval_ms": Value::Null,
+            "last_successful_validation_unix_ms": Value::Null,
+            "cached_authoritative_revision": snapshot.revision_for_path(path),
+            "cache_completeness": "local",
+            "connection_available": true,
+            "last_synchronization_error": Value::Null,
+            "retry_state": Value::Null,
+            "path": path,
+        }))
     }
 
     pub(crate) fn inspect_drawer(&self, drawer_name: &str) -> Result<DrawerInspectionMetrics> {
@@ -1631,7 +1799,44 @@ impl WardrobeEngine {
 
     pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
         command.validate_access_mode(self.access_mode)?;
-        boundary_execution::execute_command(self, command)
+        let result = boundary_execution::execute_command(self, command.clone())?;
+        self.observe_committed_command(&command, &result)?;
+        Ok(result)
+    }
+
+    fn observe_committed_command(&self, command: &Command, result: &CommandResult) -> Result<()> {
+        match command {
+            Command::Upsert { .. } => {
+                if let CommandResult::Upsert(upsert) = result {
+                    self.bump_from_pointers(upsert.pointers())?;
+                }
+            }
+            Command::Delete { filter, .. } => {
+                let selection = OperationSelection::from_filter(filter.clone())?;
+                if !selection.pointers.is_empty() {
+                    self.bump_from_pointers(&selection.resolved_pointers()?)?;
+                } else if let Some(drawer) = selection.drawer_name {
+                    self.bump_drawer_revision(&drawer)?;
+                }
+            }
+            Command::Create(_) | Command::Drop(_) | Command::Alter(_) | Command::Compact(_) => {
+                self.bump_wardrobe_revision()?;
+            }
+            Command::Batch { commands } => {
+                if let CommandResult::Batch(batch) = result {
+                    for (command, item) in commands.iter().zip(batch.results.iter()) {
+                        self.observe_committed_command(command, item)?;
+                    }
+                }
+            }
+            Command::Execute { command, .. }
+            | Command::ExecuteInScope { command, .. }
+            | Command::ExecuteForTenant { command, .. } => {
+                self.observe_committed_command(command, result)?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     pub fn execute_bytes(&self, command_bytes: &[u8]) -> Result<CommandResult> {

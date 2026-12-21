@@ -69,7 +69,7 @@ Admin/runtime commands:
 ```text
 grant permission <username> <path:rights>
 revoke permission <username> <path:rights>
-status <tenants|wardrobes|bays|drawers|wal|storage|path|drawer-names|cached-drawer-count|server|config> <?path>
+status <tenants|wardrobes|bays|drawers|wal|storage|path|drawer-names|cached-drawer-count|revisions|cache|server|config> <?path>
 ```
 
 ## Examples

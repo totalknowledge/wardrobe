@@ -381,6 +381,8 @@ pub cursor: Option<String>,
 pub page: Option<usize>,
 pub page_size: Option<usize>,
 pub include_diagnostics: Option<bool>,
+pub if_source_id: Option<String>,
+pub if_revision: Option<u64>,
 }
 ```
 
@@ -847,6 +849,8 @@ StatusRequest::storage()
 StatusRequest::path("catalog/public/book")
 StatusRequest::drawer_names()
 StatusRequest::cached_drawer_count()
+StatusRequest::revisions(Some("book"))
+StatusRequest::cache(Some("book"))
 ```
 
 Current request variants:
@@ -862,6 +866,8 @@ Storage,
 Path { path: String },
 DrawerNames,
 CachedDrawerCount,
+Revisions { path: Option<String> },
+Cache { path: Option<String> },
 }
 ```
 
@@ -877,6 +883,8 @@ storage             -> StorageDiagnosis
 path                -> CheckReport
 drawer_names        -> Vec<String>
 cached_drawer_count -> usize
+revisions           -> JSON revision snapshot
+cache               -> JSON cache and strategy diagnostics
 ```
 
 The serialized command result uses a raw status payload, such as
@@ -1093,6 +1101,25 @@ format = "pretty"
 destination = "stderr"
 file = "./logs/wardrobe.log"
 ```
+
+Distributed persistence is configured independently in the same `wardrobe.toml` file. `WardrobeConfig` ignores the `[distributed]` table; the unified embedded client loads it when opening a local path. The most specific layer wins, in order: storage root, wardrobe, bay, drawer. Remote source identity can be inherited separately from read, write, and validation settings. Drawers with no distributed strategy remain local-only.
+
+```toml
+[distributed]
+remote_source = "wardrobe://127.0.0.1:24842"
+source_id = "primary"
+read_strategy = "validate_on_read"
+write_strategy = "write_around"
+validation_interval = "1s"
+periodic_validation_interval = "30s"
+offline_mode = "strict"
+retry_delay = "200ms"
+
+[distributed.drawers.book]
+validation_interval = "0ms"
+```
+
+`validation_interval = "0ms"` always validates against the remote source. `offline_mode` is `strict` or `cached_fallback`. Conditional reads may send `if_source_id` and `if_revision`; an unchanged authoritative revision returns `ReadResult::Unchanged` without the record payload. Applications keep using the canonical `read`, `upsert`, `delete`, `count`, and `inspect` operations.
 
 ## Logging
 

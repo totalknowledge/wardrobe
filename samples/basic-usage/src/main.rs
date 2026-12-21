@@ -27,6 +27,7 @@ fn read_records(
     match client.read(filter, options.into())? {
         ReadResult::Records(records) => Ok(records),
         ReadResult::Page(page) => Ok(page.records),
+        ReadResult::Unchanged { .. } => Ok(Vec::new()),
         other => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("Expected record list, got {other:?}"),
