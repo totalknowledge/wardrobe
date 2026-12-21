@@ -41,6 +41,10 @@ fn spawn_holding_server(
                     let hold = Arc::clone(&hold);
                     workers.push(thread::spawn(move || {
                         let mut stream = stream;
+                        // Windows accept() inherits the listener's nonblocking
+                        // mode. Idle pooled connections must wait for the next
+                        // command instead of treating WouldBlock as a drop.
+                        stream.set_nonblocking(false).unwrap();
                         for _ in 0..commands {
                             match ProtocolFrame::read_from_stream(&mut stream) {
                                 Ok(_) => {
@@ -77,6 +81,9 @@ fn concurrent_requests_share_a_bounded_pool() {
     let client = Arc::new(
         WardrobeClient::open_with_pool(format!("wardrobe://127.0.0.1:{port}"), pool).unwrap(),
     );
+    // Opening warms one idle connection. Leave it idle long enough that a
+    // nonblocking mock accept would drop it before the concurrent requests.
+    thread::sleep(Duration::from_millis(50));
     let workers = (0..4)
         .map(|_| {
             let client = Arc::clone(&client);
