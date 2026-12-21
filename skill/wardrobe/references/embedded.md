@@ -6,7 +6,7 @@ Use `wardrobe-embedded` for in-process Rust storage (`WardrobeEngine`) or unifie
 
 ```toml
 [dependencies]
-wardrobe-embedded = "0.26.1211"
+wardrobe-embedded = "0.26.1221"
 ```
 
 Primary exports from `wardrobe_embedded`:

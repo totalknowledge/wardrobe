@@ -1,6 +1,6 @@
 {
   "name": "@wardrobe/embedded",
-  "version": "0.26.1211",
+  "version": "0.26.1221",
   "description": "Native embedded database engine bindings for Wardrobe.",
   "license": "MIT",
   "repository": {
@@ -20,7 +20,7 @@
     "*.so"
   ],
   "dependencies": {
-    "@wardrobe/client": "0.26.1211"
+    "@wardrobe/client": "0.26.1221"
   },
   "engines": {
     "node": ">=24"

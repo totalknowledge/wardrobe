@@ -55,7 +55,7 @@
 </ul>
 </div>
 </aside><article class="prose"><p class="source-note">This guide is published from <a href="https://github.com/totalknowledge/wardrobe/blob/master/API.md"><code>API.md</code></a> in the repository.</p><h1 id="wardrobe-api">Wardrobe API</h1>
-<p>This document describes the canonical public Rust API exposed by <code>wardrobe-embedded</code> and <code>wardrobe-client</code> in workspace release <code>0.26.1211</code>.</p>
+<p>This document describes the canonical public Rust API exposed by <code>wardrobe-embedded</code> and <code>wardrobe-client</code> in workspace release <code>0.26.1221</code>.</p>
 <p>The current operation vocabulary is:</p>
 <ul>
 <li>read</li>
@@ -86,8 +86,12 @@
 
 <span class="k">impl</span><span class="w"> </span><span class="n">WardrobeClient</span><span class="w"> </span><span class="p">{</span>
 <span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">open</span><span class="p">(</span><span class="n">connection_string</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span>
+<span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">open_with_pool</span><span class="p">(</span><span class="n">connection_string</span><span class="p">:</span><span class="w"> </span><span class="nc">impl</span><span class="w"> </span><span class="nb">AsRef</span><span class="o">&lt;</span><span class="kt">str</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="n">pool</span><span class="p">:</span><span class="w"> </span><span class="nc">ClientPoolConfig</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Result</span><span class="o">&lt;</span><span class="bp">Self</span><span class="o">&gt;</span>
 <span class="p">}</span>
 </code></pre></div>
+
+<p>Remote clients keep a bounded connection pool. <code>ClientPoolConfig</code> defaults to one reusable connection, a 30 second acquisition timeout, a 10 second connect timeout, and a 30 second I/O timeout. <code>max_connections</code>, acquisition timeout, connect timeout, and I/O timeout must be greater than zero and the timeouts must not exceed 24 hours. These client settings are independent of the server <code>--connection-pool-limit</code>. Each pool is bound to one target and certificate identity. A lease covers one request and response. Broken or desynchronized connections are discarded and replaced for later requests; operations are never replayed automatically. If a connection fails after transmission begins, the client reports that the outcome is unknown.</p>
+<p>C callers can open the same pool with <code>wardrobe_open_with_pool</code>. Python accepts <code>pool=ClientPoolConfig(...)</code> or a mapping with <code>max_connections</code>, <code>acquisition_timeout</code>, <code>connect_timeout</code>, and <code>io_timeout</code>. JavaScript and TypeScript accept <code>pool: { maxConnections, acquisitionTimeoutMs, connectTimeoutMs, ioTimeoutMs }</code>.</p>
 
 <p>WardrobeClient also exposes connection metadata:</p>
 <div class="codehilite"><pre><span></span><code><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">connection_target</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">ConnectionTarget</span>
@@ -754,6 +758,8 @@ StorageCoordinate::new("tenant_a", "garden", "")    // coordinate routed to tena
 <span class="n">StatusRequest</span><span class="p">::</span><span class="n">path</span><span class="p">(</span><span class="s">"catalog/public/book"</span><span class="p">)</span>
 <span class="n">StatusRequest</span><span class="p">::</span><span class="n">drawer_names</span><span class="p">()</span>
 <span class="n">StatusRequest</span><span class="p">::</span><span class="n">cached_drawer_count</span><span class="p">()</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">revisions</span><span class="p">(</span><span class="nb">Some</span><span class="p">(</span><span class="s">"book"</span><span class="p">))</span>
+<span class="n">StatusRequest</span><span class="p">::</span><span class="n">cache</span><span class="p">(</span><span class="nb">Some</span><span class="p">(</span><span class="s">"book"</span><span class="p">))</span>
 </code></pre></div>
 
 <p>Current request variants:</p>
@@ -767,6 +773,8 @@ StorageCoordinate::new("tenant_a", "garden", "")    // coordinate routed to tena
 <span class="n">Path</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="w"> </span><span class="p">},</span>
 <span class="n">DrawerNames</span><span class="p">,</span>
 <span class="n">CachedDrawerCount</span><span class="p">,</span>
+<span class="n">Revisions</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="w"> </span><span class="p">},</span>
+<span class="n">Cache</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="p">:</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;</span><span class="w"> </span><span class="p">},</span>
 <span class="p">}</span>
 </code></pre></div>
 
@@ -780,13 +788,15 @@ storage             -&gt; StorageDiagnosis
 path                -&gt; CheckReport
 drawer_names        -&gt; Vec&lt;String&gt;
 cached_drawer_count -&gt; usize
+revisions           -&gt; JSON revision snapshot
+cache               -&gt; JSON cache and strategy diagnostics
 </code></pre></div>
 
 <p>The serialized command result uses a raw status payload, such as
 <code>{"status":[...]}</code>, without <code>Wardrobes</code>, <code>Bays</code>, or <code>Drawers</code> variant tags.
 Passing a raw <code>StatusRequest</code> rather than a typed constructor returns <code>serde_json::Value</code> for low-level protocol integration.</p>
 <h2 id="native-wardrobe-client">Native Wardrobe Client</h2>
-<p>The public <code>wardrobe-client.h</code> header defines the C ABI for the Wardrobe Client. Open a local <code>ReadWrite</code> or <code>ReadOnly</code> handle with <code>wardrobe_open</code>, execute canonical JSON commands with <code>wardrobe_execute</code> or canonical BSON commands with <code>wardrobe_execute_bson</code>, and close the handle with <code>wardrobe_close</code>. Remote access to Wardrobe Server uses the same handle API and supports <code>ReadWrite</code> and <code>ReadOnly</code> JSON commands.</p>
+<p>The public <code>wardrobe-client.h</code> header defines the C ABI for the Wardrobe Client. Open a local <code>ReadWrite</code> or <code>ReadOnly</code> handle with <code>wardrobe_open</code>, or open a remote handle with explicit pool limits using <code>wardrobe_open_with_pool</code>. Execute canonical JSON commands with <code>wardrobe_execute</code> or canonical BSON commands with <code>wardrobe_execute_bson</code>, and close the handle with <code>wardrobe_close</code>. Remote access to Wardrobe Server uses the same handle API and supports <code>ReadWrite</code> and <code>ReadOnly</code> JSON commands.</p>
 <p>Serialize calls on each handle and synchronize close with any thread that uses it. Open can report an owned JSON error through its optional output pointer. <code>wardrobe_execute</code> returns an owned JSON result or an object with an <code>error</code> field; release it with <code>wardrobe_free_string</code>. <code>wardrobe_execute_bson</code> accepts an explicit command buffer pointer and byte length (preserving embedded zero bytes), writes a caller-owned BSON result buffer and byte length on success (returning <code>1</code>), or writes an owned JSON error string to <code>out_error</code> on failure (returning <code>0</code>). Release BSON result buffers with <code>wardrobe_free_bytes(result, result_length)</code> and error strings with <code>wardrobe_free_string</code>. Both owned results and error strings can outlive the handle. <a href="https://github.com/totalknowledge/wardrobe/blob/master/bindings/c/include/wardrobe-client.h">Public header and pointer contract</a> · <a href="https://github.com/totalknowledge/wardrobe/blob/master/bindings/c/README.md">Native distribution and linking</a></p>
 <h2 id="native-binary-and-bson-client-examples">Native Binary and BSON Client Examples</h2>
 <p>Native binary values and BSON command execution are available on local persistent clients without converting binary payloads into JSON byte arrays or Base64 strings. Remote TCP and Unix-socket transport currently carries JSON frames only; remote BSON execution and remote commands containing native binary values return an explicit unsupported error rather than silently converting binary payloads into JSON.</p>
@@ -959,6 +969,22 @@ Passing a raw <code>StatusRequest</code> rather than a typed constructor returns
 <span class="n">destination</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"stderr"</span>
 <span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"./logs/wardrobe.log"</span>
 </code></pre></div>
+
+<p>Distributed persistence is configured independently in the same <code>wardrobe.toml</code> file. <code>WardrobeConfig</code> ignores the <code>[distributed]</code> table; the unified embedded client loads it when opening a local path. The most specific layer wins, in order: storage root, wardrobe, bay, drawer. Remote source identity can be inherited separately from read, write, and validation settings. Drawers with no distributed strategy remain local-only.</p>
+<div class="codehilite"><pre><span></span><code><span class="k">[distributed]</span>
+<span class="n">remote_source</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"wardrobe://127.0.0.1:24842"</span>
+<span class="n">source_id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"primary"</span>
+<span class="n">read_strategy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"validate_on_read"</span>
+<span class="n">write_strategy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"write_around"</span>
+<span class="n">validation_interval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"1s"</span>
+<span class="n">periodic_validation_interval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"30s"</span>
+<span class="n">offline_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"strict"</span>
+<span class="n">retry_delay</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"200ms"</span>
+
+<span class="k">[distributed.drawers.book]</span>
+<span class="n">validation_interval</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0ms"</span>
+</code></pre></div>
+<p><code>validation_interval = "0ms"</code> always validates against the remote source. <code>offline_mode</code> is <code>strict</code> or <code>cached_fallback</code>. Conditional reads may send <code>if_source_id</code> and <code>if_revision</code>; an unchanged authoritative revision returns <code>ReadResult::Unchanged</code> without the record payload. Applications keep using the canonical <code>read</code>, <code>upsert</code>, <code>delete</code>, <code>count</code>, and <code>inspect</code> operations.</p>
 
 <h2 id="logging">Logging</h2>
 <p>Wardrobe distinguishes three log-like systems:</p>

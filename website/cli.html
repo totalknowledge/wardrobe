@@ -218,7 +218,7 @@
 </tbody>
 </table>
 <h4 id="status">Status</h4>
-<p><code>status &lt;type&gt; [path]</code>, where type is <code>tenants</code>, <code>wardrobes</code>, <code>bays</code>, <code>drawers</code>, <code>wal</code>, <code>storage</code>, <code>path</code>, <code>drawer-names</code>, <code>cached-drawer-count</code>, <code>server</code> or <code>config</code>. <code>status wardrobes</code> and <code>status drawers</code> return raw JSON arrays of storage inventories; <code>status bays</code> returns an array of names.</p>
+<p><code>status &lt;type&gt; [path]</code>, where type is <code>tenants</code>, <code>wardrobes</code>, <code>bays</code>, <code>drawers</code>, <code>wal</code>, <code>storage</code>, <code>path</code>, <code>drawer-names</code>, <code>cached-drawer-count</code>, <code>revisions</code>, <code>cache</code>, <code>server</code> or <code>config</code>. <code>status wardrobes</code> and <code>status drawers</code> return raw JSON arrays of storage inventories; <code>status bays</code> returns an array of names. <code>status revisions</code> and <code>status cache</code> report authoritative revisions and Phase I cache diagnostics.</p>
 <h4 id="server-administration">Server administration</h4>
 <p>These require a server-backed connection.</p>
 <table>
@@ -318,7 +318,7 @@ wardrobe<span class="w"> </span>./security<span class="w"> </span>identity<span 
     STRUCTURAL COMMANDS
     ===========================================================================
     status &lt;type&gt; &lt;?parent_path&gt;
-        Show structural and runtime status information. &lt;type&gt; must be one of: wardrobes, bays, drawers, tenants, wal, storage, path, drawer-names, cached-drawer-count, server, config.
+        Show structural and runtime status information. &lt;type&gt; must be one of: wardrobes, bays, drawers, tenants, wal, storage, path, drawer-names, cached-drawer-count, revisions, cache, server, config.
         Example: status bays my_wardrobe
         Example: status drawers my_wardrobe// (drawers without a bay)
 

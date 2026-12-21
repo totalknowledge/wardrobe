@@ -5,7 +5,7 @@ description: Build, configure, query, administer, and integrate with Wardrobe â€
 
 # Wardrobe
 
-Wardrobe (`0.26.1211`) preserves one data model, one command model, and one client surface across embedded files, TCP (mTLS), and Unix sockets.
+Wardrobe (`0.26.1221`) preserves one data model, one command model, and one client surface across embedded files, TCP (mTLS), and Unix sockets.
 
 ## Core Best Practices
 
@@ -16,7 +16,7 @@ Wardrobe (`0.26.1211`) preserves one data model, one command model, and one clie
 
 2. **Embedded vs. Client Selection**
    - Default to `WardrobeEngine` (embedded) for single-process desktop tools, games, CLI utilities, and local caches. Local opens support `ReadWrite` (default, exclusive OS lock) and `ReadOnly` (shared OS lock across finalized/checkpointed storage).
-   - Use `WardrobeClient` (`wardrobe://host:24842` with a `profile.toml` mTLS profile or `wardrobe+unix:///path.sock`) when multi-process or networked access is needed. Remote opens require `ReadWrite`; remote `ReadOnly` is rejected.
+   - Use `WardrobeClient` (`wardrobe://host:24842` with a `profile.toml` mTLS profile or `wardrobe+unix:///path.sock`) when multi-process or networked access is needed. Remote opens accept `ReadWrite` and `ReadOnly`. A remote `ReadOnly` handle rejects writes, mutating batches, and transactions before they are sent.
    - Open one handle/client, reuse it across operations, and close cleanly. After local writes that must be readable immediately as `ReadOnly` or packaged, call Rust `close_checked` or C `wardrobe_close_checked`. Python and JavaScript expose `close()` only; that release does not checkpoint.
 
 3. **Relationship & Hydration Discipline**

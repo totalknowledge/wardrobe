@@ -1,6 +1,6 @@
 [package]
 name = "wardrobe-client"
-version = "0.26.1211"
+version = "0.26.1221"
 edition = "2024"
 license = "MIT"
 readme = "README.md"

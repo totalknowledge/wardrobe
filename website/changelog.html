@@ -16,6 +16,7 @@
 </div></header>
 <main id="content" class="layout with-toc"><aside aria-label="On this page"><p>On this page</p><div class="toc">
 <ul>
+<li><a href="#0261221">0.26.1221</a></li>
 <li><a href="#0261211">0.26.1211</a></li>
 <li><a href="#026725">0.26.725</a></li>
 </ul>
@@ -23,7 +24,18 @@
 </aside><article class="prose"><p class="eyebrow">Releases</p>
 
 <h1 id="changelog">Changelog</h1>
-<p>Download either release from the <a href="downloads.html">downloads page</a> or from <a href="https://github.com/totalknowledge/wardrobe/releases">GitHub Releases</a>.</p>
+<p>Download any release from the <a href="downloads.html">downloads page</a> or from <a href="https://github.com/totalknowledge/wardrobe/releases">GitHub Releases</a>.</p>
+<h2 id="0261221">0.26.1221</h2>
+<p><time datetime="2026-12-21">December 21, 2026</time></p>
+<p>Changes since 0.26.1211:</p>
+<ul>
+<li>Remote clients reuse a bounded connection pool, with configurable size and timeouts.</li>
+<li>Remote clients can open read-only or read-write. A read-only client rejects writes before they are sent.</li>
+<li>The server disconnects idle connections and bounds handshake wait.</li>
+<li>Phase I distributed persistence: a local embedded client can cache drawers from a remote source, validating on read and writing around to the remote.</li>
+<li><code>status revisions</code> and <code>status cache</code> report authoritative revisions and cache state.</li>
+<li>The workspace builds and tests on Windows. Release packages remain Linux x86-64.</li>
+</ul>
 <h2 id="0261211">0.26.1211</h2>
 <p><time datetime="2026-12-11">December 11, 2026</time></p>
 <p>Changes since the initial release:</p>

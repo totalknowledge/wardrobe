@@ -127,7 +127,7 @@ export interface RelationshipRequest {
 export declare const DEFAULT_NETWORK_PORT: 24842;
 export declare function classifyConnectionTarget(connectionString: string): WardrobeConnectionTarget;
 export declare const PACKAGE_NAME: '@wardrobe/client';
-export declare const PACKAGE_VERSION: '0.26.1211';
+export declare const PACKAGE_VERSION: '0.26.1221';
 export declare function relationshipRequest(
   drawerName: string,
   fieldName: string,
