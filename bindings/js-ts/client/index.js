@@ -22,6 +22,48 @@ function relationshipRequest(drawerName, fieldName, targetDrawer) {
   };
 }
 
+const READ_OPERATIONS = new Set(['read', 'inspect', 'count', 'backup', 'status']);
+const WRITE_OPERATIONS = new Set([
+  'upsert',
+  'delete',
+  'create',
+  'alter',
+  'drop',
+  'compact',
+  'restore',
+  'grant',
+  'revoke',
+  'begin_transaction',
+  'commit_transaction',
+  'rollback_transaction'
+]);
+
+function commandRequiresWrite(command) {
+  if (!command || typeof command !== 'object' || Array.isArray(command)) {
+    return true;
+  }
+  const entries = Object.entries(command);
+  if (entries.length !== 1) {
+    return true;
+  }
+  const [operation, payload] = entries[0];
+  if (READ_OPERATIONS.has(operation)) {
+    return false;
+  }
+  if (WRITE_OPERATIONS.has(operation)) {
+    return true;
+  }
+  if (operation === 'execute' || operation === 'execute_in_scope'
+      || operation === 'execute_for_tenant' || operation === 'execute_in_transaction') {
+    return commandRequiresWrite(payload && payload.command);
+  }
+  if (operation === 'batch') {
+    const commands = payload && payload.commands;
+    return !Array.isArray(commands) || commands.some((item) => commandRequiresWrite(item));
+  }
+  return true;
+}
+
 function writeFrame(socket, opcode, payloadStr) {
   const payload = Buffer.from(payloadStr, 'utf8');
   const header = Buffer.alloc(7);
@@ -341,8 +383,17 @@ class RemoteConnectionPool {
         try {
           const socket = await this.openSocket();
           this.connectionOpens += 1;
+          if (this.closed) {
+            this.openCount = Math.max(0, this.openCount - 1);
+            socket.destroy();
+            this.notify();
+            throw new Error('Wardrobe client pool is closed');
+          }
           return socket;
         } catch (error) {
+          if (error && error.message === 'Wardrobe client pool is closed') {
+            throw error;
+          }
           this.openCount -= 1;
           this.notify();
           throw error;
@@ -415,18 +466,22 @@ class RemoteConnectionPool {
     this.closed = true;
     const idle = this.idle;
     this.idle = [];
-    this.openCount = 0;
+    this.openCount = Math.max(0, this.openCount - idle.length);
     for (const socket of idle) {
       socket.destroy();
     }
-    this.notify();
+    const waiters = this.waiters.splice(0, this.waiters.length);
+    for (const waiter of waiters) {
+      waiter();
+    }
   }
 }
 
 class WardrobeClient {
-  constructor(backend, local = false) {
+  constructor(backend, local = false, accessMode = 'read_write') {
     this.backend = backend;
     this.local = local;
+    this.accessModeValue = accessMode;
     this.commandQueue = Promise.resolve();
     this.closePromise = undefined;
     this.pinned = new Map();
@@ -440,9 +495,6 @@ class WardrobeClient {
       throw new TypeError('Invalid Wardrobe access mode. Expected read_only or read_write');
     }
     const target = classifyConnectionTarget(connectionString);
-    if (!target.requiresEmbeddedEngine && accessMode === 'read_only') {
-      throw new Error('Remote ReadOnly access is not supported');
-    }
     if (config !== undefined && profile !== undefined) {
       throw new TypeError('Specify one Wardrobe TLS configuration or certificate profile');
     }
@@ -451,16 +503,20 @@ class WardrobeClient {
     }
     if (target.requiresEmbeddedEngine) {
       const native = this.openLocal(connectionString.trim(), accessMode);
-      return new this(native, true);
+      return new this(native, true, accessMode);
     }
     if (profile !== undefined) {
       config = readClientProfile(profile);
     }
     const poolConfig = normalizePoolConfig(pool);
     const remotePool = new RemoteConnectionPool(target, config, poolConfig);
-    const client = new this(remotePool);
+    const client = new this(remotePool, false, accessMode);
     await remotePool.ready;
     return client;
+  }
+
+  accessMode() {
+    return this.accessModeValue;
   }
 
   static openLocal(target, accessMode) {
@@ -513,6 +569,9 @@ class WardrobeClient {
           throw new Error('Loaded @wardrobe/embedded native addon does not support native binary payloads');
         }
         return JSON.parse(backend.execute(JSON.stringify(localCommand)));
+      }
+      if (this.accessModeValue === 'read_only' && commandRequiresWrite(normalizedCommand)) {
+        throw new Error('command requires ReadWrite access but the configured mode is ReadOnly');
       }
       if (containsBinaryValue(normalizedCommand)) {
         throw new Error('Remote Wardrobe transport does not support native binary payloads');

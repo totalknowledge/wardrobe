@@ -4,8 +4,8 @@ use std::os::raw::{c_char, c_int};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use wardrobe_embedded::{
-    AccessMode, AlterRequest, ClientTlsConfig, Command, CommandResult, ConnectionTarget,
-    DocumentValue, FilterInput, OperationFilter, OperationOptions, StatusRequest, WardrobeClient,
+    AccessMode, AlterRequest, ClientTlsConfig, Command, CommandResult, DocumentValue, FilterInput,
+    OperationFilter, OperationOptions, StatusRequest, WardrobeClient,
 };
 
 #[repr(C)]
@@ -284,10 +284,7 @@ fn open_client(
     profile: *const c_char,
     pool: wardrobe_embedded::ClientPoolConfig,
 ) -> Result<WardrobeClient> {
-    if profile.is_null()
-        || (mode == AccessMode::ReadOnly
-            && ConnectionTarget::parse(target)?.uses_socket_transport())
-    {
+    if profile.is_null() {
         if pool == wardrobe_embedded::ClientPoolConfig::default() {
             return WardrobeClient::open_with_mode(target, mode);
         }
@@ -2198,5 +2195,59 @@ mod tests {
         }
         server.join().unwrap();
         assert_eq!(accepts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn wardrobe_open_remote_read_only_rejects_writes_before_dispatch() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let dispatched = std::sync::Arc::new(AtomicUsize::new(0));
+        let dispatched_clone = std::sync::Arc::clone(&dispatched);
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(4)))
+                .unwrap();
+            let mut header = [0u8; 7];
+            stream.read_exact(&mut header).unwrap();
+            dispatched_clone.fetch_add(1, Ordering::SeqCst);
+            let length = u32::from_be_bytes(header[3..7].try_into().unwrap()) as usize;
+            let mut payload = vec![0u8; length];
+            stream.read_exact(&mut payload).unwrap();
+            let body = br#"{"count":1}"#;
+            let mut response = Vec::from(*b"WD");
+            response.push(0x02);
+            response.extend_from_slice(&(body.len() as u32).to_be_bytes());
+            response.extend_from_slice(body);
+            stream.write_all(&response).unwrap();
+            let _ = stream.read(&mut [0]);
+        });
+
+        let target = CString::new(format!("wardrobe://{address}")).unwrap();
+        let count = c"{\"count\":{\"filter\":{\"Drawer\":\"books\"},\"options\":{}}}";
+        let delete = c"{\"delete\":{\"filter\":{\"Drawer\":\"books\"},\"options\":{}}}";
+        unsafe {
+            let mut error = ptr::null_mut();
+            let handle = wardrobe_open(target.as_ptr(), 1, ptr::null(), &mut error);
+            assert!(!handle.is_null(), "remote read-only open should succeed");
+            let result = wardrobe_execute(handle, count.as_ptr());
+            assert!(!result.is_null());
+            wardrobe_free_string(result);
+            let rejected = wardrobe_execute(handle, delete.as_ptr());
+            assert!(!rejected.is_null());
+            let json: serde_json::Value =
+                serde_json::from_slice(CStr::from_ptr(rejected).to_bytes()).unwrap();
+            wardrobe_free_string(rejected);
+            assert!(json.get("error").is_some(), "{json}");
+            assert!(json["error"].as_str().unwrap().contains("ReadOnly"));
+            wardrobe_close(handle);
+        }
+        server.join().unwrap();
+        assert_eq!(dispatched.load(Ordering::SeqCst), 1);
     }
 }

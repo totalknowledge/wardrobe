@@ -158,6 +158,7 @@ export class WardrobeClient {
     tls: ClientTlsConfig
   ): Promise<WardrobeClient>;
   close(): Promise<void>;
+  accessMode(): AccessMode;
   poolConfig(): ClientPoolConfig | null;
   execute(command: object | WardrobeBinaryInput | string): Promise<unknown>;
   executeJSON(commandJson: string): Promise<unknown>;

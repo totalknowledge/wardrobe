@@ -1834,10 +1834,10 @@ mod tests {
     use std::thread;
     use std::time::{SystemTime, UNIX_EPOCH};
     use wardrobe_embedded::{
-        AlterRequest, ApplicationLogDestination, ApplicationLogFormat, ApplicationLogLevel,
-        BackupArchive, BackupArchiveFile, CompactRequest, CreateRequest, DropRequest,
-        OperationFilter, OperationOptions, PermissionRequest, StatusRequest, StorageCoordinate,
-        StorageScope, WardrobeClient,
+        AccessMode, AlterRequest, ApplicationLogDestination, ApplicationLogFormat,
+        ApplicationLogLevel, BackupArchive, BackupArchiveFile, CompactRequest, CreateRequest,
+        DropRequest, OperationFilter, OperationOptions, PermissionRequest, StatusRequest,
+        StorageCoordinate, StorageScope, WardrobeClient,
     };
 
     fn security_test_directory(name: &str) -> PathBuf {
@@ -2047,6 +2047,101 @@ mod tests {
         assert!(revoked_client.status(StatusRequest::tenants()).is_err());
         drop(revoked_client);
 
+        server
+            .join()
+            .expect("server thread should join")
+            .expect("server should stop after idle");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn managed_tls_read_only_client_authenticates_and_write_client_cannot_bypass_server() {
+        let root = security_test_directory("managed_tls_access_modes");
+        let data_dir = root.join("data");
+        let security_dir = root.join("security");
+        initialize_managed_pki(
+            &security_dir,
+            &["localhost".to_string()],
+            &["127.0.0.1".parse().expect("IP should parse")],
+        )
+        .expect("managed PKI should initialize");
+        let certificate = issue_managed_client_certificate(
+            &security_dir,
+            "wardrobe:user:adminuser",
+            "desktop",
+            None,
+            "localhost",
+        )
+        .expect("client certificate should issue");
+        let unknown = issue_managed_client_certificate(
+            &security_dir,
+            "wardrobe:user:unknown",
+            "desktop",
+            None,
+            "localhost",
+        )
+        .expect("unknown certificate should issue");
+        let engine =
+            Arc::new(WardrobeEngine::open(data_dir.to_string_lossy().as_ref()).expect("engine"));
+        engine
+            .create(CreateRequest::user(json!({
+                "username": "adminuser",
+                "role": "administrator",
+                "certificate_identities": ["wardrobe:user:adminuser"]
+            })))
+            .expect("user should register");
+
+        let mut security = SecurityConfig::default();
+        security.mode = SecurityMode::Managed;
+        security.security_dir = security_dir.clone();
+        let tls = build_server_tls_runtime(&security)
+            .expect("TLS config should build")
+            .expect("managed mode should enable TLS");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
+        let address = listener.local_addr().expect("listener address");
+        listener
+            .set_nonblocking(true)
+            .expect("listener should be nonblocking");
+        let server_engine = Arc::clone(&engine);
+        let server = thread::spawn(move || {
+            serve_tcp_listener_with_security(
+                listener,
+                server_engine,
+                Some(2),
+                ServerRuntimeConfig::default(),
+                Some(tls),
+            )
+        });
+
+        let reader = WardrobeClient::open_with_profile_and_mode(
+            format!("wardrobe://{address}"),
+            &certificate.profile,
+            AccessMode::ReadOnly,
+        )
+        .expect("read-only TLS client should connect");
+        assert_eq!(reader.access_mode(), AccessMode::ReadOnly);
+        reader
+            .status(StatusRequest::tenants())
+            .expect("authenticated read should execute");
+        let local_reject = reader
+            .create(CreateRequest::wardrobe("blocked"))
+            .expect_err("client read-only mode should reject writes");
+        assert!(local_reject.to_string().contains("ReadOnly"));
+        drop(reader);
+
+        let denied = WardrobeClient::open_with_profile(
+            format!("wardrobe://{address}"),
+            &unknown.profile,
+        );
+        match denied {
+            Ok(client) => {
+                assert!(client.status(StatusRequest::tenants()).is_err());
+                drop(client);
+            }
+            Err(_) => {}
+        }
+
+        drop(engine);
         server
             .join()
             .expect("server thread should join")

@@ -87,6 +87,18 @@ impl WardrobeClient {
         Self::open_with_tls(target, ClientTlsConfig::from_profile(profile)?)
     }
 
+    pub fn open_with_profile_and_mode(
+        target: impl AsRef<str>,
+        profile: impl AsRef<Path>,
+        access_mode: AccessMode,
+    ) -> Result<Self> {
+        Self::open_with_options(
+            target,
+            access_mode,
+            Some(ClientTlsConfig::from_profile(profile)?),
+        )
+    }
+
     pub fn open_with_options(
         target: impl AsRef<str>,
         access_mode: AccessMode,
@@ -97,6 +109,14 @@ impl WardrobeClient {
 
     pub fn open_with_pool(target: impl AsRef<str>, pool: ClientPoolConfig) -> Result<Self> {
         Self::open_with_options_and_pool(target, AccessMode::default(), None, pool)
+    }
+
+    pub fn open_with_mode_and_pool(
+        target: impl AsRef<str>,
+        access_mode: AccessMode,
+        pool: ClientPoolConfig,
+    ) -> Result<Self> {
+        Self::open_with_options_and_pool(target, access_mode, None, pool)
     }
 
     pub fn open_with_options_and_pool(
@@ -476,12 +496,27 @@ impl WardrobeClient {
         }
     }
 
-    pub fn close(self) {}
+    /// Stop new remote acquisitions, wake waiters, and release idle connections.
+    ///
+    /// Local clients keep their engine until this handle is dropped. In-flight
+    /// remote requests finish, and later commands fail because the pool is closed.
+    pub fn shutdown(&self) {
+        if let ClientBackend::Remote(client) = &self.backend {
+            client.shutdown();
+        }
+    }
+
+    pub fn close(self) {
+        self.shutdown();
+    }
 
     pub fn close_checked(self) -> Result<()> {
         match self.backend {
             ClientBackend::Local(engine) => engine.close_checked(),
-            ClientBackend::Remote(_) => Ok(()),
+            ClientBackend::Remote(client) => {
+                client.shutdown();
+                Ok(())
+            }
         }
     }
 }

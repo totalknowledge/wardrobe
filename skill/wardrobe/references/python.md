@@ -59,7 +59,7 @@ with WardrobeEmbedded.open("./wardrobe", access_mode="read_write") as engine:
 ```
 
 - Calling any method after `close()` raises `RuntimeError`. `close()` does not checkpoint. Use Rust `close_checked` or C `wardrobe_close_checked` before a `ReadOnly` reopen or packaging.
-- Opening a remote target with `access_mode="read_only"` raises `ValueError`.
+- Opening a remote target with `access_mode="read_only"` succeeds. Writes then raise `PermissionError` before the command is sent. One client serializes calls with a lock. `close()` releases the pool after the current call finishes.
 - Passing `profile` or `tls` with a local path or Unix socket raises `ValueError`.
 
 ## Status, RUDIC, Return Shapes & Intake

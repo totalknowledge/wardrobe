@@ -210,12 +210,28 @@ impl ClientConnectionPool {
                     healthy: true,
                 });
             }
+            if state.closed {
+                return Err(Error::new(
+                    ErrorKind::NotConnected,
+                    "Wardrobe client pool is closed",
+                ));
+            }
 
             if state.open_count < self.config.max_connections {
                 state.open_count += 1;
                 drop(state);
                 match self.open_connection() {
                     Ok(connection) => {
+                        if self.closed.load(Ordering::SeqCst) {
+                            drop(connection);
+                            let mut state = self.lock_state()?;
+                            state.open_count = state.open_count.saturating_sub(1);
+                            self.available.notify_one();
+                            return Err(Error::new(
+                                ErrorKind::NotConnected,
+                                "Wardrobe client pool is closed",
+                            ));
+                        }
                         return Ok(ConnectionLease {
                             pool: Arc::clone(self),
                             connection: Some(connection),
@@ -260,13 +276,22 @@ impl ClientConnectionPool {
         }
     }
 
+    /// Stop new acquisitions, wake waiters, and drop idle connections.
+    ///
+    /// In-flight leases may finish. When they return, the pool discards those
+    /// connections instead of making them idle again. `open_count` is reduced as
+    /// each connection is released.
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        if let Ok(mut state) = self.state.lock() {
+        let idle = if let Ok(mut state) = self.state.lock() {
             state.closed = true;
-            state.idle.clear();
-            state.open_count = 0;
-        }
+            let idle = std::mem::take(&mut state.idle);
+            state.open_count = state.open_count.saturating_sub(idle.len());
+            idle
+        } else {
+            Vec::new()
+        };
+        drop(idle);
         self.available.notify_all();
     }
 

@@ -22,8 +22,9 @@ typedef struct WardrobeCStatus {
 /* All input strings must be readable, NUL-terminated UTF-8 for the call.
  * Use a local path or URI as target. Pass NULL for profile for local access;
  * a profile path supplies credentials for certificate-authenticated TCP.
- * Local ReadOnly requires existing storage that is ready to read. Both local
- * modes acquire an exclusive storage lock. Remote access accepts ReadWrite.
+ * Local ReadOnly requires existing storage that is ready to read. Readers share
+ * a storage lock. Remote access accepts ReadWrite and ReadOnly. A remote
+ * ReadOnly handle rejects writes before they are sent.
  *
  * On success, open returns a caller-owned handle, valid until close. On failure
  * it returns NULL. Pass NULL for out_error to skip error details, or a writable

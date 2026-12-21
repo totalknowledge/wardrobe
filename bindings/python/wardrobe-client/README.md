@@ -59,7 +59,7 @@ except (OSError, RuntimeError, ValueError) as error:
 
 The context manager closes the client on exit. Call `client.close()` when opening outside a context manager. Operations after close raise `RuntimeError`.
 
-Access defaults to `read_write`. Remote `read_only` opens raise `ValueError`. Use a profile for mutual TLS or pass `tls` with `ca_cert`, `client_cert`, `client_key`, and an optional `server_name`. Use plain TCP only for an explicitly unsecured loopback server. Unix sockets are available on supported platforms.
+Access defaults to `read_write`. Remote `read_only` opens succeed and reject writes before they are sent. Use a profile for mutual TLS or pass `tls` with `ca_cert`, `client_cert`, `client_key`, and an optional `server_name`. Use plain TCP only for an explicitly unsecured loopback server. Unix sockets are available on supported platforms. One client serializes calls with a lock. `close()` waits for the current call, then releases idle connections and wakes pool waiters. In-flight requests finish before their sockets are discarded.
 
 Remote clients accept `pool=ClientPoolConfig(...)` or a mapping with `max_connections`, `acquisition_timeout`, `connect_timeout`, and `io_timeout`. The default pool keeps one reusable connection. `timeout` still sets connect and I/O deadlines when provided.
 

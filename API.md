@@ -92,7 +92,7 @@ Local clients and servers share an operating-system lock on the storage root. Mu
 
 On Unix, Wardrobe locks the root directory. On Windows, open the database once with the updated writable engine to install the permanent `.wardrobe-shared.lock` file, and include that file when packaging the database. Upgrade all processes using a root together so they use the same lock protocol.
 
-Access mode enforcement is available on the local engine and through the client lifecycle. Operating-system permissions and existing scope restrictions still apply. Network clients use the default client mode. The server enforces its configured storage access mode and the existing authorization rules.
+Access mode enforcement is available on the local engine and through the client lifecycle. A remote client opened with `ReadOnly` rejects writes, mutating batches, and transactions before those commands are sent. A remote client opened with `ReadWrite` can send writes, and the server still applies its configured storage access mode, certificate authentication, and existing authorization rules. Client `ReadWrite` does not grant extra rights.
 
 New `Command` and `StatusRequest` variants need an explicit classification. Review all execution paths for persistent side effects before assigning `ReadOnly`. Unknown serialized command variants fail deserialization.
 
@@ -128,6 +128,13 @@ fn main() -> std::io::Result<()> {
     )?;
     inventory(&remote)?;
     remote.close();
+
+    let remote_reader = WardrobeClient::open_with_mode(
+        "wardrobe://127.0.0.1:24842",
+        AccessMode::ReadOnly,
+    )?;
+    inventory(&remote_reader)?;
+    remote_reader.close();
     Ok(())
 }
 ```
@@ -136,7 +143,9 @@ Use `WardrobeClient::open("wardrobe+unix:///tmp/wardrobe.sock")` for a Unix sock
 
 `ReadWrite` is the default. Use `WardrobeClient::close_checked` or `WardrobeEngine::close_checked` to finalize a writable local database before reopening it read-only or packaging it. Checked close consumes the handle, syncs drawer files and metadata, and checkpoints committed WAL entries for the root and routes opened by the writer before releasing its lock. A returned error means finalization failed, and the handle has closed. For native clients, `wardrobe_close_checked` provides the same checked close.
 
-Rust's `close` and dropping the client release resources. For an existing database that reports pending recovery, open the affected routes with a writable engine to replay their WALs. Python supports context managers, and JavaScript and TypeScript provide an asynchronous `close`. [Binding examples](bindings/README.md)
+Rust's `close` and dropping the client release resources. Remote `shutdown` stops new pool acquisitions, wakes waiters, and releases idle connections. In-flight requests finish, and their connections are discarded when those requests return. Later commands fail because the pool is closed. For an existing database that reports pending recovery, open the affected routes with a writable engine to replay their WALs. Python supports context managers, and JavaScript and TypeScript provide an asynchronous `close`. [Binding examples](bindings/README.md)
+
+Rust local and remote client handles can execute commands from multiple threads. Python serializes calls on one client with a lock. JavaScript and TypeScript run commands in submission order on one client. C handles require the caller to serialize calls, including close. Closing a C handle while another thread still uses it is undefined, and the ABI does not promise dangling-pointer safety.
 
 ## Shared Operation Shape
 
@@ -876,7 +885,7 @@ Passing a raw `StatusRequest` rather than a typed constructor returns `serde_jso
 
 ## Native Wardrobe Client
 
-The public `wardrobe-client.h` header defines the C ABI for the Wardrobe Client. Open a local `ReadWrite` or `ReadOnly` handle with `wardrobe_open`, or open a remote handle with explicit pool limits using `wardrobe_open_with_pool`. Execute canonical JSON commands with `wardrobe_execute` or canonical BSON commands with `wardrobe_execute_bson`, and close the handle with `wardrobe_close`. Remote access to Wardrobe Server uses the same handle API and supports `ReadWrite` JSON commands.
+The public `wardrobe-client.h` header defines the C ABI for the Wardrobe Client. Open a local `ReadWrite` or `ReadOnly` handle with `wardrobe_open`, or open a remote handle with explicit pool limits using `wardrobe_open_with_pool`. Execute canonical JSON commands with `wardrobe_execute` or canonical BSON commands with `wardrobe_execute_bson`, and close the handle with `wardrobe_close`. Remote access to Wardrobe Server uses the same handle API and supports `ReadWrite` and `ReadOnly` JSON commands.
 
 Serialize calls on each handle and synchronize close with any thread that uses it. Open can report an owned JSON error through its optional output pointer. `wardrobe_execute` returns an owned JSON result or an object with an `error` field; release it with `wardrobe_free_string`. `wardrobe_execute_bson` accepts an explicit command buffer pointer and byte length (preserving embedded zero bytes), writes a caller-owned BSON result buffer and byte length on success (returning `1`), or writes an owned JSON error string to `out_error` on failure (returning `0`). Release BSON result buffers with `wardrobe_free_bytes(result, result_length)` and error strings with `wardrobe_free_string`. Both owned results and error strings can outlive the handle. [Public header and pointer contract](bindings/c/include/wardrobe-client.h) · [Native distribution and linking](bindings/c/README.md)
 

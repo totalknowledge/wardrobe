@@ -273,7 +273,7 @@ where `rights` is a non-empty combination of:
 - `d` delete
 - `i` inspect
 
-`WardrobeClient` accepts only TCP and Unix-socket server targets. Remote clients reuse a bounded pool of connections. The default pool size is one connection. Pool identity is fixed to the target and certificate credentials. Transactions stay pinned to the connection that began them. `WardrobeEngine` can execute access-control operations directly for local administration and server integration.
+`WardrobeClient` accepts only TCP and Unix-socket server targets. Remote clients reuse a bounded pool of connections. The default pool size is one connection. Pool identity is fixed to the target and certificate credentials. Transactions stay pinned to the connection that began them. Remote clients store the requested `ReadOnly` or `ReadWrite` mode and reject commands that the mode does not permit before dispatch. Shutdown stops new acquisitions, wakes waiters, releases idle connections, and lets in-flight requests finish. `WardrobeEngine` can execute access-control operations directly for local administration and server integration.
 
 Transport authentication and hardening can be layered on top of this, but the current implementation's concrete built-in surface is the authorization registry and its command handlers.
 

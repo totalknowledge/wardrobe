@@ -51,7 +51,7 @@ Use `WardrobeClient::open_with_profile` for certificate-authenticated TCP, `Ward
 
 `WardrobeClient` exposes the canonical `read`, `upsert`, `delete`, `inspect`, `count`, `compact`, `create`, `alter`, `drop`, `backup`, `restore`, `grant`, `revoke`, and `status` operations.
 
-`execute_command` sends a canonical serialized command over the existing connection and returns its result envelope. `open_with_mode` rejects `ReadOnly` before connecting. Close explicitly with `close` or let the client go out of scope.
+`execute_command` sends a canonical serialized command over the existing connection and returns its result envelope. `open_with_mode` accepts `ReadOnly` or `ReadWrite`. A `ReadOnly` client rejects writes, mutating batches, and transactions before dispatch. Certificate profiles still authenticate the connection, and the server still enforces its storage mode and authorization. Client `ReadWrite` does not grant extra rights. Close explicitly with `close` or let the client go out of scope. `shutdown` stops new pool acquisitions, wakes waiters, and lets in-flight requests finish before their connections are discarded. A `WardrobeClient` handle can execute commands from multiple threads.
 
 API documentation is available on [docs.rs](https://docs.rs/wardrobe-client).
 

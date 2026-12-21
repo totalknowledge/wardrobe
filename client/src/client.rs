@@ -9,6 +9,7 @@ use std::path::Path;
 pub struct WardrobeClient {
     target: ConnectionTarget,
     driver: ClientDriver,
+    access_mode: AccessMode,
 }
 
 macro_rules! expect_client_result {
@@ -63,12 +64,6 @@ impl WardrobeClient {
         tls: Option<(&ClientTlsConfig, &str)>,
         pool: ClientPoolConfig,
     ) -> Result<Self> {
-        if access_mode == AccessMode::ReadOnly {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "remote ReadOnly access is not supported",
-            ));
-        }
         pool.validate()?;
         let driver = match tls {
             Some((config, server_name)) => {
@@ -76,7 +71,11 @@ impl WardrobeClient {
             }
             None => ClientDriver::open_with_pool(&target, None, None, pool)?,
         };
-        Ok(Self { target, driver })
+        Ok(Self {
+            target,
+            driver,
+            access_mode,
+        })
     }
 
     pub fn open_with_tls(connection_string: impl AsRef<str>, tls: ClientTlsConfig) -> Result<Self> {
@@ -112,12 +111,52 @@ impl WardrobeClient {
         profile: impl AsRef<Path>,
         pool: ClientPoolConfig,
     ) -> Result<Self> {
+        Self::open_with_profile_and_mode_and_pool(
+            connection_string,
+            profile,
+            AccessMode::ReadWrite,
+            pool,
+        )
+    }
+
+    pub fn open_with_mode_and_pool(
+        connection_string: impl AsRef<str>,
+        access_mode: AccessMode,
+        pool: ClientPoolConfig,
+    ) -> Result<Self> {
+        Self::open_target_with_pool(
+            ConnectionTarget::parse(connection_string.as_ref())?,
+            access_mode,
+            None,
+            pool,
+        )
+    }
+
+    pub fn open_with_profile_and_mode(
+        connection_string: impl AsRef<str>,
+        profile: impl AsRef<Path>,
+        access_mode: AccessMode,
+    ) -> Result<Self> {
+        Self::open_with_profile_and_mode_and_pool(
+            connection_string,
+            profile,
+            access_mode,
+            ClientPoolConfig::default(),
+        )
+    }
+
+    pub fn open_with_profile_and_mode_and_pool(
+        connection_string: impl AsRef<str>,
+        profile: impl AsRef<Path>,
+        access_mode: AccessMode,
+        pool: ClientPoolConfig,
+    ) -> Result<Self> {
         let target = ConnectionTarget::parse(connection_string.as_ref())?;
         let (tls, server_name) = ClientTlsConfig::load_profile(profile.as_ref())?;
         let server_name = server_name.unwrap_or_else(|| "localhost".to_string());
         Self::open_target_with_pool(
             target,
-            AccessMode::ReadWrite,
+            access_mode,
             Some((&tls, server_name.as_str())),
             pool,
         )
@@ -128,10 +167,11 @@ impl WardrobeClient {
     }
 
     pub fn access_mode(&self) -> AccessMode {
-        AccessMode::ReadWrite
+        self.access_mode
     }
 
     pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
+        command.validate_access_mode(self.access_mode)?;
         self.driver.execute_command(command)
     }
 
@@ -178,9 +218,20 @@ impl WardrobeClient {
         })
     }
 
-    pub fn close(self) {}
+    /// Stop new pool acquisitions, wake waiters, and release idle connections.
+    ///
+    /// In-flight requests are allowed to finish. Their connections are discarded
+    /// when the lease returns. Later commands fail with `NotConnected`.
+    pub fn shutdown(&self) {
+        self.driver.close();
+    }
+
+    pub fn close(self) {
+        self.shutdown();
+    }
 
     pub fn close_checked(self) -> Result<()> {
+        self.shutdown();
         Ok(())
     }
 

@@ -241,7 +241,17 @@ class RemoteConnectionPool:
             sock.settimeout(self.config.io_timeout)
             with self._available:
                 self.connection_opens += 1
+                if self._closed:
+                    self._open_count = max(0, self._open_count - 1)
+                    self._available.notify()
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                    raise RuntimeError("Wardrobe client pool is closed")
             return sock
+        except RuntimeError:
+            raise
         except Exception:
             with self._available:
                 self._open_count = max(0, self._open_count - 1)
@@ -278,7 +288,7 @@ class RemoteConnectionPool:
         with self._available:
             self._closed = True
             idle, self._idle = self._idle, []
-            self._open_count = 0
+            self._open_count = max(0, self._open_count - len(idle))
             self._available.notify_all()
         for sock in idle:
             try:

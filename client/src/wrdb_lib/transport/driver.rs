@@ -71,6 +71,10 @@ impl ClientDriver {
         self.pool.connection_opens()
     }
 
+    pub fn close(&self) {
+        self.pool.close();
+    }
+
     pub fn execute_transport(&self, command: Value) -> Result<Value> {
         let mut lease = self.pool.acquire()?;
         let result = lease.execute(&command);

@@ -17,6 +17,42 @@ from .protocol import (
 )
 
 
+_READ_OPERATIONS = {"read", "inspect", "count", "backup", "status"}
+_WRITE_OPERATIONS = {
+    "upsert",
+    "delete",
+    "create",
+    "alter",
+    "drop",
+    "compact",
+    "restore",
+    "grant",
+    "revoke",
+    "begin_transaction",
+    "commit_transaction",
+    "rollback_transaction",
+}
+
+
+def _command_requires_write(command):
+    if not isinstance(command, dict) or len(command) != 1:
+        return True
+    operation, payload = next(iter(command.items()))
+    if operation in _READ_OPERATIONS:
+        return False
+    if operation in _WRITE_OPERATIONS:
+        return True
+    if operation in ("execute", "execute_in_scope", "execute_for_tenant", "execute_in_transaction"):
+        nested = payload.get("command") if isinstance(payload, dict) else None
+        return _command_requires_write(nested)
+    if operation == "batch":
+        commands = payload.get("commands") if isinstance(payload, dict) else None
+        if not isinstance(commands, list):
+            return True
+        return any(_command_requires_write(item) for item in commands)
+    return True
+
+
 def _contains_binary(value):
     if isinstance(value, (bytes, bytearray, memoryview)):
         return True
@@ -41,12 +77,13 @@ def _parse_optional_filter_json(filter_json):
 
 
 class WardrobeClient:
-    def __init__(self, sock=None, pool=None):
+    def __init__(self, sock=None, pool=None, access_mode="read_write"):
         self._sock = sock
         self._pool = pool
         self._engine = None
         self._lock = Lock()
         self._pinned = {}
+        self._access_mode = access_mode
 
     @classmethod
     def open(
@@ -62,8 +99,6 @@ class WardrobeClient:
         if access_mode not in ("read_write", "read_only"):
             raise ValueError("Invalid Wardrobe access mode. Expected read_only or read_write")
         kind, target = connection_target(connection_string)
-        if kind != "local" and access_mode == "read_only":
-            raise ValueError("Remote ReadOnly access is not supported")
         if tls is not None and profile is not None:
             raise ValueError("Specify one Wardrobe TLS configuration or certificate profile")
         if (tls is not None or profile is not None) and kind != "tcp":
@@ -72,18 +107,26 @@ class WardrobeClient:
         if kind == "local":
             from wardrobe_embedded._native import WardrobeEmbeddedEngine
 
-            return cls._from_engine(WardrobeEmbeddedEngine.open(target, access_mode))
+            return cls._from_engine(
+                WardrobeEmbeddedEngine.open(target, access_mode), access_mode
+            )
 
         if profile is not None:
             tls = read_profile(profile)
         config = ClientPoolConfig.from_options(timeout, pool)
-        return cls(pool=RemoteConnectionPool(kind, target, tls, config))
+        return cls(
+            pool=RemoteConnectionPool(kind, target, tls, config),
+            access_mode=access_mode,
+        )
 
     @classmethod
-    def _from_engine(cls, engine):
-        client = cls(None)
+    def _from_engine(cls, engine, access_mode="read_write"):
+        client = cls(None, access_mode=access_mode)
         client._engine = engine
         return client
+
+    def access_mode(self):
+        return self._access_mode
 
     def pool_config(self):
         if self._pool is None:
@@ -124,6 +167,10 @@ class WardrobeClient:
             if self._pool is None:
                 raise RuntimeError("Wardrobe client is closed")
             normalized = normalize_payload_input(command)
+            if self._access_mode == "read_only" and _command_requires_write(normalized):
+                raise PermissionError(
+                    "command requires ReadWrite access but the configured mode is ReadOnly"
+                )
             if _contains_binary(normalized):
                 raise NotImplementedError(
                     "Remote Wardrobe transport does not support native binary payloads"

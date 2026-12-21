@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use wardrobe_embedded::{
-    ClientPoolConfig, CreateRequest, OperationFilter, OperationOptions, WardrobeClient,
+    AccessMode, ClientPoolConfig, CreateRequest, OperationFilter, OperationOptions, WardrobeClient,
     WardrobeEngine,
 };
 use wardrobe_server::serve_tcp_listener;
@@ -255,7 +255,11 @@ fn measure_remote(
         Duration::from_secs(5),
         Duration::from_secs(5),
     )?;
-    let client = Arc::new(WardrobeClient::open_with_pool(uri, pool)?);
+    let client = Arc::new(if writes {
+        WardrobeClient::open_with_pool(uri, pool)?
+    } else {
+        WardrobeClient::open_with_mode_and_pool(uri, AccessMode::ReadOnly, pool)?
+    });
     let name = format!(
         "remote-{}-pool{}-c{}",
         if writes { "rw" } else { "ro" },

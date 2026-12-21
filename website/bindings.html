@@ -211,7 +211,7 @@ npm<span class="w"> </span>install<span class="w"> </span>@wardrobe/embedded<spa
 
 <ul>
 <li>Remote: <code>WardrobeClient.openWithProfile('wardrobe://host:24842', './profile.toml')</code>, <code>openWithTls(...)</code> or <code>open('wardrobe+unix:///tmp/wardrobe.sock')</code>.</li>
-<li>Read-only local access: <code>WardrobeClient.open('./wardrobe', { accessMode: 'read_only' })</code>.</li>
+<li>Read-only local or remote access: <code>WardrobeClient.open('./wardrobe', { accessMode: 'read_only' })</code> or the same option on a <code>wardrobe://</code> target. Remote writes are rejected before dispatch.</li>
 <li>Options are camelCase (<code>orderBy</code>, <code>pageSize</code>, <code>excludeHydration</code>, ...). <code>client.execute(command)</code> returns the raw canonical envelope.</li>
 <li>Binary fields accept <code>Uint8Array</code>, <code>Buffer</code> or <code>ArrayBuffer</code> and read back as <code>Uint8Array</code> on local clients; <code>executeBson</code> runs raw BSON commands locally.</li>
 <li>Samples: <a href="https://github.com/totalknowledge/wardrobe/tree/master/samples/javascript"><code>samples/javascript</code></a> and <a href="https://github.com/totalknowledge/wardrobe/tree/master/samples/typescript"><code>samples/typescript</code></a>.</li>
@@ -240,7 +240,7 @@ pip<span class="w"> </span>install<span class="w"> </span>wardrobe-client<span c
 
 <ul>
 <li>Remote: <code>WardrobeClient.open("wardrobe://host:24842", profile="./profile.toml", timeout=10.0)</code>, a <code>tls={...}</code> dictionary, or <code>wardrobe+unix:///...</code>.</li>
-<li>Read-only local access: <code>WardrobeClient.open("./wardrobe", access_mode="read_only")</code>.</li>
+<li>Read-only local or remote access: <code>WardrobeClient.open("./wardrobe", access_mode="read_only")</code> or the same option on a <code>wardrobe://</code> target. Remote writes are rejected before dispatch.</li>
 <li>Options use snake_case keys. <code>bytes</code>, <code>bytearray</code> and <code>memoryview</code> values are stored as native binary on local clients; <code>execute_bson</code> runs raw BSON locally.</li>
 <li>Calling a method after <code>close()</code> raises <code>RuntimeError</code>; unsupported remote features raise <code>NotImplementedError</code>.</li>
 <li>Sample: <a href="https://github.com/totalknowledge/wardrobe/tree/master/samples/python"><code>samples/python</code></a>.</li>

@@ -1040,3 +1040,102 @@ fn unix_idle_timeout_disconnects_and_releases_permit() {
     let _ = server.join();
     let _ = std::fs::remove_dir_all(storage_directory);
 }
+
+#[test]
+fn remote_clients_enforce_read_only_and_server_write_denial() {
+    let storage_directory = temp_storage_directory("remote_access_modes");
+    let engine =
+        Arc::new(WardrobeEngine::open(storage_directory.to_string_lossy().as_ref()).unwrap());
+    engine
+        .upsert(
+            json!({"_id": "book-1", "title": "Remote"}),
+            OperationFilter::drawer("book"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = {
+        let engine = Arc::clone(&engine);
+        spawn_test_tcp_server(listener, engine, Some(4))
+    };
+
+    let reader =
+        WardrobeClient::open_with_mode(format!("wardrobe://{address}"), AccessMode::ReadOnly)
+            .unwrap();
+    assert_eq!(reader.access_mode(), AccessMode::ReadOnly);
+    assert_eq!(
+        reader
+            .count(OperationFilter::drawer("book"), None::<OperationOptions>)
+            .unwrap(),
+        1
+    );
+    let local_reject = reader
+        .upsert(
+            json!({"_id": "book-2"}),
+            OperationFilter::drawer("book"),
+            None::<OperationOptions>,
+        )
+        .unwrap_err();
+    assert!(local_reject.to_string().contains("ReadOnly"));
+
+    let writer = WardrobeClient::open(format!("wardrobe://{address}")).unwrap();
+    writer
+        .upsert(
+            json!({"_id": "book-2", "title": "Write"}),
+            OperationFilter::drawer("book"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    assert_eq!(
+        writer
+            .count(OperationFilter::drawer("book"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+    drop(reader);
+    drop(writer);
+    drop(engine);
+    let _ = server.join();
+    WardrobeEngine::open(storage_directory.to_string_lossy().as_ref())
+        .unwrap()
+        .close_checked()
+        .unwrap();
+
+    let read_only_engine = Arc::new(
+        WardrobeEngine::builder()
+            .directory(&storage_directory)
+            .access_mode(AccessMode::ReadOnly)
+            .open()
+            .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = {
+        let engine = Arc::clone(&read_only_engine);
+        spawn_test_tcp_server(listener, engine, Some(2))
+    };
+    let client = WardrobeClient::open(format!("wardrobe://{address}")).unwrap();
+    assert_eq!(client.access_mode(), AccessMode::ReadWrite);
+    let denied = client
+        .upsert(
+            json!({"_id": "book-3"}),
+            OperationFilter::drawer("book"),
+            None::<OperationOptions>,
+        )
+        .unwrap_err();
+    assert!(
+        denied.to_string().contains("ReadOnly") || denied.to_string().contains("read"),
+        "{denied}"
+    );
+    assert_eq!(
+        client
+            .count(OperationFilter::drawer("book"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+    drop(client);
+    drop(read_only_engine);
+    let _ = server.join();
+    let _ = std::fs::remove_dir_all(storage_directory);
+}
