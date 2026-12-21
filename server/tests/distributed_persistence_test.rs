@@ -85,6 +85,10 @@ struct Harness {
     remote_uri: String,
     engine: Arc<WardrobeEngine>,
     _server: JoinHandle<std::io::Result<()>>,
+    // Nonblocking test listeners exit after ~1s with no connections. Windows
+    // connection-refused to an unreachable port can take longer than that, so
+    // keep one remote client open for the lifetime of the harness.
+    _keepalive: WardrobeClient,
 }
 
 impl Harness {
@@ -95,7 +99,6 @@ impl Harness {
         let (remote_uri, server) = spawn_server(Arc::clone(&engine));
         let remote = WardrobeClient::open(&remote_uri).unwrap();
         seed_books(&remote);
-        remote.close();
         write_distributed_config(&cache_dir, &remote_uri, "");
         Self {
             _remote_dir: remote_dir,
@@ -103,6 +106,7 @@ impl Harness {
             remote_uri,
             engine,
             _server: server,
+            _keepalive: remote,
         }
     }
 
@@ -865,6 +869,9 @@ retry_delay = "20ms"
         )
         .unwrap();
     client.close_checked().unwrap();
+    // Leave the authoritative listener idle longer than its nonblocking
+    // shutdown window. Reconnection must still succeed afterwards.
+    thread::sleep(Duration::from_millis(1200));
 
     fs::write(
         harness.cache_dir.join("wardrobe.toml"),
