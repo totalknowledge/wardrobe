@@ -45,6 +45,8 @@ See the repository's [managed certificate setup](https://github.com/totalknowled
 
 Use `WardrobeClient::open_with_profile` for certificate-authenticated TCP, `WardrobeClient::open_with_tls` for explicit certificate paths, and `WardrobeClient::open` for Unix sockets or explicitly unsecured localhost TCP.
 
+`WardrobeClient::open_with_pool` accepts a `ClientPoolConfig`. The default pool keeps one reusable connection. Increase `max_connections` for concurrent requests. Acquisition, connect, and I/O timeouts are client settings and are independent of the server `--connection-pool-limit`.
+
 ## Operations
 
 `WardrobeClient` exposes the canonical `read`, `upsert`, `delete`, `inspect`, `count`, `compact`, `create`, `alter`, `drop`, `backup`, `restore`, `grant`, `revoke`, and `status` operations.

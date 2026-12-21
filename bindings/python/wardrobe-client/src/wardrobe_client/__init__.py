@@ -1,4 +1,11 @@
 from .client import WardrobeClient, WardrobeTransaction
+from .protocol import (
+    ClientPoolConfig,
+    DEFAULT_ACQUISITION_TIMEOUT,
+    DEFAULT_CONNECT_TIMEOUT,
+    DEFAULT_IO_TIMEOUT,
+    DEFAULT_MAX_CONNECTIONS,
+)
 from .model import (
     normalize_filter,
     normalize_filter_bytes,
@@ -8,6 +15,11 @@ from .model import (
 )
 
 __all__ = [
+    "ClientPoolConfig",
+    "DEFAULT_ACQUISITION_TIMEOUT",
+    "DEFAULT_CONNECT_TIMEOUT",
+    "DEFAULT_IO_TIMEOUT",
+    "DEFAULT_MAX_CONNECTIONS",
     "WardrobeClient",
     "WardrobeTransaction",
     "normalize_filter",

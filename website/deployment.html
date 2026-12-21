@@ -122,6 +122,8 @@
 <li><code>--no-tcp</code> disables the TCP listener</li>
 <li><code>--unix-socket &lt;path&gt;</code> binds a Unix domain socket listener on Unix platforms</li>
 <li><code>--connection-pool-limit &lt;count&gt;</code> caps simultaneously active connection workers</li>
+<li><code>--idle-timeout-ms &lt;ms&gt;</code> disconnects idle client connections</li>
+<li><code>--handshake-timeout-ms &lt;ms&gt;</code> bounds TLS handshake and first-byte wait</li>
 <li><code>--check</code> initializes the engine and exits without blocking</li>
 <li><code>--log-level &lt;level&gt;</code> enables application logs at <code>trace</code>, <code>debug</code>, <code>info</code>, <code>warn</code>, <code>error</code>, or disables them with <code>off</code></li>
 <li><code>--log-format &lt;format&gt;</code> selects <code>pretty</code> or <code>json</code></li>
@@ -569,7 +571,7 @@ wardrobe<span class="w"> </span>./data<span class="w"> </span>restore<span class
 <li><strong>Protect <code>security/</code>.</strong> Keep it out of images and source control, restrict <code>ca.key</code>, <code>server.key</code> and client keys to their owners, and back it up separately.</li>
 <li><strong>Grant the least rights.</strong> Scope permissions to the wardrobe, bay or drawer an application needs.</li>
 <li><strong>Choose durability deliberately.</strong> <code>strict</code> syncs every commit; <code>grouped</code> trades a small commit window for throughput.</li>
-<li><strong>Plan capacity.</strong> A server is a single process that owns one storage root. Size <code>--connection-pool-limit</code> and <code>max_cached_drawers</code> for your workload; there is no clustering, replication or automatic failover today, so use backups and restore drills for disaster recovery.</li>
+<li><strong>Plan capacity.</strong> A server is a single process that owns one storage root. Size <code>--connection-pool-limit</code> and <code>max_cached_drawers</code> for your workload. Client pool size is a separate per-client setting and should stay within the server worker limit. There is no clustering, replication or automatic failover today, so use backups and restore drills for disaster recovery.</li>
 <li><strong>Keep clocks synchronised</strong> for certificate validity, and monitor certificate expiry.</li>
 <li><strong>Upgrade every process that shares a storage root together</strong>, so they use the same lock protocol and storage format.</li>
 <li><strong>Run the server under a service manager</strong> (systemd, a container runtime or similar) with a persistent data volume and a persistent security volume.</li>

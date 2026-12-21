@@ -59,6 +59,8 @@ await inventory('wardrobe://127.0.0.1:24842', { profile: './profiles/admin/profi
 
 The default access mode is `read_write`. Remote `read_only` opens are rejected. `compact(request)` uses the canonical operation name. The existing `clean(request)` method remains available for callers that already use it.
 
+Remote opens accept `pool: { maxConnections, acquisitionTimeoutMs, connectTimeoutMs, ioTimeoutMs }`. The default pool keeps one reusable connection. A client still runs commands in submission order.
+
 ## Native Binary Values and BSON
 
 Local clients (`@wardrobe/embedded`) accept native `Uint8Array`, Node.js `Buffer`, and `ArrayBuffer` values directly inside document fields (including nested objects and arrays) and return `Uint8Array` when reading binary fields, without JSON byte-array or Base64 conversion. Ordinary number arrays remain JavaScript arrays.

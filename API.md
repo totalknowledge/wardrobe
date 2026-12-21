@@ -38,8 +38,13 @@ pub fn builder() -> WardrobeEngineBuilder
 
 impl WardrobeClient {
 pub fn open(connection_string: impl AsRef<str>) -> Result<Self>
+pub fn open_with_pool(connection_string: impl AsRef<str>, pool: ClientPoolConfig) -> Result<Self>
 }
 ```
+
+Remote clients keep a bounded connection pool. `ClientPoolConfig` defaults to one reusable connection, a 30 second acquisition timeout, a 10 second connect timeout, and a 30 second I/O timeout. `max_connections`, acquisition timeout, connect timeout, and I/O timeout must be greater than zero and the timeouts must not exceed 24 hours. These client settings are independent of the server `--connection-pool-limit`. Each pool is bound to one target and certificate identity. A lease covers one request and response. Broken or desynchronized connections are discarded and replaced for later requests; operations are never replayed automatically. If a connection fails after transmission begins, the client reports that the outcome is unknown.
+
+C callers can open the same pool with `wardrobe_open_with_pool`. Python accepts `pool=ClientPoolConfig(...)` or a mapping with `max_connections`, `acquisition_timeout`, `connect_timeout`, and `io_timeout`. JavaScript and TypeScript accept `pool: { maxConnections, acquisitionTimeoutMs, connectTimeoutMs, ioTimeoutMs }`.
 
 WardrobeClient also exposes connection metadata:
 
@@ -871,7 +876,7 @@ Passing a raw `StatusRequest` rather than a typed constructor returns `serde_jso
 
 ## Native Wardrobe Client
 
-The public `wardrobe-client.h` header defines the C ABI for the Wardrobe Client. Open a local `ReadWrite` or `ReadOnly` handle with `wardrobe_open`, execute canonical JSON commands with `wardrobe_execute` or canonical BSON commands with `wardrobe_execute_bson`, and close the handle with `wardrobe_close`. Remote access to Wardrobe Server uses the same handle API and supports `ReadWrite` JSON commands.
+The public `wardrobe-client.h` header defines the C ABI for the Wardrobe Client. Open a local `ReadWrite` or `ReadOnly` handle with `wardrobe_open`, or open a remote handle with explicit pool limits using `wardrobe_open_with_pool`. Execute canonical JSON commands with `wardrobe_execute` or canonical BSON commands with `wardrobe_execute_bson`, and close the handle with `wardrobe_close`. Remote access to Wardrobe Server uses the same handle API and supports `ReadWrite` JSON commands.
 
 Serialize calls on each handle and synchronize close with any thread that uses it. Open can report an owned JSON error through its optional output pointer. `wardrobe_execute` returns an owned JSON result or an object with an `error` field; release it with `wardrobe_free_string`. `wardrobe_execute_bson` accepts an explicit command buffer pointer and byte length (preserving embedded zero bytes), writes a caller-owned BSON result buffer and byte length on success (returning `1`), or writes an owned JSON error string to `out_error` on failure (returning `0`). Release BSON result buffers with `wardrobe_free_bytes(result, result_length)` and error strings with `wardrobe_free_string`. Both owned results and error strings can outlive the handle. [Public header and pointer contract](bindings/c/include/wardrobe-client.h) · [Native distribution and linking](bindings/c/README.md)
 

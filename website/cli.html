@@ -516,6 +516,8 @@ wardrobe-server init | bootstrap-admin | reissue-server-certificate | rotate-ca 
   --no-tcp                   Disable TCP listener
   --unix-socket &lt;path&gt;       Bind Unix domain socket listener on Unix
   --connection-pool-limit &lt;count&gt;  Maximum active worker connections
+  --idle-timeout-ms &lt;ms&gt;     Disconnect idle client connections after this delay
+  --handshake-timeout-ms &lt;ms&gt;  Bound TLS handshake and first-byte wait
   --max-cached-drawers &lt;count&gt;  Maximum cached drawers in the embedded engine
   --wal-checkpoint-size-bytes &lt;bytes&gt;  WAL checkpoint byte threshold
   --wal-checkpoint-ops &lt;count&gt;  WAL checkpoint operation threshold

@@ -29,6 +29,8 @@ pub struct ServerConfig {
     pub tcp_bind: Option<String>,
     pub unix_socket: Option<PathBuf>,
     pub connection_pool_limit: Option<usize>,
+    pub idle_timeout: Option<Duration>,
+    pub handshake_timeout: Option<Duration>,
     pub max_cached_drawers: Option<usize>,
     pub wal_checkpoint_size_bytes: u64,
     pub wal_checkpoint_ops: u64,
@@ -41,6 +43,8 @@ pub struct ServerConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServerRuntimeConfig {
     pub profile_commands: bool,
+    pub idle_timeout: Option<Duration>,
+    pub handshake_timeout: Option<Duration>,
 }
 
 #[derive(Clone)]
@@ -68,6 +72,8 @@ impl ServerConfig {
         };
         let mut check_only = false;
         let mut connection_pool_limit = None;
+        let mut idle_timeout = None;
+        let mut handshake_timeout = None;
         let mut profile_commands = false;
         let mut args = args.into_iter();
 
@@ -104,6 +110,12 @@ impl ServerConfig {
                 }
                 "--connection-pool-limit" => {
                     connection_pool_limit = Some(parse_connection_pool_limit(&mut args, &arg)?);
+                }
+                "--idle-timeout-ms" => {
+                    idle_timeout = Some(parse_timeout_ms(&mut args, &arg)?);
+                }
+                "--handshake-timeout-ms" => {
+                    handshake_timeout = Some(parse_timeout_ms(&mut args, &arg)?);
                 }
                 "--max-cached-drawers" => {
                     wardrobe_config.cache.max_cached_drawers =
@@ -255,6 +267,8 @@ impl ServerConfig {
             tcp_bind,
             unix_socket,
             connection_pool_limit,
+            idle_timeout,
+            handshake_timeout,
             max_cached_drawers: wardrobe_config.cache.max_cached_drawers,
             wal_checkpoint_size_bytes: wardrobe_config.wal.checkpoint_size_bytes,
             wal_checkpoint_ops: wardrobe_config.wal.checkpoint_ops,
@@ -611,6 +625,8 @@ pub fn print_help() {
     println!("  --no-tcp                   Disable TCP listener");
     println!("  --unix-socket <path>       Bind Unix domain socket listener on Unix");
     println!("  --connection-pool-limit <count>  Maximum active worker connections");
+    println!("  --idle-timeout-ms <ms>     Disconnect idle client connections after this delay");
+    println!("  --handshake-timeout-ms <ms>  Bound TLS handshake and first-byte wait");
     println!("  --max-cached-drawers <count>  Maximum cached drawers in the embedded engine");
     println!("  --wal-checkpoint-size-bytes <bytes>  WAL checkpoint byte threshold");
     println!("  --wal-checkpoint-ops <count>  WAL checkpoint operation threshold");
@@ -882,6 +898,8 @@ pub fn run(config: ServerConfig) -> io::Result<()> {
         let connection_pool_limit = config.connection_pool_limit;
         let runtime = ServerRuntimeConfig {
             profile_commands: config.profile_commands,
+            idle_timeout: config.idle_timeout,
+            handshake_timeout: config.handshake_timeout,
         };
         let tls_security = tls_security.clone();
         listener_threads.push(thread::spawn(move || {
@@ -919,6 +937,8 @@ pub fn run(config: ServerConfig) -> io::Result<()> {
             let connection_pool_limit = config.connection_pool_limit;
             let runtime = ServerRuntimeConfig {
                 profile_commands: config.profile_commands,
+                idle_timeout: config.idle_timeout,
+                handshake_timeout: config.handshake_timeout,
             };
             listener_threads.push(thread::spawn(move || {
                 serve_unix_listener_with_config(listener, engine, connection_pool_limit, runtime)
@@ -1008,6 +1028,12 @@ fn serve_tcp_listener_with_security(
         match listener.accept() {
             Ok((stream, peer_addr)) => {
                 configure_tcp_stream(&stream)?;
+                let handshake_or_idle = if tls_security.is_some() {
+                    runtime.handshake_timeout.or(runtime.idle_timeout)
+                } else {
+                    runtime.idle_timeout.or(runtime.handshake_timeout)
+                };
+                set_tcp_timeouts(&stream, handshake_or_idle)?;
                 idle_polls = 0;
                 server_log(
                     ApplicationLogLevel::Info,
@@ -1059,6 +1085,20 @@ fn configure_tcp_stream(stream: &TcpStream) -> io::Result<()> {
     stream.set_nonblocking(false)
 }
 
+fn set_tcp_timeouts(stream: &TcpStream, timeout: Option<Duration>) -> io::Result<()> {
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)
+}
+
+#[cfg(unix)]
+fn set_unix_timeouts(
+    stream: &std::os::unix::net::UnixStream,
+    timeout: Option<Duration>,
+) -> io::Result<()> {
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)
+}
+
 #[cfg(unix)]
 pub fn serve_unix_listener(
     listener: UnixListener,
@@ -1088,6 +1128,7 @@ pub fn serve_unix_listener_with_config(
         match listener.accept() {
             Ok((stream, _)) => {
                 stream.set_nonblocking(false)?;
+                set_unix_timeouts(&stream, runtime.idle_timeout.or(runtime.handshake_timeout))?;
                 idle_polls = 0;
                 server_log(
                     ApplicationLogLevel::Info,
@@ -1223,6 +1264,8 @@ where
                         | io::ErrorKind::InvalidData
                         | io::ErrorKind::ConnectionReset
                         | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::WouldBlock
                 ) =>
             {
                 return Ok(());
@@ -1475,6 +1518,11 @@ fn parse_connection_pool_limit(
     parse_positive_usize(args, flag)
 }
 
+fn parse_timeout_ms(args: &mut impl Iterator<Item = String>, flag: &str) -> io::Result<Duration> {
+    let millis = parse_positive_u64(args, flag)?;
+    Ok(Duration::from_millis(millis))
+}
+
 fn parse_positive_usize(args: &mut impl Iterator<Item = String>, flag: &str) -> io::Result<usize> {
     let raw = args.next().ok_or_else(|| {
         io::Error::new(
@@ -1633,6 +1681,9 @@ fn handle_authenticated_tls_connection(
             format!("Failed to initialize server TLS connection: {error}"),
         )
     })?;
+    if let Some(timeout) = runtime.handshake_timeout {
+        set_tcp_timeouts(&stream, Some(timeout))?;
+    }
     while connection.is_handshaking() {
         connection.complete_io(&mut stream).map_err(|error| {
             io::Error::new(
@@ -1641,6 +1692,7 @@ fn handle_authenticated_tls_connection(
             )
         })?;
     }
+    set_tcp_timeouts(&stream, runtime.idle_timeout)?;
     let certificate = connection
         .peer_certificates()
         .and_then(|certificates| certificates.first())

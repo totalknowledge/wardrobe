@@ -61,6 +61,8 @@ The context manager closes the client on exit. Call `client.close()` when openin
 
 Access defaults to `read_write`. Remote `read_only` opens raise `ValueError`. Use a profile for mutual TLS or pass `tls` with `ca_cert`, `client_cert`, `client_key`, and an optional `server_name`. Use plain TCP only for an explicitly unsecured loopback server. Unix sockets are available on supported platforms.
 
+Remote clients accept `pool=ClientPoolConfig(...)` or a mapping with `max_connections`, `acquisition_timeout`, `connect_timeout`, and `io_timeout`. The default pool keeps one reusable connection. `timeout` still sets connect and I/O deadlines when provided.
+
 `compact(request)` executes the canonical compaction command. The existing `clean(request)` method remains available.
 
 ## Native Binary Values and BSON

@@ -23,6 +23,8 @@ cargo run -p wardrobe-server -- --data-dir ./data --tcp-bind 127.0.0.1:24842
 | `--no-tcp` | Disable TCP listener |
 | `--unix-socket <path>` | Enable & bind Unix domain socket listener (Unix only) |
 | `--connection-pool-limit <count>` | Max active worker connections |
+| `--idle-timeout-ms <ms>` | Disconnect idle client connections after this delay |
+| `--handshake-timeout-ms <ms>` | Bound TLS handshake and first-byte wait |
 | `--max-cached-drawers <count>` | Max cached drawers in the embedded engine |
 | `--wal-checkpoint-size-bytes <bytes>` | WAL checkpoint byte threshold |
 | `--wal-checkpoint-ops <count>` | WAL checkpoint operation threshold |

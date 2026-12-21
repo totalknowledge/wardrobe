@@ -267,16 +267,40 @@ pub unsafe extern "C" fn wardrobe_open(
                 ));
             }
         };
-        if profile.is_null()
-            || (mode == AccessMode::ReadOnly
-                && ConnectionTarget::parse(target)?.uses_socket_transport())
-        {
-            return WardrobeClient::open_with_mode(target, mode);
-        }
-        let tls = ClientTlsConfig::from_profile(unsafe { input(profile) }?)?;
-        WardrobeClient::open_with_options(target, mode, Some(tls))
+        open_client(
+            target,
+            mode,
+            profile,
+            wardrobe_embedded::ClientPoolConfig::default(),
+        )
     });
 
+    finish_open(open, out_error)
+}
+
+fn open_client(
+    target: &str,
+    mode: AccessMode,
+    profile: *const c_char,
+    pool: wardrobe_embedded::ClientPoolConfig,
+) -> Result<WardrobeClient> {
+    if profile.is_null()
+        || (mode == AccessMode::ReadOnly
+            && ConnectionTarget::parse(target)?.uses_socket_transport())
+    {
+        if pool == wardrobe_embedded::ClientPoolConfig::default() {
+            return WardrobeClient::open_with_mode(target, mode);
+        }
+        return WardrobeClient::open_with_options_and_pool(target, mode, None, pool);
+    }
+    let tls = ClientTlsConfig::from_profile(unsafe { input(profile) }?)?;
+    WardrobeClient::open_with_options_and_pool(target, mode, Some(tls), pool)
+}
+
+fn finish_open(
+    open: std::thread::Result<Result<WardrobeClient>>,
+    out_error: *mut *mut c_char,
+) -> *mut WardrobeCClient {
     let error = match open {
         Ok(Ok(client)) => return Box::into_raw(Box::new(WardrobeCClient { client })),
         Ok(Err(error)) => error.to_string(),
@@ -286,6 +310,45 @@ pub unsafe extern "C" fn wardrobe_open(
         unsafe { out_error.write(error_json(error)) };
     }
     ptr::null_mut()
+}
+
+/// # Safety
+/// String pointers must reference readable NUL-terminated strings when non-null.
+/// A non-null error output must point to writable storage for a string pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wardrobe_open_with_pool(
+    target: *const c_char,
+    access_mode: c_int,
+    profile: *const c_char,
+    max_connections: usize,
+    acquisition_timeout_ms: u64,
+    connect_timeout_ms: u64,
+    out_error: *mut *mut c_char,
+) -> *mut WardrobeCClient {
+    if !out_error.is_null() {
+        unsafe { out_error.write(ptr::null_mut()) };
+    }
+    let open = catch_unwind(|| -> Result<WardrobeClient> {
+        let target = unsafe { input(target) }?;
+        let mode = match access_mode {
+            0 => AccessMode::ReadWrite,
+            1 => AccessMode::ReadOnly,
+            _ => {
+                return Err(Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "invalid Wardrobe access mode",
+                ));
+            }
+        };
+        let pool = wardrobe_embedded::ClientPoolConfig::new(
+            max_connections,
+            std::time::Duration::from_millis(acquisition_timeout_ms),
+            std::time::Duration::from_millis(connect_timeout_ms),
+        )?;
+        open_client(target, mode, profile, pool)
+    });
+
+    finish_open(open, out_error)
 }
 
 /// # Safety
@@ -2040,5 +2103,100 @@ mod tests {
             wardrobe_close(handle);
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn wardrobe_open_with_pool_rejects_invalid_limits() {
+        let mut error = ptr::null_mut();
+        unsafe {
+            let handle = wardrobe_open_with_pool(
+                c"wardrobe://127.0.0.1:1".as_ptr(),
+                0,
+                ptr::null(),
+                0,
+                1000,
+                1000,
+                &mut error,
+            );
+            assert!(handle.is_null());
+            assert!(!error.is_null());
+            let message = CStr::from_ptr(error).to_str().unwrap().to_string();
+            wardrobe_free_string(error);
+            assert!(message.contains("max_connections"));
+        }
+    }
+
+    #[test]
+    fn wardrobe_open_with_pool_reuses_remote_connections() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let accepts = std::sync::Arc::new(AtomicUsize::new(0));
+        let accepts_clone = std::sync::Arc::clone(&accepts);
+        let server = thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+            let mut stream = None;
+            while std::time::Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((accepted, _)) => {
+                        accepts_clone.fetch_add(1, Ordering::SeqCst);
+                        stream = Some(accepted);
+                        break;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+            let mut stream = stream.expect("client should connect");
+            stream.set_nonblocking(false).unwrap();
+            for _ in 0..2 {
+                let mut header = [0u8; 7];
+                stream.read_exact(&mut header).unwrap();
+                let length = u32::from_be_bytes(header[3..7].try_into().unwrap()) as usize;
+                let mut payload = vec![0u8; length];
+                stream.read_exact(&mut payload).unwrap();
+                let body = br#"{"count":1}"#;
+                let mut response = Vec::from(*b"WD");
+                response.push(0x02);
+                response.extend_from_slice(&(body.len() as u32).to_be_bytes());
+                response.extend_from_slice(body);
+                stream.write_all(&response).unwrap();
+            }
+        });
+
+        let target = CString::new(format!("wardrobe://{address}")).unwrap();
+        let command = c"{\"count\":{\"filter\":{\"Drawer\":\"books\"},\"options\":{}}}";
+        unsafe {
+            let mut error = ptr::null_mut();
+            let handle = wardrobe_open_with_pool(
+                target.as_ptr(),
+                0,
+                ptr::null(),
+                1,
+                2000,
+                2000,
+                &mut error,
+            );
+            assert!(!handle.is_null(), "pool open should succeed");
+            assert!(error.is_null());
+            for _ in 0..2 {
+                let result = wardrobe_execute(handle, command.as_ptr());
+                assert!(!result.is_null());
+                let json: serde_json::Value =
+                    serde_json::from_slice(CStr::from_ptr(result).to_bytes()).unwrap();
+                wardrobe_free_string(result);
+                assert_eq!(json["count"], 1);
+            }
+            wardrobe_close(handle);
+        }
+        server.join().unwrap();
+        assert_eq!(accepts.load(Ordering::SeqCst), 1);
     }
 }

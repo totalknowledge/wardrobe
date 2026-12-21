@@ -54,10 +54,22 @@ export interface PaginatedReadResult {
 
 export type AccessMode = 'read_only' | 'read_write';
 
-export type ClientOptions = { accessMode?: AccessMode } & (
+export interface ClientPoolConfig {
+  maxConnections?: number;
+  acquisitionTimeoutMs?: number;
+  connectTimeoutMs?: number;
+  ioTimeoutMs?: number;
+}
+
+export type ClientOptions = { accessMode?: AccessMode; pool?: ClientPoolConfig } & (
   | { tls?: ClientTlsConfig; profile?: never }
   | { profile?: string; tls?: never }
 );
+
+export declare const DEFAULT_MAX_CONNECTIONS: 1;
+export declare const DEFAULT_ACQUISITION_TIMEOUT_MS: 30000;
+export declare const DEFAULT_CONNECT_TIMEOUT_MS: 10000;
+export declare const DEFAULT_IO_TIMEOUT_MS: 30000;
 
 export interface ClientTlsConfig {
   caCert: string;
@@ -146,6 +158,7 @@ export class WardrobeClient {
     tls: ClientTlsConfig
   ): Promise<WardrobeClient>;
   close(): Promise<void>;
+  poolConfig(): ClientPoolConfig | null;
   execute(command: object | WardrobeBinaryInput | string): Promise<unknown>;
   executeJSON(commandJson: string): Promise<unknown>;
   executeBson(commandBson: WardrobeBinaryInput | string): Promise<Uint8Array>;

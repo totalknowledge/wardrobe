@@ -42,6 +42,8 @@ To cap simultaneously active connection workers without shutting down the listen
 cargo run -p wardrobe-server -- --data-dir ./data --connection-pool-limit 16
 ```
 
+`--connection-pool-limit` counts active server workers. It is independent of each client's pool size. `--idle-timeout-ms` disconnects a client that stops sending commands, and `--handshake-timeout-ms` bounds TLS handshake and first-byte wait. Permits are released when a worker exits after disconnect, idle timeout, handshake failure, or a protocol error.
+
 For a quick startup validation without staying resident:
 
 ```text

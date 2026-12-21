@@ -74,7 +74,7 @@ Connection inspection helpers on `WardrobeClient`:
 
 ## Connection Lifecycle
 
-1. **Open once and reuse**: Each `WardrobeClient` holds a persistent TCP/Unix socket (with `TCP_NODELAY` on TCP) and its TLS authentication state, or a persistent local `WardrobeEngine` (with lock, catalog, cache, and WALs). Do not open/close a client per query.
+1. **Open once and reuse**: Each remote `WardrobeClient` holds a bounded connection pool (default one reusable connection, `TCP_NODELAY` on TCP) and its TLS authentication state, or a persistent local `WardrobeEngine` (with lock, catalog, cache, and WALs). Do not open/close a client per query. Configure the pool with `ClientPoolConfig` / `open_with_pool` / `wardrobe_open_with_pool`. Client pool size is independent of the server `--connection-pool-limit`.
 2. **Close cleanly**:
    - Rust: `client.close()` or drop releases resources; for local `WardrobeClient` from `wardrobe-embedded`, call `client.close_checked()?` to fsync and checkpoint WALs before releasing the lock.
    - Python: `with WardrobeClient.open(...) as client:` or `client.close()`.

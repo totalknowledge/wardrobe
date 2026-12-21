@@ -34,6 +34,15 @@ typedef struct WardrobeCStatus {
 WardrobeCClient *wardrobe_open(const char *target, int access_mode,
                                const char *profile, char **out_error);
 
+/* Open a remote client with explicit pool limits. Local targets ignore the
+ * pool settings. Timeouts are milliseconds and must be greater than zero.
+ * max_connections must be greater than zero. NULL pool values are rejected.
+ */
+WardrobeCClient *wardrobe_open_with_pool(const char *target, int access_mode,
+                                         const char *profile, size_t max_connections,
+                                         uint64_t acquisition_timeout_ms,
+                                         uint64_t connect_timeout_ms, char **out_error);
+
 /* Execute one canonical JSON Command against a live handle. The result is a
  * JSON CommandResult or an object with an "error" field. NULL means no string
  * could be returned. A NULL handle or command is reported as an error.
