@@ -33,6 +33,9 @@ pub use wrdb_lib::application_logging::{
     ApplicationLoggingConfig, application_logging_is_configured, emit_application_log,
     init_application_logging, shutdown_application_logging,
 };
+pub use wrdb_lib::distributed::{
+    DistributedConfig, EffectiveDrawerConfig, OfflineMode, ReadStrategy, WriteStrategy,
+};
 pub use wrdb_lib::config::{
     CacheConfig, CertificateIdentity, CertificateRecord, ClientCertificateProfile, ClientTlsConfig,
     DataConfig, NetworkConfig, PkiInitialization, SecurityConfig, SecurityMode, TransactionConfig,
@@ -53,6 +56,7 @@ pub struct WardrobeClient {
 enum ClientBackend {
     Local(Box<WardrobeEngine>),
     Remote(Box<wardrobe_client::WardrobeClient>),
+    Distributed(Box<crate::wrdb_lib::distributed::DistributedClient>),
 }
 
 macro_rules! expect_client_result {
@@ -134,12 +138,22 @@ impl WardrobeClient {
                         "certificate profiles apply only to TCP Wardrobe connections",
                     ));
                 }
-                ClientBackend::Local(Box::new(
-                    WardrobeEngine::builder()
+                {
+                    let engine = WardrobeEngine::builder()
                         .directory(path)
                         .access_mode(access_mode)
-                        .open()?,
-                ))
+                        .open()?;
+                    match crate::wrdb_lib::distributed::DistributedConfig::load_from_root(path)? {
+                        Some(config) if config.is_enabled() => ClientBackend::Distributed(Box::new(
+                            crate::wrdb_lib::distributed::DistributedClient::open(
+                                engine,
+                                config,
+                                access_mode,
+                            )?,
+                        )),
+                        _ => ClientBackend::Local(Box::new(engine)),
+                    }
+                }
             }
             target => {
                 let remote = match tls {
@@ -171,14 +185,14 @@ impl WardrobeClient {
 
     pub fn pool_config(&self) -> Option<&ClientPoolConfig> {
         match &self.backend {
-            ClientBackend::Local(_) => None,
+            ClientBackend::Local(_) | ClientBackend::Distributed(_) => None,
             ClientBackend::Remote(client) => Some(client.pool_config()),
         }
     }
 
     pub fn connection_opens(&self) -> u64 {
         match &self.backend {
-            ClientBackend::Local(_) => 0,
+            ClientBackend::Local(_) | ClientBackend::Distributed(_) => 0,
             ClientBackend::Remote(client) => client.connection_opens(),
         }
     }
@@ -186,7 +200,16 @@ impl WardrobeClient {
     pub fn access_mode(&self) -> AccessMode {
         match &self.backend {
             ClientBackend::Local(engine) => engine.access_mode(),
+            ClientBackend::Distributed(client) => client.local().access_mode(),
             ClientBackend::Remote(client) => client.access_mode(),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn distributed_remote_payload_reads(&self) -> u64 {
+        match &self.backend {
+            ClientBackend::Distributed(client) => client.remote_payload_reads(),
+            _ => 0,
         }
     }
 
@@ -462,6 +485,7 @@ impl WardrobeClient {
     pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
         match &self.backend {
             ClientBackend::Local(engine) => engine.execute_command(command),
+            ClientBackend::Distributed(client) => client.execute_command(command),
             ClientBackend::Remote(client) => client.execute_command(command),
         }
     }
@@ -479,6 +503,7 @@ impl WardrobeClient {
     pub fn execute_bson(&self, command_bson: &[u8]) -> Result<Vec<u8>> {
         match &self.backend {
             ClientBackend::Local(engine) => engine.execute_bson(command_bson),
+            ClientBackend::Distributed(client) => client.execute_bson(command_bson),
             ClientBackend::Remote(_) => Err(Error::new(
                 ErrorKind::Unsupported,
                 "Remote Wardrobe transport does not support native BSON execution",
@@ -489,6 +514,13 @@ impl WardrobeClient {
     pub fn execute_bson_document(&self, command_document: BsonDocument) -> Result<BsonDocument> {
         match &self.backend {
             ClientBackend::Local(engine) => engine.execute_bson_document(command_document),
+            ClientBackend::Distributed(client) => {
+                let bytes = bson::to_vec(&command_document).map_err(|error| {
+                    Error::new(ErrorKind::InvalidData, error.to_string())
+                })?;
+                let result = client.execute_bson(&bytes)?;
+                bson::from_slice(&result).map_err(|error| Error::new(ErrorKind::InvalidData, error.to_string()))
+            }
             ClientBackend::Remote(_) => Err(Error::new(
                 ErrorKind::Unsupported,
                 "Remote Wardrobe transport does not support native BSON execution",
@@ -501,8 +533,10 @@ impl WardrobeClient {
     /// Local clients keep their engine until this handle is dropped. In-flight
     /// remote requests finish, and later commands fail because the pool is closed.
     pub fn shutdown(&self) {
-        if let ClientBackend::Remote(client) = &self.backend {
-            client.shutdown();
+        match &self.backend {
+            ClientBackend::Remote(client) => client.shutdown(),
+            ClientBackend::Distributed(client) => client.shutdown(),
+            ClientBackend::Local(_) => {}
         }
     }
 
@@ -513,6 +547,10 @@ impl WardrobeClient {
     pub fn close_checked(self) -> Result<()> {
         match self.backend {
             ClientBackend::Local(engine) => engine.close_checked(),
+            ClientBackend::Distributed(client) => {
+                client.shutdown();
+                Ok(())
+            }
             ClientBackend::Remote(client) => {
                 client.shutdown();
                 Ok(())

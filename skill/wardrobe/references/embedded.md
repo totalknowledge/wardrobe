@@ -43,6 +43,7 @@ let engine = WardrobeEngine::open_with_config(config)?;
 
 Notes:
 - `WardrobeEngine::open` does **not** read global config files or install a global application logger.
+- `wardrobe_embedded::WardrobeClient` opening a local path **does** read `{root}/wardrobe.toml` `[distributed]` when present. Phase I strategies are `validate_on_read` and `write_around`. Unconfigured drawers remain local-only.
 - `WardrobeEngine::new` is deprecated; always use `open`, `open_with_config`, or `builder()`.
 
 ## Access Modes, Shared Readers & Locking

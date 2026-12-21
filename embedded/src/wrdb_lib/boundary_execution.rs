@@ -444,6 +444,7 @@ pub(super) fn commit_transaction_session(
     };
 
     let touched_drawers = active.session.touched_drawers.clone();
+    let operations = active.session.operations.clone();
     let catalog_schema = active.catalog_schema;
     let commit_result = match &active.target {
         TransactionTarget::Root => active
@@ -454,6 +455,7 @@ pub(super) fn commit_transaction_session(
             .commit_to(db, WardrobeEngine::apply_wal_operations),
     };
     commit_result?;
+    engine.bump_committed_transaction(&operations, &touched_drawers)?;
 
     if let Some((database_name, schema_name, schema_path)) = catalog_schema {
         for drawer_name in touched_drawers {
@@ -761,6 +763,14 @@ impl command_dispatch::BoundaryCommandExecutor for WardrobeEngine {
 
     fn cached_drawer_count(&self) -> Result<usize> {
         WardrobeEngine::cached_drawer_count(self)
+    }
+
+    fn revision_status(&self, path: Option<&str>) -> Result<Value> {
+        self.revision_status(path)
+    }
+
+    fn cache_status(&self, path: Option<&str>) -> Result<Value> {
+        self.cache_status(path)
     }
 
     fn backup_archive(&self, source_path: &str) -> Result<BackupArchive> {

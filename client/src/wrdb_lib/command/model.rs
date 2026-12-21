@@ -213,6 +213,8 @@ impl CommandAccess {
     pub const STATUS_PATH: Self = Self::new("status", AccessMode::ReadOnly);
     pub const STATUS_DRAWER_NAMES: Self = Self::new("status", AccessMode::ReadOnly);
     pub const STATUS_CACHED_DRAWER_COUNT: Self = Self::new("status", AccessMode::ReadOnly);
+    pub const STATUS_REVISIONS: Self = Self::new("status", AccessMode::ReadOnly);
+    pub const STATUS_CACHE: Self = Self::new("status", AccessMode::ReadOnly);
     pub const EXECUTE: Self = Self::new("execute", AccessMode::ReadWrite);
     pub const EXECUTE_IN_SCOPE: Self = Self::new("execute_in_scope", AccessMode::ReadWrite);
     pub const EXECUTE_FOR_TENANT: Self = Self::new("execute_for_tenant", AccessMode::ReadWrite);
@@ -2028,6 +2030,8 @@ pub struct OperationOptions {
     pub page: Option<usize>,
     pub page_size: Option<usize>,
     pub include_diagnostics: Option<bool>,
+    pub if_source_id: Option<String>,
+    pub if_revision: Option<u64>,
 }
 
 impl OperationOptions {
@@ -2118,6 +2122,16 @@ impl OperationOptions {
         self
     }
 
+    pub fn if_source_id(mut self, source_id: impl Into<String>) -> Self {
+        self.if_source_id = Some(source_id.into());
+        self
+    }
+
+    pub fn if_revision(mut self, revision: u64) -> Self {
+        self.if_revision = Some(revision);
+        self
+    }
+
     pub fn from_json(value: Value) -> Result<Self> {
         let Value::Object(fields) = value else {
             return Err(Error::new(
@@ -2174,6 +2188,12 @@ impl OperationOptions {
                 "page_size" => options.page_size = Some(expect_usize(&key, &value)?),
                 "include_diagnostics" => {
                     options.include_diagnostics = Some(expect_bool(&key, &value)?)
+                }
+                "if_source_id" | "ifSourceId" => {
+                    options.if_source_id = Some(expect_string(&key, &value)?);
+                }
+                "if_revision" | "ifRevision" => {
+                    options.if_revision = Some(expect_u64(&key, &value)?);
                 }
                 other => {
                     return Err(Error::new(
@@ -2418,6 +2438,7 @@ pub enum ReadResult {
     Record(Option<DocumentValue>),
     Pointers(Vec<String>),
     Exists(bool),
+    Unchanged { source_id: String, revision: u64 },
 }
 
 impl ReadResult {
@@ -2453,6 +2474,15 @@ impl ReadResult {
             }
             Self::Exists(exists) => {
                 document.insert("Exists", Bson::Boolean(*exists));
+            }
+            Self::Unchanged {
+                source_id,
+                revision,
+            } => {
+                let mut unchanged = Document::new();
+                unchanged.insert("source_id", source_id.clone());
+                unchanged.insert("revision", *revision as i64);
+                document.insert("Unchanged", Bson::Document(unchanged));
             }
         }
         Ok(Bson::Document(document))
@@ -2519,6 +2549,37 @@ impl ReadResult {
                     "ReadResult::Exists must be a BSON boolean",
                 )),
             },
+            "Unchanged" => {
+                let Bson::Document(mut unchanged) = inner else {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "ReadResult::Unchanged must be a BSON document",
+                    ));
+                };
+                let source_id = take_required_bson_field(&mut unchanged, "source_id", "Unchanged")?;
+                let revision = take_required_bson_field(&mut unchanged, "revision", "Unchanged")?;
+                reject_extra_bson_fields(&unchanged, "Unchanged")?;
+                let Bson::String(source_id) = source_id else {
+                    return Err(Error::new(
+                        ErrorKind::InvalidData,
+                        "ReadResult::Unchanged.source_id must be a string",
+                    ));
+                };
+                let revision = match revision {
+                    Bson::Int64(value) if value >= 0 => value as u64,
+                    Bson::Int32(value) if value >= 0 => value as u64,
+                    _ => {
+                        return Err(Error::new(
+                            ErrorKind::InvalidData,
+                            "ReadResult::Unchanged.revision must be a non-negative integer",
+                        ));
+                    }
+                };
+                Ok(Self::Unchanged {
+                    source_id,
+                    revision,
+                })
+            }
             other => Err(Error::new(
                 ErrorKind::InvalidData,
                 format!("Unsupported ReadResult variant '{other}'"),
@@ -2541,6 +2602,15 @@ fn expect_string(key: &str, value: &Value) -> Result<String> {
         Error::new(
             ErrorKind::InvalidInput,
             format!("operation option '{key}' must be a string"),
+        )
+    })
+}
+
+fn expect_u64(key: &str, value: &Value) -> Result<u64> {
+    value.as_u64().ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            format!("operation option '{key}' must be an unsigned integer"),
         )
     })
 }
@@ -2908,6 +2978,14 @@ pub enum StatusRequest {
     },
     DrawerNames,
     CachedDrawerCount,
+    Revisions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
+    Cache {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
 }
 
 impl StatusRequest {
@@ -2922,6 +3000,8 @@ impl StatusRequest {
             Self::Path { .. } => CommandAccess::STATUS_PATH,
             Self::DrawerNames => CommandAccess::STATUS_DRAWER_NAMES,
             Self::CachedDrawerCount => CommandAccess::STATUS_CACHED_DRAWER_COUNT,
+            Self::Revisions { .. } => CommandAccess::STATUS_REVISIONS,
+            Self::Cache { .. } => CommandAccess::STATUS_CACHE,
         }
     }
 
@@ -2969,6 +3049,18 @@ impl StatusRequest {
 
     pub fn cached_drawer_count() -> TypedStatusRequest<usize> {
         TypedStatusRequest::new(Self::CachedDrawerCount)
+    }
+
+    pub fn revisions(path: Option<impl Into<String>>) -> TypedStatusRequest<Value> {
+        TypedStatusRequest::new(Self::Revisions {
+            path: path.map(Into::into),
+        })
+    }
+
+    pub fn cache(path: Option<impl Into<String>>) -> TypedStatusRequest<Value> {
+        TypedStatusRequest::new(Self::Cache {
+            path: path.map(Into::into),
+        })
     }
 }
 
@@ -4129,6 +4221,21 @@ impl ReadResult {
             Self::Exists(exists) => {
                 root.insert("Exists".to_string(), DocumentValue::Bool(*exists));
             }
+            Self::Unchanged {
+                source_id,
+                revision,
+            } => {
+                let mut body = DocumentMap::new();
+                body.insert(
+                    "source_id".to_string(),
+                    DocumentValue::String(source_id.clone()),
+                );
+                body.insert(
+                    "revision".to_string(),
+                    DocumentValue::Int64(*revision as i64),
+                );
+                root.insert("Unchanged".to_string(), DocumentValue::Object(body));
+            }
         }
         Ok(DocumentValue::Object(root))
     }
@@ -4799,6 +4906,8 @@ client_key = "client.key"
             StatusRequest::Storage,
             StatusRequest::path("catalog/public/book").into_request(),
             StatusRequest::DrawerNames,
+            StatusRequest::revisions(None::<String>).into_request(),
+            StatusRequest::cache(None::<String>).into_request(),
         ] {
             assert_access(&Command::Status(request), AccessMode::ReadOnly);
         }
@@ -5256,6 +5365,16 @@ client_key = "client.key"
         assert_eq!(
             StatusRequest::cached_drawer_count().into_request(),
             StatusRequest::CachedDrawerCount
+        );
+        assert_eq!(
+            StatusRequest::revisions(Some("shop/public/book")).into_request(),
+            StatusRequest::Revisions {
+                path: Some("shop/public/book".to_string())
+            }
+        );
+        assert_eq!(
+            StatusRequest::cache(None::<String>).into_request(),
+            StatusRequest::Cache { path: None }
         );
 
         let databases = json!([{

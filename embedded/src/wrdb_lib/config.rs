@@ -482,7 +482,13 @@ struct RawWardrobeConfig {
     transactions: Option<RawTransactionConfig>,
     security: Option<RawSecurityConfig>,
     logging: Option<RawLoggingConfig>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    distributed: Option<IgnoredDistributedConfig>,
 }
+
+#[derive(Debug, Default, Deserialize)]
+struct IgnoredDistributedConfig {}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

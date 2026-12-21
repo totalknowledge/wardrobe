@@ -104,6 +104,8 @@ export type StatusRequest =
   | 'Storage'
   | 'DrawerNames'
   | 'CachedDrawerCount'
+  | { Revisions: { path?: string | null } }
+  | { Cache: { path?: string | null } }
   | { Bays: { wardrobe_name: string } }
   | { Drawers: { wardrobe_name: string; bay_name: string | null } }
   | { Wal: { wardrobe_name?: string | null } }
