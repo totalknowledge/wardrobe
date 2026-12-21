@@ -120,3 +120,33 @@ Current parity baseline:
 - The Index Mutation phase exercises the shared ISBN index lifecycle (`books.isbn`) for each target.
 
 The Markdown report includes operations per second, mean latency, p95 latency, p99 latency, and final storage footprint in bytes.
+
+## Lifecycle and connection pooling
+
+Compare stateless versus persistent local and C ABI handles, and remote pool size 1 versus 4:
+
+```bash
+cargo run -p wardrobe-benchmark -- --lifecycle-pooling
+```
+
+The report records environment, durability, pool configuration, connection opens, throughput, latency percentiles, resident memory, and errors. It does not claim a speedup unless the table shows one.
+
+Measured debug sample on Linux x86_64 with 4 logical CPUs, default durability, 200 operations, and 0 errors:
+
+| Workload | Throughput ops/s | p50 ms | p95 ms | p99 ms | Conn opens | RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| local-stateless-ro | 4471.7 | 0.207 | 0.239 | 0.287 | 0 | 33188 |
+| local-persistent-ro | 95842.4 | 0.009 | 0.009 | 0.021 | 0 | 33636 |
+| local-stateless-rw | 309.9 | 3.059 | 5.088 | 9.450 | 0 | 34080 |
+| local-persistent-rw | 7151.2 | 0.105 | 0.133 | 0.239 | 0 | 34152 |
+| c-abi-stateless-ro | 135.6 | 6.987 | 10.048 | 12.369 | 0 | 34840 |
+| c-abi-persistent-ro | 556.9 | 1.758 | 1.846 | 1.911 | 0 | 34840 |
+| c-abi-stateless-rw | 78.2 | 13.062 | 14.402 | 14.885 | 0 | 34840 |
+| c-abi-persistent-rw | 7693.9 | 0.125 | 0.155 | 0.165 | 0 | 34904 |
+| remote-ro-pool1-c1 | 260.1 | 3.680 | 5.024 | 5.404 | 1 | 36944 |
+| remote-ro-pool1-c4 | 268.6 | 14.570 | 15.387 | 18.116 | 1 | 37172 |
+| remote-ro-pool4-c4 | 267.0 | 14.634 | 17.852 | 20.113 | 4 | 40160 |
+| remote-rw-pool1-c1 | 3002.2 | 0.297 | 0.350 | 0.507 | 1 | 39436 |
+| remote-rw-pool4-c4 | 6166.0 | 0.466 | 0.676 | 8.372 | 4 | 38576 |
+
+These numbers are a recorded baseline for this environment. Later runs should be compared against the same command and configuration.

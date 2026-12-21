@@ -2,11 +2,13 @@
 
 mod config;
 mod engine;
+mod lifecycle;
 mod report;
 mod targets;
 mod utils;
 
 pub use config::{BenchmarkConfig, LibraryProfile, ParseOutcome, print_help};
+pub use lifecycle::{lifecycle_pooling_requested, run_lifecycle_pooling_benchmark};
 pub use engine::{PhaseName, PhaseRecorder, ProgressReporter, TargetSpec, run_benchmark};
 pub use report::{BenchmarkReport, PhaseMetrics, TargetReport};
 

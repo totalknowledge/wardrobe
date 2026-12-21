@@ -7,17 +7,19 @@ use std::path::Path;
 pub use crate as wardrobe_embedded;
 pub use wardrobe_client::{
     AccessMode, AccessModeError, AlterRequest, BackupArchive, BackupArchiveFile, BatchResult,
-    Binary, BinarySubtype, Bson, BsonDocument, CheckEntry, CheckReport, Command, CommandAccess,
-    CommandResult, CompactMode, CompactRequest, ConnectionTarget, CreateRequest, CreateResult,
-    DEFAULT_NETWORK_PORT, DeleteResult, DocumentMap, DocumentValue, DrawerInspectionMetrics,
-    DriverKind, DropRequest, FilterInput, InspectResult, IntoBayName, NormalizedPayload, OperationFilter,
-    OperationOptions, OrderDirection, PROTOCOL_MAGIC, PaginatedReadResult, PaginationMetadata,
-    PayloadEncoding, PayloadInput, PermissionRequest, PermissionScopeDescriptor, ProtocolFrame,
-    ProtocolOpcode, QueryModifiers, ReadResult, RestoreReport, ReturnShape, StatusRequest,
-    StatusRequestOutput, StorageCoordinate, StorageDiagnosis, StorageInventory, StorageLocator,
-    StorageScope, TransactionResult, TransactionStatus, TypedStatusRequest, UpsertResult,
-    VacuumReport, WalVerification, bson, detect_payload_encoding, normalize_filter_bytes,
-    normalize_payload_bytes, normalized_payload_to_json_value, parse_json_str,
+    Binary, BinarySubtype, Bson, BsonDocument, CheckEntry, CheckReport, ClientPoolConfig, Command,
+    CommandAccess, CommandResult, CompactMode, CompactRequest, ConnectionTarget, CreateRequest,
+    CreateResult, DEFAULT_ACQUISITION_TIMEOUT, DEFAULT_CONNECT_TIMEOUT, DEFAULT_IO_TIMEOUT,
+    DEFAULT_MAX_CONNECTIONS, DEFAULT_NETWORK_PORT, DeleteResult, DocumentMap, DocumentValue,
+    DrawerInspectionMetrics, DriverKind, DropRequest, FilterInput, InspectResult, IntoBayName,
+    NormalizedPayload, OperationFilter, OperationOptions, OrderDirection, PROTOCOL_MAGIC,
+    PaginatedReadResult, PaginationMetadata, PayloadEncoding, PayloadInput, PermissionRequest,
+    PermissionScopeDescriptor, ProtocolFrame, ProtocolOpcode, QueryModifiers, ReadResult,
+    RestoreReport, ReturnShape, StatusRequest, StatusRequestOutput, StorageCoordinate,
+    StorageDiagnosis, StorageInventory, StorageLocator, StorageScope, TransactionResult,
+    TransactionStatus, TypedStatusRequest, UpsertResult, VacuumReport, WalVerification, bson,
+    detect_payload_encoding, normalize_filter_bytes, normalize_payload_bytes,
+    normalized_payload_to_json_value, parse_json_str,
 };
 
 #[doc(hidden)]
@@ -59,7 +61,10 @@ macro_rules! expect_client_result {
             CommandResult::$variant(value) => Ok(value),
             _ => Err(Error::new(
                 ErrorKind::InvalidData,
-                concat!("Wardrobe returned an unexpected result for ", stringify!($variant)),
+                concat!(
+                    "Wardrobe returned an unexpected result for ",
+                    stringify!($variant)
+                ),
             )),
         }
     };
@@ -82,10 +87,43 @@ impl WardrobeClient {
         Self::open_with_tls(target, ClientTlsConfig::from_profile(profile)?)
     }
 
+    pub fn open_with_profile_and_mode(
+        target: impl AsRef<str>,
+        profile: impl AsRef<Path>,
+        access_mode: AccessMode,
+    ) -> Result<Self> {
+        Self::open_with_options(
+            target,
+            access_mode,
+            Some(ClientTlsConfig::from_profile(profile)?),
+        )
+    }
+
     pub fn open_with_options(
         target: impl AsRef<str>,
         access_mode: AccessMode,
         tls: Option<ClientTlsConfig>,
+    ) -> Result<Self> {
+        Self::open_with_options_and_pool(target, access_mode, tls, ClientPoolConfig::default())
+    }
+
+    pub fn open_with_pool(target: impl AsRef<str>, pool: ClientPoolConfig) -> Result<Self> {
+        Self::open_with_options_and_pool(target, AccessMode::default(), None, pool)
+    }
+
+    pub fn open_with_mode_and_pool(
+        target: impl AsRef<str>,
+        access_mode: AccessMode,
+        pool: ClientPoolConfig,
+    ) -> Result<Self> {
+        Self::open_with_options_and_pool(target, access_mode, None, pool)
+    }
+
+    pub fn open_with_options_and_pool(
+        target: impl AsRef<str>,
+        access_mode: AccessMode,
+        tls: Option<ClientTlsConfig>,
+        pool: ClientPoolConfig,
     ) -> Result<Self> {
         let target = ConnectionTarget::parse(target.as_ref())?;
         let backend = match &target {
@@ -111,20 +149,38 @@ impl WardrobeClient {
                             tls.client_cert,
                             tls.client_key,
                         );
-                        wardrobe_client::WardrobeClient::open_target(
+                        wardrobe_client::WardrobeClient::open_target_with_pool(
                             target.clone(),
                             access_mode,
                             Some((&config, &tls.server_name)),
+                            pool,
                         )?
                     }
-                    None => {
-                        wardrobe_client::WardrobeClient::open_target(target.clone(), access_mode, None)?
-                    }
+                    None => wardrobe_client::WardrobeClient::open_target_with_pool(
+                        target.clone(),
+                        access_mode,
+                        None,
+                        pool,
+                    )?,
                 };
                 ClientBackend::Remote(Box::new(remote))
             }
         };
         Ok(Self { target, backend })
+    }
+
+    pub fn pool_config(&self) -> Option<&ClientPoolConfig> {
+        match &self.backend {
+            ClientBackend::Local(_) => None,
+            ClientBackend::Remote(client) => Some(client.pool_config()),
+        }
+    }
+
+    pub fn connection_opens(&self) -> u64 {
+        match &self.backend {
+            ClientBackend::Local(_) => 0,
+            ClientBackend::Remote(client) => client.connection_opens(),
+        }
     }
 
     pub fn access_mode(&self) -> AccessMode {
@@ -166,7 +222,12 @@ impl WardrobeClient {
         )
     }
 
-    pub fn upsert_json<F, O>(&self, payload_json: &str, filter: F, options: O) -> Result<UpsertResult>
+    pub fn upsert_json<F, O>(
+        &self,
+        payload_json: &str,
+        filter: F,
+        options: O,
+    ) -> Result<UpsertResult>
     where
         F: FilterInput,
         O: Into<OperationOptions>,
@@ -267,14 +328,20 @@ impl WardrobeClient {
     where
         C: Into<CompactRequest>,
     {
-        expect_client_result!(self.execute_command(Command::Compact(request.into())), Compact)
+        expect_client_result!(
+            self.execute_command(Command::Compact(request.into())),
+            Compact
+        )
     }
 
     pub fn create<C>(&self, request: C) -> Result<CreateResult>
     where
         C: Into<CreateRequest>,
     {
-        expect_client_result!(self.execute_command(Command::Create(request.into())), Create)
+        expect_client_result!(
+            self.execute_command(Command::Create(request.into())),
+            Create
+        )
     }
 
     pub fn alter<A>(&self, request: A) -> Result<Value>
@@ -363,10 +430,7 @@ impl WardrobeClient {
     }
 
     pub fn batch(&self, commands: Vec<Command>) -> Result<BatchResult> {
-        expect_client_result!(
-            self.execute_command(Command::Batch { commands }),
-            Batch
-        )
+        expect_client_result!(self.execute_command(Command::Batch { commands }), Batch)
     }
 
     pub fn begin_transaction(&self) -> Result<WardrobeClientTransaction<'_>> {
@@ -432,12 +496,27 @@ impl WardrobeClient {
         }
     }
 
-    pub fn close(self) {}
+    /// Stop new remote acquisitions, wake waiters, and release idle connections.
+    ///
+    /// Local clients keep their engine until this handle is dropped. In-flight
+    /// remote requests finish, and later commands fail because the pool is closed.
+    pub fn shutdown(&self) {
+        if let ClientBackend::Remote(client) = &self.backend {
+            client.shutdown();
+        }
+    }
+
+    pub fn close(self) {
+        self.shutdown();
+    }
 
     pub fn close_checked(self) -> Result<()> {
         match self.backend {
             ClientBackend::Local(engine) => engine.close_checked(),
-            ClientBackend::Remote(_) => Ok(()),
+            ClientBackend::Remote(client) => {
+                client.shutdown();
+                Ok(())
+            }
         }
     }
 }

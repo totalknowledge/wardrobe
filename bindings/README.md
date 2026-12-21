@@ -13,7 +13,7 @@ Wardrobe clients open a local storage root or a remote connection based on the c
 
 Rust server-only applications can still use the standalone `wardrobe-client` crate. The JavaScript and Python clients load the native binding when opening a local target. Their remote TCP, mutual TLS, and Unix socket paths use the host language's socket APIs.
 
-Local clients accept direct paths, `wardrobe://local/path/to/data`, `wardrobe+file://path/to/data`, or `file://path/to/data`. Remote clients accept `wardrobe://host:port` with default port 24842 and `wardrobe+unix:///path/to/socket` where supported. Access defaults to `ReadWrite`. Local `ReadOnly` applies throughout the client's lifetime. Remote `ReadOnly` is currently unsupported and the client rejects it at open.
+Local clients accept direct paths, `wardrobe://local/path/to/data`, `wardrobe+file://path/to/data`, or `file://path/to/data`. Remote clients accept `wardrobe://host:port` with default port 24842 and `wardrobe+unix:///path/to/socket` where supported. Access defaults to `ReadWrite`. `ReadOnly` applies throughout a local or remote client's lifetime and rejects writes before dispatch. The server still enforces certificate authentication, storage access mode, and authorization.
 
 - [Rust lifecycle](../API.md#client-lifecycle)
 - [C declarations and ownership](c/README.md)

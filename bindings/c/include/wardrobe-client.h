@@ -22,8 +22,9 @@ typedef struct WardrobeCStatus {
 /* All input strings must be readable, NUL-terminated UTF-8 for the call.
  * Use a local path or URI as target. Pass NULL for profile for local access;
  * a profile path supplies credentials for certificate-authenticated TCP.
- * Local ReadOnly requires existing storage that is ready to read. Both local
- * modes acquire an exclusive storage lock. Remote access accepts ReadWrite.
+ * Local ReadOnly requires existing storage that is ready to read. Readers share
+ * a storage lock. Remote access accepts ReadWrite and ReadOnly. A remote
+ * ReadOnly handle rejects writes before they are sent.
  *
  * On success, open returns a caller-owned handle, valid until close. On failure
  * it returns NULL. Pass NULL for out_error to skip error details, or a writable
@@ -33,6 +34,15 @@ typedef struct WardrobeCStatus {
  */
 WardrobeCClient *wardrobe_open(const char *target, int access_mode,
                                const char *profile, char **out_error);
+
+/* Open a remote client with explicit pool limits. Local targets ignore the
+ * pool settings. Timeouts are milliseconds and must be greater than zero.
+ * max_connections must be greater than zero. NULL pool values are rejected.
+ */
+WardrobeCClient *wardrobe_open_with_pool(const char *target, int access_mode,
+                                         const char *profile, size_t max_connections,
+                                         uint64_t acquisition_timeout_ms,
+                                         uint64_t connect_timeout_ms, char **out_error);
 
 /* Execute one canonical JSON Command against a live handle. The result is a
  * JSON CommandResult or an object with an "error" field. NULL means no string

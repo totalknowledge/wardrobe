@@ -32,20 +32,23 @@ fn spawn_test_tcp_server(
     thread::spawn(move || serve_tcp_listener(listener, engine, connection_pool_limit))
 }
 
-fn write_command(stream: &mut TcpStream, command: &Command) {
+fn write_command(stream: &mut impl Write, command: &Command) {
     let payload = serde_json::to_vec(command).expect("command should serialize");
     ProtocolFrame::new(ProtocolOpcode::Command, payload)
         .write_to_stream(stream)
         .expect("command frame should write");
 }
 
-fn read_result(stream: &mut TcpStream) -> CommandResult {
+fn read_result(stream: &mut (impl std::io::Read + Write)) -> CommandResult {
     let response = ProtocolFrame::read_from_stream(stream).expect("result frame should read");
     assert_eq!(response.opcode, ProtocolOpcode::Result);
     serde_json::from_slice(&response.payload).expect("result should deserialize")
 }
 
-fn read_records(client: &WardrobeClient, filter: OperationFilter) -> Vec<wardrobe_embedded::DocumentValue> {
+fn read_records(
+    client: &WardrobeClient,
+    filter: OperationFilter,
+) -> Vec<wardrobe_embedded::DocumentValue> {
     match client
         .read(filter, None::<OperationOptions>)
         .expect("read should route")
@@ -56,7 +59,10 @@ fn read_records(client: &WardrobeClient, filter: OperationFilter) -> Vec<wardrob
     }
 }
 
-fn engine_read_records(engine: &WardrobeEngine, filter: OperationFilter) -> Vec<wardrobe_embedded::DocumentValue> {
+fn engine_read_records(
+    engine: &WardrobeEngine,
+    filter: OperationFilter,
+) -> Vec<wardrobe_embedded::DocumentValue> {
     match engine
         .read(filter, None::<OperationOptions>)
         .expect("read should succeed")
@@ -117,7 +123,10 @@ fn daemon_check_initializes_storage_directory_and_exits() {
 fn daemon_check_shares_read_only_storage_with_local_client() {
     let storage_directory = temp_storage_directory("check_shared_read_only");
     let directory = storage_directory.to_str().unwrap();
-    WardrobeEngine::open(directory).unwrap().close_checked().unwrap();
+    WardrobeEngine::open(directory)
+        .unwrap()
+        .close_checked()
+        .unwrap();
     let config = storage_directory.with_extension("toml");
     std::fs::write(
         &config,
@@ -322,28 +331,22 @@ fn tcp_connection_pool_limit_does_not_terminate_listener() {
         .set_read_timeout(Some(Duration::from_secs(2)))
         .expect("second client read timeout should be configured");
 
-    write_command(
-        &mut first,
-        &Command::Upsert {
-            payload: json!({ "_id": "first", "element": "Fire" }).into(),
-            filter: OperationFilter::drawer("gem"),
-            options: OperationOptions::default(),
-        },
-    );
+    write_command(&mut first, &Command::Upsert {
+        payload: json!({ "_id": "first", "element": "Fire" }).into(),
+        filter: OperationFilter::drawer("gem"),
+        options: OperationOptions::default(),
+    });
     assert!(matches!(read_result(&mut first), CommandResult::Upsert(_)));
 
     first
         .shutdown(Shutdown::Both)
         .expect("first stream should close");
 
-    write_command(
-        &mut second,
-        &Command::Upsert {
-            payload: json!({ "_id": "second", "element": "Water" }).into(),
-            filter: OperationFilter::drawer("gem"),
-            options: OperationOptions::default(),
-        },
-    );
+    write_command(&mut second, &Command::Upsert {
+        payload: json!({ "_id": "second", "element": "Water" }).into(),
+        filter: OperationFilter::drawer("gem"),
+        options: OperationOptions::default(),
+    });
     assert!(matches!(read_result(&mut second), CommandResult::Upsert(_)));
     second
         .shutdown(Shutdown::Both)
@@ -440,7 +443,8 @@ fn tcp_daemon_routes_scoped_commands_and_maintenance_frames() {
             payload: json!({
                 "_id": "scoped_fire",
                 "element": "Fire"
-            }).into(),
+            })
+            .into(),
             filter: OperationFilter::drawer("gem"),
             options: OperationOptions::default(),
         }),
@@ -679,6 +683,8 @@ fn run_returns_error_when_no_listeners_enabled() {
         tcp_bind: None,
         unix_socket: None,
         connection_pool_limit: None,
+        idle_timeout: None,
+        handshake_timeout: None,
         max_cached_drawers: None,
         wal_checkpoint_size_bytes: 1024 * 1024,
         wal_checkpoint_ops: 1000,
@@ -752,6 +758,8 @@ fn run_execution_with_check_only_flag() {
         tcp_bind: None,
         unix_socket: None,
         connection_pool_limit: None,
+        idle_timeout: None,
+        handshake_timeout: None,
         max_cached_drawers: None,
         wal_checkpoint_size_bytes: 1024 * 1024,
         wal_checkpoint_ops: 1000,
@@ -774,6 +782,8 @@ fn run_execution_unsupported_unix_platform_guard() {
         tcp_bind: None,
         unix_socket: Some(std::path::PathBuf::from("unsupported.sock")),
         connection_pool_limit: None,
+        idle_timeout: None,
+        handshake_timeout: None,
         max_cached_drawers: None,
         wal_checkpoint_size_bytes: 1024 * 1024,
         wal_checkpoint_ops: 1000,
@@ -848,7 +858,12 @@ fn tcp_daemon_routes_drawers_without_a_bay() {
         .expect("server thread should finish")
         .expect("server should finish cleanly");
 
-    assert!(storage_directory.join("garden").join("flowers.drw").is_file());
+    assert!(
+        storage_directory
+            .join("garden")
+            .join("flowers.drw")
+            .is_file()
+    );
     assert!(storage_directory.join("garden").join("trees.drw").is_file());
     assert!(
         storage_directory
@@ -857,5 +872,270 @@ fn tcp_daemon_routes_drawers_without_a_bay() {
             .join("flowers.drw")
             .is_file()
     );
+    let _ = std::fs::remove_dir_all(storage_directory);
+}
+
+#[test]
+fn tcp_idle_timeout_disconnects_and_releases_permit() {
+    let storage_directory = temp_storage_directory("tcp_idle_timeout_releases_permit");
+    let engine =
+        Arc::new(WardrobeEngine::open(storage_directory.to_string_lossy().as_ref()).unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
+    let address = listener.local_addr().expect("listener address should read");
+    listener
+        .set_nonblocking(true)
+        .expect("test listener should switch to nonblocking mode");
+    let server = {
+        let engine = Arc::clone(&engine);
+        thread::spawn(move || {
+            wardrobe_server::serve_tcp_listener_with_config(
+                listener,
+                engine,
+                Some(1),
+                wardrobe_server::ServerRuntimeConfig {
+                    profile_commands: false,
+                    idle_timeout: Some(Duration::from_millis(200)),
+                    handshake_timeout: Some(Duration::from_millis(200)),
+                },
+            )
+        })
+    };
+
+    let mut idle = TcpStream::connect(address).expect("idle client should connect");
+    write_command(&mut idle, &Command::Count {
+        filter: OperationFilter::drawer("gem"),
+        options: OperationOptions::default(),
+    });
+    assert_eq!(read_result(&mut idle), CommandResult::Count(0));
+    thread::sleep(Duration::from_millis(400));
+    idle.set_read_timeout(Some(Duration::from_secs(1)))
+        .expect("idle client timeout");
+    assert!(
+        ProtocolFrame::read_from_stream(&mut idle).is_err(),
+        "idle connection should close"
+    );
+
+    let mut recovered = TcpStream::connect(address).expect("recovered client should connect");
+    recovered
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("recovered timeout");
+    write_command(&mut recovered, &Command::Count {
+        filter: OperationFilter::drawer("gem"),
+        options: OperationOptions::default(),
+    });
+    assert_eq!(read_result(&mut recovered), CommandResult::Count(0));
+    recovered
+        .shutdown(Shutdown::Both)
+        .expect("recovered stream should close");
+
+    drop(engine);
+    let _ = server.join();
+    let _ = std::fs::remove_dir_all(storage_directory);
+}
+
+#[test]
+fn tcp_handshake_timeout_closes_silent_connection() {
+    let storage_directory = temp_storage_directory("tcp_handshake_timeout");
+    let engine =
+        Arc::new(WardrobeEngine::open(storage_directory.to_string_lossy().as_ref()).unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
+    let address = listener.local_addr().expect("listener address should read");
+    listener
+        .set_nonblocking(true)
+        .expect("test listener should switch to nonblocking mode");
+    let server = {
+        let engine = Arc::clone(&engine);
+        thread::spawn(move || {
+            wardrobe_server::serve_tcp_listener_with_config(
+                listener,
+                engine,
+                Some(1),
+                wardrobe_server::ServerRuntimeConfig {
+                    profile_commands: false,
+                    idle_timeout: None,
+                    handshake_timeout: Some(Duration::from_millis(150)),
+                },
+            )
+        })
+    };
+
+    let mut silent = TcpStream::connect(address).expect("silent client should connect");
+    silent
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("silent timeout");
+    thread::sleep(Duration::from_millis(300));
+    assert!(ProtocolFrame::read_from_stream(&mut silent).is_err());
+
+    let mut recovered = TcpStream::connect(address).expect("permit should recover");
+    recovered
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("recovered timeout");
+    write_command(&mut recovered, &Command::Count {
+        filter: OperationFilter::drawer("gem"),
+        options: OperationOptions::default(),
+    });
+    assert_eq!(read_result(&mut recovered), CommandResult::Count(0));
+    recovered
+        .shutdown(Shutdown::Both)
+        .expect("recovered stream should close");
+
+    drop(engine);
+    let _ = server.join();
+    let _ = std::fs::remove_dir_all(storage_directory);
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_idle_timeout_disconnects_and_releases_permit() {
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let storage_directory = temp_storage_directory("unix_idle_timeout");
+    std::fs::create_dir_all(&storage_directory).unwrap();
+    let engine =
+        Arc::new(WardrobeEngine::open(storage_directory.to_string_lossy().as_ref()).unwrap());
+    let socket_path = storage_directory.join("wardrobe.sock");
+    let listener = UnixListener::bind(&socket_path).expect("unix listener should bind");
+    listener
+        .set_nonblocking(true)
+        .expect("unix listener should switch to nonblocking mode");
+    let server = {
+        let engine = Arc::clone(&engine);
+        thread::spawn(move || {
+            wardrobe_server::serve_unix_listener_with_config(
+                listener,
+                engine,
+                Some(1),
+                wardrobe_server::ServerRuntimeConfig {
+                    profile_commands: false,
+                    idle_timeout: Some(Duration::from_millis(200)),
+                    handshake_timeout: Some(Duration::from_millis(200)),
+                },
+            )
+        })
+    };
+
+    let mut idle = UnixStream::connect(&socket_path).expect("idle unix client should connect");
+    write_command(&mut idle, &Command::Count {
+        filter: OperationFilter::drawer("gem"),
+        options: OperationOptions::default(),
+    });
+    assert_eq!(read_result(&mut idle), CommandResult::Count(0));
+    thread::sleep(Duration::from_millis(400));
+    idle.set_read_timeout(Some(Duration::from_secs(1)))
+        .expect("idle unix timeout");
+    assert!(ProtocolFrame::read_from_stream(&mut idle).is_err());
+
+    let mut recovered =
+        UnixStream::connect(&socket_path).expect("recovered unix client should connect");
+    recovered
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .expect("recovered unix timeout");
+    write_command(&mut recovered, &Command::Count {
+        filter: OperationFilter::drawer("gem"),
+        options: OperationOptions::default(),
+    });
+    assert_eq!(read_result(&mut recovered), CommandResult::Count(0));
+
+    drop(engine);
+    let _ = server.join();
+    let _ = std::fs::remove_dir_all(storage_directory);
+}
+
+#[test]
+fn remote_clients_enforce_read_only_and_server_write_denial() {
+    let storage_directory = temp_storage_directory("remote_access_modes");
+    let engine =
+        Arc::new(WardrobeEngine::open(storage_directory.to_string_lossy().as_ref()).unwrap());
+    engine
+        .upsert(
+            json!({"_id": "book-1", "title": "Remote"}),
+            OperationFilter::drawer("book"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = {
+        let engine = Arc::clone(&engine);
+        spawn_test_tcp_server(listener, engine, Some(4))
+    };
+
+    let reader =
+        WardrobeClient::open_with_mode(format!("wardrobe://{address}"), AccessMode::ReadOnly)
+            .unwrap();
+    assert_eq!(reader.access_mode(), AccessMode::ReadOnly);
+    assert_eq!(
+        reader
+            .count(OperationFilter::drawer("book"), None::<OperationOptions>)
+            .unwrap(),
+        1
+    );
+    let local_reject = reader
+        .upsert(
+            json!({"_id": "book-2"}),
+            OperationFilter::drawer("book"),
+            None::<OperationOptions>,
+        )
+        .unwrap_err();
+    assert!(local_reject.to_string().contains("ReadOnly"));
+
+    let writer = WardrobeClient::open(format!("wardrobe://{address}")).unwrap();
+    writer
+        .upsert(
+            json!({"_id": "book-2", "title": "Write"}),
+            OperationFilter::drawer("book"),
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    assert_eq!(
+        writer
+            .count(OperationFilter::drawer("book"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+    drop(reader);
+    drop(writer);
+    drop(engine);
+    let _ = server.join();
+    WardrobeEngine::open(storage_directory.to_string_lossy().as_ref())
+        .unwrap()
+        .close_checked()
+        .unwrap();
+
+    let read_only_engine = Arc::new(
+        WardrobeEngine::builder()
+            .directory(&storage_directory)
+            .access_mode(AccessMode::ReadOnly)
+            .open()
+            .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = {
+        let engine = Arc::clone(&read_only_engine);
+        spawn_test_tcp_server(listener, engine, Some(2))
+    };
+    let client = WardrobeClient::open(format!("wardrobe://{address}")).unwrap();
+    assert_eq!(client.access_mode(), AccessMode::ReadWrite);
+    let denied = client
+        .upsert(
+            json!({"_id": "book-3"}),
+            OperationFilter::drawer("book"),
+            None::<OperationOptions>,
+        )
+        .unwrap_err();
+    assert!(
+        denied.to_string().contains("ReadOnly") || denied.to_string().contains("read"),
+        "{denied}"
+    );
+    assert_eq!(
+        client
+            .count(OperationFilter::drawer("book"), None::<OperationOptions>)
+            .unwrap(),
+        2
+    );
+    drop(client);
+    drop(read_only_engine);
+    let _ = server.join();
     let _ = std::fs::remove_dir_all(storage_directory);
 }

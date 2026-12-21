@@ -22,6 +22,48 @@ function relationshipRequest(drawerName, fieldName, targetDrawer) {
   };
 }
 
+const READ_OPERATIONS = new Set(['read', 'inspect', 'count', 'backup', 'status']);
+const WRITE_OPERATIONS = new Set([
+  'upsert',
+  'delete',
+  'create',
+  'alter',
+  'drop',
+  'compact',
+  'restore',
+  'grant',
+  'revoke',
+  'begin_transaction',
+  'commit_transaction',
+  'rollback_transaction'
+]);
+
+function commandRequiresWrite(command) {
+  if (!command || typeof command !== 'object' || Array.isArray(command)) {
+    return true;
+  }
+  const entries = Object.entries(command);
+  if (entries.length !== 1) {
+    return true;
+  }
+  const [operation, payload] = entries[0];
+  if (READ_OPERATIONS.has(operation)) {
+    return false;
+  }
+  if (WRITE_OPERATIONS.has(operation)) {
+    return true;
+  }
+  if (operation === 'execute' || operation === 'execute_in_scope'
+      || operation === 'execute_for_tenant' || operation === 'execute_in_transaction') {
+    return commandRequiresWrite(payload && payload.command);
+  }
+  if (operation === 'batch') {
+    const commands = payload && payload.commands;
+    return !Array.isArray(commands) || commands.some((item) => commandRequiresWrite(item));
+  }
+  return true;
+}
+
 function writeFrame(socket, opcode, payloadStr) {
   const payload = Buffer.from(payloadStr, 'utf8');
   const header = Buffer.alloc(7);
@@ -68,7 +110,9 @@ function sendCommand(socket, command) {
               reject(new Error(`Failed to deserialize Wardrobe command result: ${err.message}`));
             }
           } else if (opcode === 0x03) { // Error
-            reject(new Error(responseStr));
+            const serverError = new Error(responseStr);
+            serverError.wardrobeServerError = true;
+            reject(serverError);
           } else {
             socket.destroy();
             reject(new Error(`Wardrobe server returned unexpected opcode: ${opcode}`));
@@ -271,25 +315,186 @@ function readClientProfile(profilePath) {
   };
 }
 
+const DEFAULT_MAX_CONNECTIONS = 1;
+const DEFAULT_ACQUISITION_TIMEOUT_MS = 30000;
+const DEFAULT_CONNECT_TIMEOUT_MS = 10000;
+const DEFAULT_IO_TIMEOUT_MS = 30000;
+const MAX_POOL_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
+function validatePoolTimeout(name, value) {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new TypeError(`Wardrobe client pool ${name} must be greater than zero`);
+  }
+  if (value > MAX_POOL_TIMEOUT_MS) {
+    throw new TypeError(`Wardrobe client pool ${name} must not exceed 24 hours`);
+  }
+  return value;
+}
+
+function normalizePoolConfig(pool = {}) {
+  const maxConnections = pool.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
+  if (!Number.isInteger(maxConnections) || maxConnections <= 0) {
+    throw new TypeError('Wardrobe client pool maxConnections must be greater than zero');
+  }
+  return {
+    maxConnections,
+    acquisitionTimeoutMs: validatePoolTimeout(
+      'acquisitionTimeoutMs',
+      pool.acquisitionTimeoutMs ?? DEFAULT_ACQUISITION_TIMEOUT_MS
+    ),
+    connectTimeoutMs: validatePoolTimeout(
+      'connectTimeoutMs',
+      pool.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
+    ),
+    ioTimeoutMs: validatePoolTimeout(
+      'ioTimeoutMs',
+      pool.ioTimeoutMs ?? DEFAULT_IO_TIMEOUT_MS
+    )
+  };
+}
+
+class RemoteConnectionPool {
+  constructor(target, tlsConfig, config) {
+    this.target = target;
+    this.tlsConfig = tlsConfig;
+    this.config = config;
+    this.idle = [];
+    this.openCount = 0;
+    this.closed = false;
+    this.waiters = [];
+    this.connectionOpens = 0;
+    this.ready = this.acquire().then((socket) => {
+      this.release(socket, true);
+    });
+  }
+
+  async acquire() {
+    const deadline = Date.now() + this.config.acquisitionTimeoutMs;
+    while (true) {
+      if (this.closed) {
+        throw new Error('Wardrobe client pool is closed');
+      }
+      const idle = this.idle.pop();
+      if (idle) {
+        return idle;
+      }
+      if (this.openCount < this.config.maxConnections) {
+        this.openCount += 1;
+        try {
+          const socket = await this.openSocket();
+          this.connectionOpens += 1;
+          if (this.closed) {
+            this.openCount = Math.max(0, this.openCount - 1);
+            socket.destroy();
+            this.notify();
+            throw new Error('Wardrobe client pool is closed');
+          }
+          return socket;
+        } catch (error) {
+          if (error && error.message === 'Wardrobe client pool is closed') {
+            throw error;
+          }
+          this.openCount -= 1;
+          this.notify();
+          throw error;
+        }
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error('Timed out waiting for a Wardrobe client pool connection');
+      }
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(new Error('Timed out waiting for a Wardrobe client pool connection'));
+        }, remaining);
+        this.waiters.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+  }
+
+  async openSocket() {
+    const address = this.target.kind === 'network'
+      ? { host: this.target.host.replace(/^\[|\]$/g, ''), port: this.target.port }
+      : { path: this.target.path };
+    const socket = this.tlsConfig === undefined
+      ? net.createConnection(address)
+      : tls.connect({
+          ...address,
+          servername: this.tlsConfig.serverName,
+          ca: fs.readFileSync(this.tlsConfig.caCert),
+          cert: fs.readFileSync(this.tlsConfig.clientCert),
+          key: fs.readFileSync(this.tlsConfig.clientKey),
+          rejectUnauthorized: true
+        });
+    const timeout = setTimeout(() => {
+      socket.destroy();
+    }, this.config.connectTimeoutMs);
+    try {
+      await waitForConnection(socket, this.tlsConfig === undefined ? 'connect' : 'secureConnect');
+    } finally {
+      clearTimeout(timeout);
+    }
+    socket.setTimeout(this.config.ioTimeoutMs);
+    socket.on('timeout', () => {
+      socket.destroy();
+    });
+    socket.on('error', () => {});
+    return socket;
+  }
+
+  release(socket, healthy) {
+    if (this.closed || !healthy || socket.destroyed) {
+      this.openCount = Math.max(0, this.openCount - 1);
+      socket.destroy();
+    } else {
+      this.idle.push(socket);
+    }
+    this.notify();
+  }
+
+  notify() {
+    const waiter = this.waiters.shift();
+    if (waiter) {
+      waiter();
+    }
+  }
+
+  close() {
+    this.closed = true;
+    const idle = this.idle;
+    this.idle = [];
+    this.openCount = Math.max(0, this.openCount - idle.length);
+    for (const socket of idle) {
+      socket.destroy();
+    }
+    const waiters = this.waiters.splice(0, this.waiters.length);
+    for (const waiter of waiters) {
+      waiter();
+    }
+  }
+}
+
 class WardrobeClient {
-  constructor(backend, local = false) {
+  constructor(backend, local = false, accessMode = 'read_write') {
     this.backend = backend;
     this.local = local;
+    this.accessModeValue = accessMode;
     this.commandQueue = Promise.resolve();
     this.closePromise = undefined;
-    if (!local) {
+    this.pinned = new Map();
+    if (!local && backend && typeof backend.on === 'function') {
       backend.on('error', () => {});
     }
   }
 
-  static async open(connectionString, { accessMode = 'read_write', tls: config, profile } = {}) {
+  static async open(connectionString, { accessMode = 'read_write', tls: config, profile, pool } = {}) {
     if (accessMode !== 'read_write' && accessMode !== 'read_only') {
       throw new TypeError('Invalid Wardrobe access mode. Expected read_only or read_write');
     }
     const target = classifyConnectionTarget(connectionString);
-    if (!target.requiresEmbeddedEngine && accessMode === 'read_only') {
-      throw new Error('Remote ReadOnly access is not supported');
-    }
     if (config !== undefined && profile !== undefined) {
       throw new TypeError('Specify one Wardrobe TLS configuration or certificate profile');
     }
@@ -298,31 +503,20 @@ class WardrobeClient {
     }
     if (target.requiresEmbeddedEngine) {
       const native = this.openLocal(connectionString.trim(), accessMode);
-      return new this(native, true);
+      return new this(native, true, accessMode);
     }
     if (profile !== undefined) {
       config = readClientProfile(profile);
     }
-    const address = target.kind === 'network'
-      ? { host: target.host.replace(/^\[|\]$/g, ''), port: target.port }
-      : { path: target.path };
-    if (config === undefined) {
-      const socket = net.createConnection(address);
-      const client = new this(socket);
-      await waitForConnection(socket, 'connect');
-      return client;
-    }
-    const socket = tls.connect({
-      ...address,
-      servername: config.serverName,
-      ca: fs.readFileSync(config.caCert),
-      cert: fs.readFileSync(config.clientCert),
-      key: fs.readFileSync(config.clientKey),
-      rejectUnauthorized: true
-    });
-    const client = new this(socket);
-    await waitForConnection(socket, 'secureConnect');
+    const poolConfig = normalizePoolConfig(pool);
+    const remotePool = new RemoteConnectionPool(target, config, poolConfig);
+    const client = new this(remotePool, false, accessMode);
+    await remotePool.ready;
     return client;
+  }
+
+  accessMode() {
+    return this.accessModeValue;
   }
 
   static openLocal(target, accessMode) {
@@ -346,11 +540,8 @@ class WardrobeClient {
     this.closePromise = this.commandQueue.then(() => {
       if (this.local) {
         backend.close();
-      } else if (!backend.closed) {
-        return new Promise((resolve) => {
-          backend.once('close', resolve);
-          backend.destroy();
-        });
+      } else if (backend && typeof backend.close === 'function') {
+        backend.close();
       }
     });
     return this.closePromise;
@@ -379,19 +570,67 @@ class WardrobeClient {
         }
         return JSON.parse(backend.execute(JSON.stringify(localCommand)));
       }
+      if (this.accessModeValue === 'read_only' && commandRequiresWrite(normalizedCommand)) {
+        throw new Error('command requires ReadWrite access but the configured mode is ReadOnly');
+      }
       if (containsBinaryValue(normalizedCommand)) {
         throw new Error('Remote Wardrobe transport does not support native binary payloads');
       }
-      if (backend.destroyed) {
-        throw backend.errored || new Error('Wardrobe connection is closed');
-      }
-      return sendCommand(backend, normalizedCommand);
+      return this.executeRemote(backend, normalizedCommand);
     });
     this.commandQueue = execution.then(
       () => undefined,
       () => undefined
     );
     return execution;
+  }
+
+  async executeRemote(pool, command) {
+    const transactionId = command?.execute_in_transaction?.transaction_id
+      || command?.commit_transaction?.transaction_id
+      || command?.rollback_transaction?.transaction_id;
+    const begin = Boolean(command?.begin_transaction);
+    const finish = Boolean(command?.commit_transaction || command?.rollback_transaction);
+    const pinned = transactionId ? this.pinned.get(transactionId) : undefined;
+    if (transactionId) {
+      this.pinned.delete(transactionId);
+    }
+    const socket = pinned || await pool.acquire();
+    let healthy = true;
+    try {
+      const result = await sendCommand(socket, command);
+      if (begin && result?.transaction?.transaction_id) {
+        this.pinned.set(result.transaction.transaction_id, socket);
+        return result;
+      }
+      if (pinned && !finish) {
+        this.pinned.set(transactionId, socket);
+        return result;
+      }
+      pool.release(socket, true);
+      return result;
+    } catch (error) {
+      healthy = Boolean(error.wardrobeServerError);
+      if (pinned && healthy && !finish) {
+        this.pinned.set(transactionId, socket);
+      } else {
+        pool.release(socket, healthy);
+      }
+      if (!error.wardrobeServerError && error.message !== 'Wardrobe client is closed') {
+        const wrapped = new Error(
+          `Wardrobe remote operation outcome is unknown because the connection failed after transmission began: ${error.message}`
+        );
+        throw wrapped;
+      }
+      throw error;
+    }
+  }
+
+  poolConfig() {
+    if (this.local || !this.backend || !this.backend.config) {
+      return null;
+    }
+    return this.backend.config;
   }
 
   async executeJSON(commandJson) {
@@ -1187,6 +1426,10 @@ function normalizeOrderDirection(orderDirection) {
 }
 
 module.exports = {
+  DEFAULT_ACQUISITION_TIMEOUT_MS,
+  DEFAULT_CONNECT_TIMEOUT_MS,
+  DEFAULT_IO_TIMEOUT_MS,
+  DEFAULT_MAX_CONNECTIONS,
   DEFAULT_NETWORK_PORT,
   PACKAGE_NAME,
   PACKAGE_VERSION,

@@ -4,7 +4,10 @@ use std::env;
 use std::fs;
 use std::io;
 use std::process;
-use wardrobe_benchmark::{BenchmarkConfig, ParseOutcome, print_help, run_benchmark};
+use wardrobe_benchmark::{
+    BenchmarkConfig, ParseOutcome, lifecycle_pooling_requested, print_help, run_benchmark,
+    run_lifecycle_pooling_benchmark,
+};
 
 fn main() {
     if let Err(error) = run() {
@@ -14,7 +17,13 @@ fn main() {
 }
 
 fn run() -> io::Result<()> {
-    let config = match BenchmarkConfig::from_args(env::args().skip(1))? {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if lifecycle_pooling_requested(&args) {
+        let markdown = run_lifecycle_pooling_benchmark()?;
+        println!("{markdown}");
+        return Ok(());
+    }
+    let config = match BenchmarkConfig::from_args(args)? {
         ParseOutcome::Help => {
             print_help();
             return Ok(());

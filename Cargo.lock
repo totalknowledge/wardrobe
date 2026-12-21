@@ -4064,6 +4064,7 @@ dependencies = [
  "rustls-pemfile 2.2.0",
  "serde_json",
  "tokio",
+ "wardrobe-c",
  "wardrobe-embedded",
  "wardrobe-server",
 ]

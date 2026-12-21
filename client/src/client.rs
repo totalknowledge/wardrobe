@@ -1,6 +1,7 @@
 use crate::wrdb_lib::command::*;
 use crate::wrdb_lib::connection::{ConnectionTarget, DriverKind};
 use crate::wrdb_lib::driver::ClientDriver;
+use crate::wrdb_lib::pool::ClientPoolConfig;
 use serde_json::Value;
 use std::io::{Error, ErrorKind, Result};
 use std::path::Path;
@@ -8,6 +9,7 @@ use std::path::Path;
 pub struct WardrobeClient {
     target: ConnectionTarget,
     driver: ClientDriver,
+    access_mode: AccessMode,
 }
 
 macro_rules! expect_client_result {
@@ -41,41 +43,123 @@ impl WardrobeClient {
         )
     }
 
+    pub fn open_with_pool(
+        connection_string: impl AsRef<str>,
+        pool: ClientPoolConfig,
+    ) -> Result<Self> {
+        Self::open_with_pool_and_tls(connection_string, pool, None)
+    }
+
     pub fn open_target(
         target: ConnectionTarget,
         access_mode: AccessMode,
         tls: Option<(&ClientTlsConfig, &str)>,
     ) -> Result<Self> {
-        if access_mode == AccessMode::ReadOnly {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "remote ReadOnly access is not supported",
-            ));
-        }
+        Self::open_target_with_pool(target, access_mode, tls, ClientPoolConfig::default())
+    }
+
+    pub fn open_target_with_pool(
+        target: ConnectionTarget,
+        access_mode: AccessMode,
+        tls: Option<(&ClientTlsConfig, &str)>,
+        pool: ClientPoolConfig,
+    ) -> Result<Self> {
+        pool.validate()?;
         let driver = match tls {
             Some((config, server_name)) => {
-                ClientDriver::open_with_server_name(&target, Some(config), Some(server_name))?
+                ClientDriver::open_with_pool(&target, Some(config), Some(server_name), pool)?
             }
-            None => ClientDriver::open(&target)?,
+            None => ClientDriver::open_with_pool(&target, None, None, pool)?,
         };
-        Ok(Self { target, driver })
+        Ok(Self {
+            target,
+            driver,
+            access_mode,
+        })
     }
 
     pub fn open_with_tls(connection_string: impl AsRef<str>, tls: ClientTlsConfig) -> Result<Self> {
+        Self::open_with_pool_and_tls(connection_string, ClientPoolConfig::default(), Some(tls))
+    }
+
+    pub fn open_with_pool_and_tls(
+        connection_string: impl AsRef<str>,
+        pool: ClientPoolConfig,
+        tls: Option<ClientTlsConfig>,
+    ) -> Result<Self> {
         let target = ConnectionTarget::parse(connection_string.as_ref())?;
-        let driver = ClientDriver::open_with_tls(&target, Some(&tls))?;
-        Ok(Self { target, driver })
+        match tls {
+            Some(tls) => Self::open_target_with_pool(
+                target,
+                AccessMode::ReadWrite,
+                Some((&tls, "localhost")),
+                pool,
+            ),
+            None => Self::open_target_with_pool(target, AccessMode::ReadWrite, None, pool),
+        }
     }
 
     pub fn open_with_profile(
         connection_string: impl AsRef<str>,
         profile: impl AsRef<Path>,
     ) -> Result<Self> {
+        Self::open_with_profile_and_pool(connection_string, profile, ClientPoolConfig::default())
+    }
+
+    pub fn open_with_profile_and_pool(
+        connection_string: impl AsRef<str>,
+        profile: impl AsRef<Path>,
+        pool: ClientPoolConfig,
+    ) -> Result<Self> {
+        Self::open_with_profile_and_mode_and_pool(
+            connection_string,
+            profile,
+            AccessMode::ReadWrite,
+            pool,
+        )
+    }
+
+    pub fn open_with_mode_and_pool(
+        connection_string: impl AsRef<str>,
+        access_mode: AccessMode,
+        pool: ClientPoolConfig,
+    ) -> Result<Self> {
+        Self::open_target_with_pool(
+            ConnectionTarget::parse(connection_string.as_ref())?,
+            access_mode,
+            None,
+            pool,
+        )
+    }
+
+    pub fn open_with_profile_and_mode(
+        connection_string: impl AsRef<str>,
+        profile: impl AsRef<Path>,
+        access_mode: AccessMode,
+    ) -> Result<Self> {
+        Self::open_with_profile_and_mode_and_pool(
+            connection_string,
+            profile,
+            access_mode,
+            ClientPoolConfig::default(),
+        )
+    }
+
+    pub fn open_with_profile_and_mode_and_pool(
+        connection_string: impl AsRef<str>,
+        profile: impl AsRef<Path>,
+        access_mode: AccessMode,
+        pool: ClientPoolConfig,
+    ) -> Result<Self> {
         let target = ConnectionTarget::parse(connection_string.as_ref())?;
         let (tls, server_name) = ClientTlsConfig::load_profile(profile.as_ref())?;
-        let driver =
-            ClientDriver::open_with_server_name(&target, Some(&tls), server_name.as_deref())?;
-        Ok(Self { target, driver })
+        let server_name = server_name.unwrap_or_else(|| "localhost".to_string());
+        Self::open_target_with_pool(
+            target,
+            access_mode,
+            Some((&tls, server_name.as_str())),
+            pool,
+        )
     }
 
     pub fn connection_target(&self) -> &ConnectionTarget {
@@ -83,10 +167,11 @@ impl WardrobeClient {
     }
 
     pub fn access_mode(&self) -> AccessMode {
-        AccessMode::ReadWrite
+        self.access_mode
     }
 
     pub fn execute_command(&self, command: Command) -> Result<CommandResult> {
+        command.validate_access_mode(self.access_mode)?;
         self.driver.execute_command(command)
     }
 
@@ -133,10 +218,29 @@ impl WardrobeClient {
         })
     }
 
-    pub fn close(self) {}
+    /// Stop new pool acquisitions, wake waiters, and release idle connections.
+    ///
+    /// In-flight requests are allowed to finish. Their connections are discarded
+    /// when the lease returns. Later commands fail with `NotConnected`.
+    pub fn shutdown(&self) {
+        self.driver.close();
+    }
+
+    pub fn close(self) {
+        self.shutdown();
+    }
 
     pub fn close_checked(self) -> Result<()> {
+        self.shutdown();
         Ok(())
+    }
+
+    pub fn pool_config(&self) -> &ClientPoolConfig {
+        self.driver.pool_config()
+    }
+
+    pub fn connection_opens(&self) -> u64 {
+        self.driver.connection_opens()
     }
 
     pub fn driver_kind(&self) -> DriverKind {
@@ -302,7 +406,10 @@ impl WardrobeClient {
     where
         C: Into<CreateRequest>,
     {
-        expect_client_result!(self.execute_command(Command::Create(request.into())), Create)
+        expect_client_result!(
+            self.execute_command(Command::Create(request.into())),
+            Create
+        )
     }
 
     pub fn alter<A>(&self, request: A) -> Result<Value>
@@ -527,12 +634,9 @@ mod tests {
         assert_eq!(client.driver_kind(), DriverKind::UnixSocket);
         assert!(!client.requires_embedded_engine());
         assert!(client.uses_socket_transport());
-        assert_eq!(
-            client.connection_target(),
-            &ConnectionTarget::UnixSocket {
-                path: sock_path.clone()
-            }
-        );
+        assert_eq!(client.connection_target(), &ConnectionTarget::UnixSocket {
+            path: sock_path.clone()
+        });
 
         let res = client
             .upsert(
@@ -620,10 +724,22 @@ mod tests {
                     register_file_count: 0,
                 })),
             ),
-            ("alter", CommandResult::Alter(serde_json::json!({"status": "altered"}))),
-            ("drop", CommandResult::Drop(serde_json::json!({"status": "dropped"}))),
-            ("grant", CommandResult::Grant(serde_json::json!({"status": "granted"}))),
-            ("revoke", CommandResult::Revoke(serde_json::json!({"status": "revoked"}))),
+            (
+                "alter",
+                CommandResult::Alter(serde_json::json!({"status": "altered"})),
+            ),
+            (
+                "drop",
+                CommandResult::Drop(serde_json::json!({"status": "dropped"})),
+            ),
+            (
+                "grant",
+                CommandResult::Grant(serde_json::json!({"status": "granted"})),
+            ),
+            (
+                "revoke",
+                CommandResult::Revoke(serde_json::json!({"status": "revoked"})),
+            ),
             (
                 "status",
                 CommandResult::Status(serde_json::json!([{
@@ -633,19 +749,13 @@ mod tests {
                     "register_file_count": 2
                 }])),
             ),
-            ("status", CommandResult::Status(serde_json::json!(["public"]))),
             (
-                "execute",
-                CommandResult::Count(4),
+                "status",
+                CommandResult::Status(serde_json::json!(["public"])),
             ),
-            (
-                "execute_in_scope",
-                CommandResult::Count(5),
-            ),
-            (
-                "execute_for_tenant",
-                CommandResult::Count(6),
-            ),
+            ("execute", CommandResult::Count(4)),
+            ("execute_in_scope", CommandResult::Count(5)),
+            ("execute_for_tenant", CommandResult::Count(6)),
         ];
 
         let listener = UnixListener::bind(&sock_path).unwrap();
@@ -948,10 +1058,8 @@ mod tests {
         use crate::wrdb_lib::protocol::{ProtocolFrame, ProtocolOpcode};
         use std::os::unix::net::UnixListener;
 
-        let sock_path = std::env::temp_dir().join(format!(
-            "test_client_tx_{}.sock",
-            uuid::Uuid::new_v4()
-        ));
+        let sock_path =
+            std::env::temp_dir().join(format!("test_client_tx_{}.sock", uuid::Uuid::new_v4()));
         let listener = UnixListener::bind(&sock_path).unwrap();
         let handle = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
@@ -991,7 +1099,10 @@ mod tests {
         let tx1 = client.begin_transaction().unwrap();
         assert_eq!(tx1.transaction_id(), "tx-1");
         let step = tx1
-            .count(OperationFilter::drawer("books"), OperationOptions::default())
+            .count(
+                OperationFilter::drawer("books"),
+                OperationOptions::default(),
+            )
             .unwrap();
         assert_eq!(step, 2);
         let committed = tx1.commit().unwrap();

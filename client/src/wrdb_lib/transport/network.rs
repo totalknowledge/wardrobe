@@ -5,9 +5,10 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::Value;
 use std::fs;
 use std::io::{BufReader, Error, ErrorKind, Read, Result, Write};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 pub struct NetworkTransport {
     host: String,
@@ -31,8 +32,28 @@ impl NetworkTransport {
         tls: Option<&ClientTlsConfig>,
         server_name: Option<&str>,
     ) -> Result<Self> {
-        let stream = TcpStream::connect((host.as_str(), port))?;
+        Self::connect_with_timeouts(
+            host,
+            port,
+            tls,
+            server_name,
+            Duration::from_secs(10),
+            Duration::from_secs(30),
+        )
+    }
+
+    pub(crate) fn connect_with_timeouts(
+        host: String,
+        port: u16,
+        tls: Option<&ClientTlsConfig>,
+        server_name: Option<&str>,
+        connect_timeout: Duration,
+        io_timeout: Duration,
+    ) -> Result<Self> {
+        let stream = connect_tcp(&host, port, connect_timeout)?;
         stream.set_nodelay(true)?;
+        stream.set_read_timeout(Some(io_timeout))?;
+        stream.set_write_timeout(Some(io_timeout))?;
         let stream = match tls {
             Some(tls) => NetworkStream::Tls(Box::new(connect_tls(
                 stream,
@@ -63,30 +84,63 @@ impl NetworkTransport {
             ))
         })?;
 
-        ProtocolFrame::write_payload_to_stream_unflushed(
-            ProtocolOpcode::Command,
-            &payload,
-            &mut *stream,
-        )?;
-        let response = ProtocolFrame::read_from_stream(&mut *stream)?;
+        let mut transmitted = false;
+        let result = (|| {
+            ProtocolFrame::write_payload_to_stream_unflushed(
+                ProtocolOpcode::Command,
+                &payload,
+                &mut *stream,
+            )?;
+            transmitted = true;
+            let response = ProtocolFrame::read_from_stream(&mut *stream)?;
 
-        match response.opcode {
-            ProtocolOpcode::Result => serde_json::from_slice(&response.payload).map_err(|error| {
-                Error::new(
+            match response.opcode {
+                ProtocolOpcode::Result => {
+                    serde_json::from_slice(&response.payload).map_err(|error| {
+                        Error::new(
+                            ErrorKind::InvalidData,
+                            format!("Failed to deserialize Wardrobe command result: {error}"),
+                        )
+                    })
+                }
+                ProtocolOpcode::Error => Err(Error::new(
+                    ErrorKind::Other,
+                    String::from_utf8_lossy(&response.payload).into_owned(),
+                )),
+                ProtocolOpcode::Command => Err(Error::new(
                     ErrorKind::InvalidData,
-                    format!("Failed to deserialize Wardrobe command result: {error}"),
-                )
-            }),
-            ProtocolOpcode::Error => Err(Error::new(
-                ErrorKind::Other,
-                String::from_utf8_lossy(&response.payload).into_owned(),
-            )),
-            ProtocolOpcode::Command => Err(Error::new(
-                ErrorKind::InvalidData,
-                "Wardrobe server returned a command frame where a result was expected",
-            )),
+                    "Wardrobe server returned a command frame where a result was expected",
+                )),
+            }
+        })();
+
+        match result {
+            Ok(value) => Ok(value),
+            Err(error)
+                if transmitted
+                    && crate::wrdb_lib::transport::pool::is_transport_failure(&error) =>
+            {
+                Err(crate::wrdb_lib::transport::pool::ambiguous_outcome_error(
+                    error,
+                ))
+            }
+            Err(error) => Err(error),
         }
     }
+}
+
+fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream> {
+    let mut last_error = Error::new(
+        ErrorKind::InvalidInput,
+        format!("Wardrobe network target {host}:{port} did not resolve to an address"),
+    );
+    for address in (host, port).to_socket_addrs()? {
+        match TcpStream::connect_timeout(&address, timeout) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
 }
 
 impl Read for NetworkStream {
@@ -193,10 +247,7 @@ mod tests {
     use std::net::TcpListener;
     use std::thread::{self, JoinHandle};
 
-    fn spawn_response(
-        opcode: ProtocolOpcode,
-        payload: Vec<u8>,
-    ) -> (u16, JoinHandle<()>) {
+    fn spawn_response(opcode: ProtocolOpcode, payload: Vec<u8>) -> (u16, JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let handle = thread::spawn(move || {
@@ -217,11 +268,7 @@ mod tests {
     #[test]
     fn plain_transport_handles_result_and_protocol_errors() {
         let cases = [
-            (
-                ProtocolOpcode::Result,
-                br#"{"status":"ok"}"#.to_vec(),
-                None,
-            ),
+            (ProtocolOpcode::Result, br#"{"status":"ok"}"#.to_vec(), None),
             (
                 ProtocolOpcode::Error,
                 b"server rejected command".to_vec(),
@@ -241,8 +288,7 @@ mod tests {
 
         for (opcode, payload, expected_error) in cases {
             let (port, handle) = spawn_response(opcode, payload);
-            let transport =
-                NetworkTransport::connect("127.0.0.1".to_string(), port, None).unwrap();
+            let transport = NetworkTransport::connect("127.0.0.1".to_string(), port, None).unwrap();
             let result = transport.execute(&serde_json::json!({"op": "ping"}));
             match expected_error {
                 Some(kind) => assert_eq!(result.unwrap_err().kind(), kind),

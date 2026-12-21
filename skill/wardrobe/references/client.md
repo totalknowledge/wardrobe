@@ -74,7 +74,7 @@ Connection inspection helpers on `WardrobeClient`:
 
 ## Connection Lifecycle
 
-1. **Open once and reuse**: Each `WardrobeClient` holds a persistent TCP/Unix socket (with `TCP_NODELAY` on TCP) and its TLS authentication state, or a persistent local `WardrobeEngine` (with lock, catalog, cache, and WALs). Do not open/close a client per query.
+1. **Open once and reuse**: Each remote `WardrobeClient` holds a bounded connection pool (default one reusable connection, `TCP_NODELAY` on TCP) and its TLS authentication state, or a persistent local `WardrobeEngine` (with lock, catalog, cache, and WALs). Do not open/close a client per query. Configure the pool with `ClientPoolConfig` / `open_with_pool` / `wardrobe_open_with_pool`. Client pool size is independent of the server `--connection-pool-limit`.
 2. **Close cleanly**:
    - Rust: `client.close()` or drop releases resources; for local `WardrobeClient` from `wardrobe-embedded`, call `client.close_checked()?` to fsync and checkpoint WALs before releasing the lock.
    - Python: `with WardrobeClient.open(...) as client:` or `client.close()`.
@@ -84,7 +84,8 @@ Connection inspection helpers on `WardrobeClient`:
 
 ## Remote Constraints & Gotchas
 
-- **Remote `ReadOnly` is unsupported**: Opening any TCP or Unix-socket target with `AccessMode::ReadOnly` / `read_only` fails at open time (`ErrorKind::Unsupported` / `ValueError` / rejected promise). Remote clients always open in `ReadWrite` mode; server-side read/write permissions are enforced by `_wardrobe_access_control.json` and the server's configured `access_mode`.
+- **Remote `ReadOnly` is enforced before dispatch**: A TCP or Unix-socket client opened with `AccessMode::ReadOnly` / `read_only` can run reads, counts, inspects, status, and backups. Writes, mutating batches, and transactions fail locally with an access-mode error and are not sent. Client `ReadWrite` does not grant extra rights. Certificate profiles still authenticate the connection, and the server still enforces `_wardrobe_access_control.json` and its configured `access_mode`.
+- **Shutdown**: Remote `shutdown` / `close` stops new pool acquisitions, wakes waiters, and releases idle connections. In-flight requests finish, and later commands fail because the pool is closed. Rust handles can run commands from multiple threads. Python serializes one client with a lock. JavaScript and TypeScript keep a per-client command queue. C callers must serialize calls, including close, and must not use a handle after close.
 - **Wire framing is JSON-only over remote sockets**: Remote TCP/Unix frames carry binary headers (`PROTOCOL_MAGIC` `"WD"`, opcode `0x01` Command / `0x02` Result / `0x03` Error, big-endian `u32` payload length) with UTF-8 JSON payloads.
 - **No remote native BSON / binary payloads**: Calling `execute_bson` or sending native binary values over a remote client returns an explicit unsupported error (`ErrorKind::Unsupported` / `NotImplementedError` / rejected promise) rather than silently converting binary blobs to JSON.
 - **Access-control administration**: `create user`, `drop user`, `grant`, and `revoke` are intended for server-backed targets (`WardrobeClient` connected to `wardrobe-server`).

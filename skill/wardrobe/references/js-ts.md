@@ -59,7 +59,7 @@ const unixClient = await WardrobeClient.open('wardrobe+unix:///tmp/wardrobe.sock
 await local.close();
 ```
 
-- Opening a remote target with `{ accessMode: 'read_only' }` rejects.
+- Opening a remote target with `{ accessMode: 'read_only' }` succeeds. Writes then reject before the command is sent. Commands on one client run in submission order. `await client.close()` drains that queue, then releases the pool.
 - Passing `profile` or `tls` on a local or Unix target throws `TypeError`.
 
 ## Return Shapes, Status Arrays & `OperationOptions`

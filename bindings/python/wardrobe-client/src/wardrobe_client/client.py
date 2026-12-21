@@ -8,7 +8,49 @@ from .model import (
     normalize_payload_input,
     parse_json_str,
 )
-from .protocol import connect, connection_target, execute, read_profile
+from .protocol import (
+    ClientPoolConfig,
+    RemoteConnectionPool,
+    connection_target,
+    execute,
+    read_profile,
+)
+
+
+_READ_OPERATIONS = {"read", "inspect", "count", "backup", "status"}
+_WRITE_OPERATIONS = {
+    "upsert",
+    "delete",
+    "create",
+    "alter",
+    "drop",
+    "compact",
+    "restore",
+    "grant",
+    "revoke",
+    "begin_transaction",
+    "commit_transaction",
+    "rollback_transaction",
+}
+
+
+def _command_requires_write(command):
+    if not isinstance(command, dict) or len(command) != 1:
+        return True
+    operation, payload = next(iter(command.items()))
+    if operation in _READ_OPERATIONS:
+        return False
+    if operation in _WRITE_OPERATIONS:
+        return True
+    if operation in ("execute", "execute_in_scope", "execute_for_tenant", "execute_in_transaction"):
+        nested = payload.get("command") if isinstance(payload, dict) else None
+        return _command_requires_write(nested)
+    if operation == "batch":
+        commands = payload.get("commands") if isinstance(payload, dict) else None
+        if not isinstance(commands, list):
+            return True
+        return any(_command_requires_write(item) for item in commands)
+    return True
 
 
 def _contains_binary(value):
@@ -35,18 +77,28 @@ def _parse_optional_filter_json(filter_json):
 
 
 class WardrobeClient:
-    def __init__(self, sock):
+    def __init__(self, sock=None, pool=None, access_mode="read_write"):
         self._sock = sock
+        self._pool = pool
         self._engine = None
         self._lock = Lock()
+        self._pinned = {}
+        self._access_mode = access_mode
 
     @classmethod
-    def open(cls, connection_string, timeout=None, *, access_mode="read_write", tls=None, profile=None):
+    def open(
+        cls,
+        connection_string,
+        timeout=None,
+        *,
+        access_mode="read_write",
+        tls=None,
+        profile=None,
+        pool=None,
+    ):
         if access_mode not in ("read_write", "read_only"):
             raise ValueError("Invalid Wardrobe access mode. Expected read_only or read_write")
         kind, target = connection_target(connection_string)
-        if kind != "local" and access_mode == "read_only":
-            raise ValueError("Remote ReadOnly access is not supported")
         if tls is not None and profile is not None:
             raise ValueError("Specify one Wardrobe TLS configuration or certificate profile")
         if (tls is not None or profile is not None) and kind != "tcp":
@@ -55,29 +107,47 @@ class WardrobeClient:
         if kind == "local":
             from wardrobe_embedded._native import WardrobeEmbeddedEngine
 
-            return cls._from_engine(WardrobeEmbeddedEngine.open(target, access_mode))
+            return cls._from_engine(
+                WardrobeEmbeddedEngine.open(target, access_mode), access_mode
+            )
 
         if profile is not None:
             tls = read_profile(profile)
-        return cls(connect(kind, target, timeout, tls))
+        config = ClientPoolConfig.from_options(timeout, pool)
+        return cls(
+            pool=RemoteConnectionPool(kind, target, tls, config),
+            access_mode=access_mode,
+        )
 
     @classmethod
-    def _from_engine(cls, engine):
-        client = cls(None)
+    def _from_engine(cls, engine, access_mode="read_write"):
+        client = cls(None, access_mode=access_mode)
         client._engine = engine
         return client
+
+    def access_mode(self):
+        return self._access_mode
+
+    def pool_config(self):
+        if self._pool is None:
+            return None
+        return self._pool.config
 
     def close(self):
         with self._lock:
             engine, self._engine = self._engine, None
             sock, self._sock = self._sock, None
+            pool, self._pool = self._pool, None
+            self._pinned.clear()
             if engine is not None:
                 engine.close()
             if sock is not None:
                 sock.close()
+            if pool is not None:
+                pool.close()
 
     def __enter__(self):
-        if self._engine is None and self._sock is None:
+        if self._engine is None and self._sock is None and self._pool is None:
             raise RuntimeError("Wardrobe client is closed")
         return self
 
@@ -94,14 +164,18 @@ class WardrobeClient:
                 return json.loads(
                     self._engine.execute_json(json.dumps(normalized, separators=(",", ":")))
                 )
-            if self._sock is None or self._sock.fileno() == -1:
+            if self._pool is None:
                 raise RuntimeError("Wardrobe client is closed")
             normalized = normalize_payload_input(command)
+            if self._access_mode == "read_only" and _command_requires_write(normalized):
+                raise PermissionError(
+                    "command requires ReadWrite access but the configured mode is ReadOnly"
+                )
             if _contains_binary(normalized):
                 raise NotImplementedError(
                     "Remote Wardrobe transport does not support native binary payloads"
                 )
-            return execute(self._sock, normalized)
+            return self._execute_pooled(normalized)
 
     def execute_json(self, command_json):
         return self.execute(parse_json_str(command_json, allow_scalars=False))
@@ -114,11 +188,58 @@ class WardrobeClient:
         with self._lock:
             if self._engine is not None:
                 return self._engine.execute_bson(command_bson)
-            if self._sock is None or self._sock.fileno() == -1:
+            if self._pool is None:
                 raise RuntimeError("Wardrobe client is closed")
             raise NotImplementedError(
                 "Remote Wardrobe transport does not support native BSON execution"
             )
+
+    def _execute_pooled(self, command):
+        transaction_id = None
+        begin = False
+        finish = False
+        if isinstance(command, dict):
+            if "begin_transaction" in command:
+                begin = True
+            elif "execute_in_transaction" in command:
+                transaction_id = command["execute_in_transaction"].get("transaction_id")
+            elif "commit_transaction" in command:
+                transaction_id = command["commit_transaction"].get("transaction_id")
+                finish = True
+            elif "rollback_transaction" in command:
+                transaction_id = command["rollback_transaction"].get("transaction_id")
+                finish = True
+
+        pinned = self._pinned.pop(transaction_id, None) if transaction_id else None
+        sock = pinned if pinned is not None else self._pool.acquire()
+        healthy = True
+        try:
+            result = execute(sock, command)
+        except RuntimeError:
+            result = None
+            raise
+        except Exception:
+            healthy = False
+            raise
+        finally:
+            keep_pinned = healthy and (
+                begin
+                or (pinned is not None and not finish)
+            )
+            if begin and healthy:
+                transaction = result.get("transaction") if isinstance(result, dict) else None
+                started_id = (
+                    transaction.get("transaction_id") if isinstance(transaction, dict) else None
+                )
+                if started_id:
+                    self._pinned[started_id] = sock
+                else:
+                    self._pool.release(sock, True)
+            elif keep_pinned:
+                self._pinned[transaction_id] = sock
+            else:
+                self._pool.release(sock, healthy and sock.fileno() != -1)
+        return result
 
     def upsert(self, payload, filter=None, options=None):
         result = self.execute(

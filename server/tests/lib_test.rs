@@ -49,6 +49,29 @@ fn server_config_explicit_valid_flags() {
 }
 
 #[test]
+fn server_config_parses_idle_and_handshake_timeouts() {
+    let cfg = ServerConfig::from_args(vec![
+        "--idle-timeout-ms".to_string(),
+        "1500".to_string(),
+        "--handshake-timeout-ms".to_string(),
+        "800".to_string(),
+    ])
+    .unwrap();
+    assert_eq!(
+        cfg.idle_timeout,
+        Some(std::time::Duration::from_millis(1500))
+    );
+    assert_eq!(
+        cfg.handshake_timeout,
+        Some(std::time::Duration::from_millis(800))
+    );
+    assert!(
+        ServerConfig::from_args(vec!["--idle-timeout-ms".to_string(), "0".to_string()]).is_err()
+    );
+    assert!(ServerConfig::from_args(vec!["--handshake-timeout-ms".to_string()]).is_err());
+}
+
+#[test]
 fn server_config_application_logging_flags() {
     let args = vec![
         "--log-level".to_string(),
@@ -107,13 +130,10 @@ fn server_config_loads_first_positional_toml_file() {
     assert_eq!(cfg.wal_checkpoint_ops, 5);
     assert_eq!(cfg.logging.level, ApplicationLogLevel::Warn);
     assert_eq!(cfg.logging.format, ApplicationLogFormat::Json);
-    assert_eq!(
-        cfg.durability_policy,
-        DurabilityPolicy::Grouped {
-            commit_window_ms: 12,
-            max_batch_size: 34
-        }
-    );
+    assert_eq!(cfg.durability_policy, DurabilityPolicy::Grouped {
+        commit_window_ms: 12,
+        max_batch_size: 34
+    });
 }
 
 #[test]
@@ -423,9 +443,8 @@ fn issue_32_remote_batches_interactive_transactions_and_disconnect_auto_rollback
         .expect("system time should be after unix epoch")
         .as_nanos();
     let root = std::env::temp_dir().join(format!("wardrobe_server_issue_32_tx_{nanos}"));
-    let engine = Arc::new(
-        WardrobeEngine::open(&root.to_string_lossy()).expect("server engine should open"),
-    );
+    let engine =
+        Arc::new(WardrobeEngine::open(&root.to_string_lossy()).expect("server engine should open"));
 
     engine
         .upsert(

@@ -33,8 +33,8 @@
 <p>All input strings must be readable, NUL-terminated UTF-8 for the call.
 Use a local path or URI as target. Pass NULL for profile for local access;
 a profile path supplies credentials for certificate-authenticated TCP.
-Local ReadOnly requires existing storage that is ready to read. Both local
-modes acquire an exclusive storage lock. Remote access accepts ReadWrite.</p><p>On success, open returns a caller-owned handle, valid until close. On failure
+Local ReadOnly requires existing storage that is ready to read. Readers share
+a storage lock. Remote access accepts ReadWrite and ReadOnly. A remote ReadOnly handle rejects writes before they are sent.</p><p>On success, open returns a caller-owned handle, valid until close. On failure
 it returns NULL. Pass NULL for out_error to skip error details, or a writable
 pointer slot. Open sets that slot to NULL on success or an owned JSON error
 string on failure when available. Release an earlier error before reusing
@@ -222,8 +222,9 @@ Both helpers return NULL on failure, including missing or invalid strings.</p></
 <span class="cm">/* All input strings must be readable, NUL-terminated UTF-8 for the call.</span>
 <span class="cm"> * Use a local path or URI as target. Pass NULL for profile for local access;</span>
 <span class="cm"> * a profile path supplies credentials for certificate-authenticated TCP.</span>
-<span class="cm"> * Local ReadOnly requires existing storage that is ready to read. Both local</span>
-<span class="cm"> * modes acquire an exclusive storage lock. Remote access accepts ReadWrite.</span>
+<span class="cm"> * Local ReadOnly requires existing storage that is ready to read. Readers share</span>
+<span class="cm"> * a storage lock. Remote access accepts ReadWrite and ReadOnly. A remote</span>
+<span class="cm"> * ReadOnly handle rejects writes before they are sent.</span>
 <span class="cm"> *</span>
 <span class="cm"> * On success, open returns a caller-owned handle, valid until close. On failure</span>
 <span class="cm"> * it returns NULL. Pass NULL for out_error to skip error details, or a writable</span>

@@ -7816,19 +7816,14 @@ fn checked_close_checkpoints_root_and_routed_transactions() -> io::Result<()> {
 }
 
 #[test]
-fn client_reuses_remote_connection_and_rejects_read_only() {
+fn client_reuses_remote_connection_and_enforces_read_only() {
     use std::io::Read;
     use std::net::TcpListener;
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let uri = format!("wardrobe://{}", listener.local_addr().unwrap());
-    assert_eq!(
-        WardrobeClient::open_with_mode(&uri, AccessMode::ReadOnly)
-            .err()
-            .unwrap()
-            .kind(),
-        ErrorKind::Unsupported
-    );
+    let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let dispatched_clone = std::sync::Arc::clone(&dispatched);
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         stream
@@ -7836,6 +7831,7 @@ fn client_reuses_remote_connection_and_rejects_read_only() {
             .unwrap();
         for _ in 0..2 {
             let frame = wardrobe_embedded::ProtocolFrame::read_from_stream(&mut stream).unwrap();
+            dispatched_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             assert_eq!(frame.opcode, wardrobe_embedded::ProtocolOpcode::Command);
             assert_eq!(
                 serde_json::from_slice::<Command>(&frame.payload).unwrap(),
@@ -7850,15 +7846,60 @@ fn client_reuses_remote_connection_and_rejects_read_only() {
         }
         assert_eq!(stream.read(&mut [0]).unwrap(), 0);
     });
-    let client = WardrobeClient::open(&uri).unwrap();
+    let client = WardrobeClient::open_with_mode(&uri, AccessMode::ReadOnly).unwrap();
+    assert_eq!(client.access_mode(), AccessMode::ReadOnly);
     for _ in 0..2 {
         assert_eq!(
             client.execute_command(count_command("book")).unwrap(),
             CommandResult::Count(1)
         );
     }
+    assert_read_only_rejection(client.execute_command(delete_command("book")), "delete");
+    assert_eq!(dispatched.load(std::sync::atomic::Ordering::SeqCst), 2);
     client.close();
     server.join().unwrap();
+}
+
+#[test]
+fn local_client_handles_are_safe_for_concurrent_reads_and_checked_close() {
+    let database = TempDatabase::new("local_concurrent_client");
+    let writer = WardrobeClient::open(database.path.to_str().unwrap()).unwrap();
+    writer
+        .upsert(
+            json!({"_id": "book-1", "title": "Concurrent"}),
+            "book",
+            None::<OperationOptions>,
+        )
+        .unwrap();
+    writer.close_checked().unwrap();
+
+    let reader = Arc::new(
+        WardrobeClient::open_with_mode(database.path.to_str().unwrap(), AccessMode::ReadOnly)
+            .unwrap(),
+    );
+    let workers = (0..4)
+        .map(|_| {
+            let reader = Arc::clone(&reader);
+            thread::spawn(move || reader.count("book", None::<OperationOptions>).unwrap())
+        })
+        .collect::<Vec<_>>();
+    for worker in workers {
+        assert_eq!(worker.join().unwrap(), 1);
+    }
+    assert_read_only_rejection(
+        reader.upsert(json!({"_id": "book-2"}), "book", None::<OperationOptions>),
+        "upsert",
+    );
+    drop(reader);
+
+    let writer = WardrobeClient::open(database.path.to_str().unwrap()).unwrap();
+    assert_eq!(writer.count("book", None::<OperationOptions>).unwrap(), 1);
+    writer.close_checked().unwrap();
+    let reader =
+        WardrobeClient::open_with_mode(database.path.to_str().unwrap(), AccessMode::ReadOnly)
+            .unwrap();
+    assert_eq!(reader.count("book", None::<OperationOptions>).unwrap(), 1);
+    reader.close();
 }
 
 fn encode_bson_doc(document: &bson::Document) -> Vec<u8> {

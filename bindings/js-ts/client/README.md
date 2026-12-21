@@ -57,7 +57,9 @@ await inventory('wardrobe://127.0.0.1:24842', { profile: './profiles/admin/profi
 
 `open` and command failures reject their promises. Handle errors with `try/catch` or a rejection handler. A client runs commands in submission order. Close releases the connection or engine after queued commands finish and rejects subsequent commands.
 
-The default access mode is `read_write`. Remote `read_only` opens are rejected. `compact(request)` uses the canonical operation name. The existing `clean(request)` method remains available for callers that already use it.
+The default access mode is `read_write`. Remote `read_only` opens succeed and reject writes before they are sent. `compact(request)` uses the canonical operation name. The existing `clean(request)` method remains available for callers that already use it. A client runs commands in submission order. `close()` waits for queued commands, then releases idle connections and wakes pool waiters.
+
+Remote opens accept `pool: { maxConnections, acquisitionTimeoutMs, connectTimeoutMs, ioTimeoutMs }`. The default pool keeps one reusable connection. A client still runs commands in submission order.
 
 ## Native Binary Values and BSON
 

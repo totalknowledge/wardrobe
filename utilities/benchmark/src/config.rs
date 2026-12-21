@@ -443,6 +443,7 @@ impl LibraryProfile {
 
 pub fn print_help() {
     println!("wardrobe-benchmark");
+    println!("  --lifecycle-pooling             Compare persistent handles and bounded remote pools");
     println!(
         "  --targets <csv|all>             Targets: wardrobe-embedded,wardrobe-remote,sqlite,redb,rocksdb,mongodb,mysql,postgres,neo4j,surrealdb"
     );
