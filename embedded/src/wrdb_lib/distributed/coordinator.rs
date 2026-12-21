@@ -507,16 +507,64 @@ impl Inner {
             }
         }
 
-        match self.execute_remote(effective, command.clone()) {
-            Ok(result) => {
-                if let Ok(mut state) = self.state.lock() {
-                    state.remote_payload_reads = state.remote_payload_reads.saturating_add(1);
-                }
-                self.store_remote_result(cache_key, pointer, query_key, effective, &command, &result)?;
+        match self.fetch_payload_with_revision(effective, pointer.unwrap_or(cache_key), command.clone())
+        {
+            Ok((result, source_id, revision)) => {
+                self.store_remote_result(
+                    cache_key,
+                    pointer,
+                    query_key,
+                    &command,
+                    &result,
+                    &source_id,
+                    revision,
+                )?;
                 Ok(result)
             }
             Err(error) => self.offline_read(effective, cache_key, pointer, query_key, is_read, error),
         }
+    }
+
+    fn fetch_payload_with_revision(
+        &self,
+        effective: &EffectiveDrawerConfig,
+        revision_path: &str,
+        command: Command,
+    ) -> Result<(CommandResult, String, u64)> {
+        // Payload and revision are separate RPCs. A write between them can stamp
+        // an older record with a newer revision; later if_revision checks then
+        // treat the stale payload as current. Retry until both observations agree,
+        // and if writes keep landing, cache the payload under the earlier revision
+        // so the next validation still notices the remote change.
+        const ATTEMPTS: usize = 8;
+        let mut conservative = None;
+        for _ in 0..ATTEMPTS {
+            let before = self.remote_revision(effective, revision_path)?;
+            let result = self.execute_remote(effective, command.clone())?;
+            if let Ok(mut state) = self.state.lock() {
+                state.remote_payload_reads = state.remote_payload_reads.saturating_add(1);
+            }
+            let after = self.remote_revision(effective, revision_path)?;
+            if before == after {
+                return Ok((result, after.0, after.1));
+            }
+            conservative = Some((result, before.0, before.1));
+        }
+        conservative.ok_or_else(|| Error::other("remote payload fetch did not complete"))
+    }
+
+    fn remote_revision(
+        &self,
+        effective: &EffectiveDrawerConfig,
+        revision_path: &str,
+    ) -> Result<(String, u64)> {
+        let revisions = self.execute_remote(
+            effective,
+            Command::Status(StatusRequest::Revisions {
+                path: Some(revision_path.to_string()),
+            }),
+        )?;
+        Ok(revision_from_status(Some(&revisions), effective))
     }
 
     fn cached_after_validation(
@@ -573,23 +621,14 @@ impl Inner {
         cache_key: &str,
         pointer: Option<&str>,
         query_key: &str,
-        effective: &EffectiveDrawerConfig,
         command: &Command,
         result: &CommandResult,
+        source_id: &str,
+        revision: u64,
     ) -> Result<()> {
         if self.access_mode != AccessMode::ReadWrite {
             return Ok(());
         }
-        let revision_path = pointer.unwrap_or(cache_key);
-        let revisions = self
-            .execute_remote(
-                effective,
-                Command::Status(StatusRequest::Revisions {
-                    path: Some(revision_path.to_string()),
-                }),
-            )
-            .ok();
-        let (source_id, revision) = revision_from_status(revisions.as_ref(), effective);
         let mut state = self.lock_state()?;
         let incoming_revision = revision;
         {
@@ -603,43 +642,42 @@ impl Inner {
             if !drawer.source_id.is_empty() && drawer.source_id != source_id {
                 // Revisions from unrelated sources are not comparable; keep the newer observation.
             }
-            drawer.source_id = source_id.clone();
+            drawer.source_id = source_id.to_string();
             drawer.revision = incoming_revision;
             drawer.last_validated_unix_ms = now_unix_ms();
             drawer.requires_validation = false;
             match result {
                 CommandResult::Read(ReadResult::Record(Some(record))) => {
                     if let Some(pointer) = pointer {
-                        drawer.records.insert(
-                            pointer.to_string(),
-                            super::cache::CachedRecord {
-                                record: record.clone(),
-                                source_id: source_id.clone(),
-                                revision: incoming_revision,
-                                last_validated_unix_ms: now_unix_ms(),
-                                requires_validation: false,
-                            },
+                        insert_cached_record(
+                            drawer,
+                            pointer,
+                            record,
+                            source_id,
+                            incoming_revision,
                         );
                     }
                 }
                 CommandResult::Read(ReadResult::Record(None)) => {
                     if let Some(pointer) = pointer {
-                        drawer.records.remove(pointer);
+                        let keep_newer = drawer.records.get(pointer).is_some_and(|cached| {
+                            cached.source_id == source_id && cached.revision > incoming_revision
+                        });
+                        if !keep_newer {
+                            drawer.records.remove(pointer);
+                        }
                     }
                 }
                 CommandResult::Read(ReadResult::Records(records)) => {
                     for record in records {
                         if let Some(id) = record_id(record) {
                             let key = format!("{}:{id}", drawer_name_from_key(cache_key));
-                            drawer.records.insert(
-                                key,
-                                super::cache::CachedRecord {
-                                    record: record.clone(),
-                                    source_id: source_id.clone(),
-                                    revision: incoming_revision,
-                                    last_validated_unix_ms: now_unix_ms(),
-                                    requires_validation: false,
-                                },
+                            insert_cached_record(
+                                drawer,
+                                &key,
+                                record,
+                                source_id,
+                                incoming_revision,
                             );
                         }
                     }
@@ -651,33 +689,35 @@ impl Inner {
                     for record in &page.records {
                         if let Some(id) = record_id(record) {
                             let key = format!("{}:{id}", drawer_name_from_key(cache_key));
-                            drawer.records.insert(
-                                key,
-                                super::cache::CachedRecord {
-                                    record: record.clone(),
-                                    source_id: source_id.clone(),
-                                    revision: incoming_revision,
-                                    last_validated_unix_ms: now_unix_ms(),
-                                    requires_validation: false,
-                                },
+                            insert_cached_record(
+                                drawer,
+                                &key,
+                                record,
+                                source_id,
+                                incoming_revision,
                             );
                         }
                     }
                 }
                 _ => {}
             }
-            let encoded = serde_json::to_string(result).unwrap_or_else(|_| "null".to_string());
-            drawer.queries.insert(
-                query_key.to_string(),
-                super::cache::CachedQuery {
-                    result_json: encoded,
-                    source_id,
-                    revision: incoming_revision,
-                    last_validated_unix_ms: now_unix_ms(),
-                    requires_validation: false,
-                    completeness: CacheCompleteness::Query,
-                },
-            );
+            let keep_newer_query = drawer.queries.get(query_key).is_some_and(|query| {
+                query.source_id == source_id && query.revision > incoming_revision
+            });
+            if !keep_newer_query {
+                let encoded = serde_json::to_string(result).unwrap_or_else(|_| "null".to_string());
+                drawer.queries.insert(
+                    query_key.to_string(),
+                    super::cache::CachedQuery {
+                        result_json: encoded,
+                        source_id: source_id.to_string(),
+                        revision: incoming_revision,
+                        last_validated_unix_ms: now_unix_ms(),
+                        requires_validation: false,
+                        completeness: CacheCompleteness::Query,
+                    },
+                );
+            }
         }
         state.diagnostics.last_success_unix_ms = Some(now_unix_ms());
         state.diagnostics.last_revision = Some(incoming_revision);
@@ -702,17 +742,26 @@ impl Inner {
             let drawer = state.cache.drawer_mut(cache_key);
             drawer.last_validated_unix_ms = now_unix_ms();
             drawer.requires_validation = false;
-            drawer.source_id = source_id.to_string();
-            drawer.revision = revision;
+            if drawer.source_id.is_empty()
+                || drawer.source_id != source_id
+                || revision >= drawer.revision
+            {
+                drawer.source_id = source_id.to_string();
+                drawer.revision = revision;
+            }
             if let Some(pointer) = pointer {
                 if let Some(record) = drawer.records.get_mut(pointer) {
-                    record.last_validated_unix_ms = now_unix_ms();
-                    record.requires_validation = false;
+                    if record.source_id == source_id && record.revision <= revision {
+                        record.last_validated_unix_ms = now_unix_ms();
+                        record.requires_validation = false;
+                    }
                 }
             }
             if let Some(query) = drawer.queries.get_mut(query_key) {
-                query.last_validated_unix_ms = now_unix_ms();
-                query.requires_validation = false;
+                if query.source_id == source_id && query.revision <= revision {
+                    query.last_validated_unix_ms = now_unix_ms();
+                    query.requires_validation = false;
+                }
             }
         }
         state.diagnostics.last_success_unix_ms = Some(now_unix_ms());
@@ -1300,6 +1349,30 @@ fn record_id(record: &DocumentValue) -> Option<String> {
         .get("_id")
         .and_then(DocumentValue::as_str)
         .map(ToOwned::to_owned)
+}
+
+fn insert_cached_record(
+    drawer: &mut super::cache::DrawerCacheState,
+    key: &str,
+    record: &DocumentValue,
+    source_id: &str,
+    revision: u64,
+) {
+    if drawer.records.get(key).is_some_and(|cached| {
+        cached.source_id == source_id && cached.revision > revision
+    }) {
+        return;
+    }
+    drawer.records.insert(
+        key.to_string(),
+        super::cache::CachedRecord {
+            record: record.clone(),
+            source_id: source_id.to_string(),
+            revision,
+            last_validated_unix_ms: now_unix_ms(),
+            requires_validation: false,
+        },
+    );
 }
 
 fn drawer_name_from_key(key: &str) -> String {
