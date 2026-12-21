@@ -30,7 +30,7 @@ Publishes `wardrobe-client` and `wardrobe-embedded` to `crates.io` in the requir
 ```
 
 ### 3. `publish-containers.sh`
-Builds and pushes multi-architecture Docker container images for `wardrobe-server`.
+Builds and pushes Docker container images for `wardrobe-server`, then updates the Docker Hub overview from `server/packaging/docker/README.md`.
 
 ```bash
 ./utilities/scripts/publish-containers.sh --tag 0.26.1221
